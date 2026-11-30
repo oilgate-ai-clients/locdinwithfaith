@@ -149,14 +149,25 @@ export function seedSampleBookings(handles = {}) {
       hair_photo_paths: [], hair_photo_received_at: null, hair_photo_reminded_at: ago(5),
       email_updates_opt_in: true, created_at: ago(31), confirmed_by: 'Faith (sample)', confirmed_at: ago(26)
     },
-    ...[28, 56].map((days, i) => ({
+    ...[
+      { d: 4,  h: 13, name: 'Keisha Grant',   email: 'keisha.sample@example.com',  phone: '(480) 555-0164', svc: 'All 3 (Best Value)', dep: 20, kind: 'cashapp' },
+      { d: 6,  h: 11, name: 'Devon Miles',    email: 'devon.sample@example.com',   phone: '(602) 555-0183', svc: 'Retwist + Style',    dep: 20, kind: 'zelle' },
+      { d: 9,  h: 15, name: 'Tasha Reed',     email: 'tasha.sample@example.com',   phone: '(480) 555-0199', svc: 'Retwist + Style',    dep: 20, kind: 'cashapp' },
+      { d: 12, h: 10, name: 'Nia Wallace',    email: 'nia.sample@example.com',     phone: '(623) 555-0129', svc: 'Full Head Reattachment', dep: 50, kind: 'zelle' },
+      { d: 16, h: 14, name: 'Aaliyah Brooks', email: 'aaliyah.sample@example.com', phone: '(623) 555-0108', svc: 'All 3 (Best Value)', dep: 20, kind: 'venmo' },
+      { d: 21, h: 12, name: 'Keisha Grant',   email: 'keisha.sample@example.com',  phone: '(480) 555-0164', svc: 'All 3 (Best Value)', dep: 20, kind: 'cashapp' },
+      { d: 28, h: 14, name: 'Jasmine Carter', email: 'jasmine.sample@example.com', phone: '(480) 555-0142', svc: 'Retwist + Style',    dep: 20, kind: 'cashapp' },
+      { d: 34, h: 16, name: 'Devon Miles',    email: 'devon.sample@example.com',   phone: '(602) 555-0183', svc: 'Loc Reattachments · 6-10 Locs ($8/loc)', dep: 50, kind: 'zelle' },
+      { d: 41, h: 11, name: 'Tasha Reed',     email: 'tasha.sample@example.com',   phone: '(480) 555-0199', svc: 'Retwist + Style',    dep: 20, kind: 'cashapp' },
+      { d: 56, h: 14, name: 'Jasmine Carter', email: 'jasmine.sample@example.com', phone: '(480) 555-0142', svc: 'Retwist + Style',    dep: 20, kind: 'cashapp' }
+    ].map((x, i) => ({
       id: 'sample-history-' + i, sample: true,
-      client_name: 'Jasmine Carter', client_email: 'jasmine.sample@example.com', client_phone: '(480) 555-0142',
-      service_name: 'Retwist + Style', appointment_time: at(-days, 14), deposit_amount: 20,
+      client_name: x.name, client_email: x.email, client_phone: x.phone,
+      service_name: x.svc, appointment_time: at(-x.d, x.h), deposit_amount: x.dep,
       status: 'confirmed', source: 'site_request', notes: 'SAMPLE previous visit',
-      proof_path: 'sample:cashapp', proof_kind: 'cashapp', proof_uploaded_at: at(-days - 2, 10),
-      hair_photo_paths: ['sample:hair:Previous visit:0'], hair_photo_received_at: at(-days - 2, 10),
-      email_updates_opt_in: true, created_at: at(-days - 3, 10), confirmed_by: 'Faith (sample)', confirmed_at: at(-days - 2, 11)
+      proof_path: 'sample:' + x.kind, proof_kind: x.kind, proof_uploaded_at: at(-x.d - 2, 10),
+      hair_photo_paths: ['sample:hair:Previous visit:' + (i % 3)], hair_photo_received_at: at(-x.d - 2, 10),
+      email_updates_opt_in: true, created_at: at(-x.d - 3, 10), confirmed_by: 'Faith (sample)', confirmed_at: at(-x.d - 2, 11)
     }))
   ];
 }

@@ -47,3 +47,35 @@ body.has-devbar #admin .dep-test-bar{display:none!important}
 #admin[data-theme=dark] .admin-card,#admin[data-theme=dark] .admin-signin-card,#admin[data-theme=dark] .dep-row,#admin[data-theme=dark] .defaults-details,#admin[data-theme=dark] .overview-metrics,#admin[data-theme=dark] .admin-next-step{background:#120d11;border:1.5px solid #090608;box-shadow:0 4px 14px rgba(20,14,18,.18)}
 #admin[data-theme=dark] .ob-step,#admin[data-theme=dark] .conn-row{background:#1a1318;border:1.5px solid rgba(255,255,255,.18)}
 #admin[data-theme=dark] .hero-metric{background:#23151e;border-left:4px solid #ff6bb5}
+/* Real SVG Analytics charts, timeframe bar, conversion rings, and service bars */
+.range-bar{display:inline-flex;gap:6px;flex-wrap:wrap}
+.range-pill{min-height:36px!important;padding:0 12px;border-radius:999px;border:1.5px solid rgba(20,14,18,.42);background:#fff;color:#140e12;font-size:12.5px;font-weight:700;cursor:pointer}
+.range-pill.on{background:#140e12;color:#fff;border-color:#140e12}
+#admin[data-theme=dark] .range-pill{background:#120d11;color:#f4ecf0;border-color:#120d11}
+#admin[data-theme=dark] .range-pill.on{background:#c22d72;color:#fff;border-color:#120d11}
+.analytics-charts{margin:20px 0}
+.chart-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+.chart-chip{display:inline-flex;align-items:center;padding:4px 10px;border-radius:999px;background:var(--pink-soft);color:var(--pink);border:1px solid var(--line2);font-size:12px;font-weight:700}
+.analytics-svg{width:100%;height:auto;display:block;overflow:visible}
+.chart-grid{stroke:var(--line);stroke-width:1;stroke-dasharray:3 4}
+.chart-axis{fill:var(--muted);font-size:11px;font-weight:600;font-family:var(--sans)}
+.chart-val{fill:var(--cream);font-size:11px;font-weight:700;font-family:var(--sans)}
+.chart-dot{fill:var(--card);stroke:var(--pink);stroke-width:3}
+.chart-bar{fill:var(--surface-cream-10);stroke:var(--line2);stroke-width:1}
+.chart-bar.peak{fill:var(--pink);stroke:var(--pink)}
+.rings-card{margin-bottom:20px}
+.rings-grid{display:grid;gap:16px;grid-template-columns:1fr}
+@media(min-width:760px){.rings-grid{grid-template-columns:repeat(3,1fr)}}
+.ring-card{display:flex;align-items:center;gap:14px;padding:12px;border-radius:10px;background:var(--surface-cream-05);border:1px solid var(--line)}
+.ring-svg{width:76px;height:76px;flex:none}
+.ring-track{fill:none;stroke:var(--line);stroke-width:8}
+.ring-fill{fill:none;stroke:var(--pink);stroke-width:8;stroke-linecap:round;transition:stroke-dashoffset .3s ease}
+.ring-num{fill:var(--cream);font-size:16px;font-weight:800;font-family:var(--sans)}
+.ring-card b{display:block;font-size:14px;color:var(--cream)}
+.ring-card small{display:block;font-size:12px;color:var(--muted);margin-top:2px}
+.svc-bar-row{margin-top:14px}
+.svc-bar-top{display:flex;justify-content:space-between;gap:12px;font-size:13px;margin-bottom:6px}
+.svc-bar-top b{color:var(--cream);font-weight:600}
+.svc-bar-top span{color:var(--muted);font-variant-numeric:tabular-nums;text-align:right}
+.svc-bar-track{height:10px;border-radius:999px;background:var(--surface-cream-10);overflow:hidden;border:1px solid var(--line)}
+.svc-bar-track span{display:block;height:100%;border-radius:999px;background:var(--pink)}

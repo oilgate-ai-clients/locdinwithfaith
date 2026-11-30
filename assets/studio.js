@@ -8,8 +8,8 @@
 // Round 6 (UX overhaul): builder bar, Test Mode sample data, KLAS-grade onboarding, logo lightbox,
 // logo-driven favicons, slot-aware photo editor, hours picker, services editor, pre-appointment hair photos.
 
-import { seedSampleBookings, sampleProofUrl, sampleHairUrl } from './studio-fixtures.js?v=r10-20261129';
-import { mountStudioDashboard } from './studio-dashboard.js?v=r10-20261129';
+import { seedSampleBookings, sampleProofUrl, sampleHairUrl } from './studio-fixtures.js?v=r14-20261129';
+import { mountStudioDashboard } from './studio-dashboard.js?v=r14-20261129';
 
 const MAX_PROOF_BYTES = 10 * 1024 * 1024; // 10 MB
 const MAX_CLIENT_PHOTO_BYTES = 10 * 1024 * 1024;
