@@ -52,7 +52,7 @@ export function mountStudioDashboard(api) {
   const moved = document.createElement('div'); moved.className = 'setup-overview';
   while (home.firstChild) moved.append(home.firstChild); setup.prepend(moved);
   const nav = root.querySelector('#admin-tabs');
-  nav.querySelector('[data-admin-tab="home"]').textContent = 'Overview';
+  const homeTab = nav.querySelector('[data-admin-tab="home"]'); homeTab.textContent = 'Overview'; homeTab.insertAdjacentHTML('afterend', '<button type="button" class="admin-tab" data-admin-tab="analytics">Analytics</button>');
   const settingsTab = nav.querySelector('[data-admin-tab="setup"]');
   settingsTab.dataset.adminTab = 'settings'; settingsTab.textContent = 'Settings';
   settingsTab.insertAdjacentHTML('beforebegin', '<button type="button" class="admin-tab" data-admin-tab="clients">Clients</button>');
@@ -60,7 +60,8 @@ export function mountStudioDashboard(api) {
   settings.innerHTML = `<div class="admin-card"><h2>Studio settings</h2><p>Manage your calendar, logo, hours, deposits and studio decisions.</p>${button('Studio Setup &amp; Decisions', 'setup')}</div>`;
   const clientsPanel = document.createElement('div'); clientsPanel.id = 'admin-panel-clients'; clientsPanel.className = 'admin-panel';
   clientsPanel.innerHTML = `<div class="admin-card"><div class="overview-heading"><div><small>CLIENT RELATIONSHIPS</small><h2>Your clients</h2></div><span id="crm-count"></span></div><div class="crm-tools"><label>Search clients<input type="search" id="crm-search" placeholder="Name, email or phone"></label><label>Show<select id="crm-filter"><option value="all">All clients</option><option value="upcoming">Upcoming appointment</option><option value="pending">Pending deposit</option><option value="hair">Needs hair photo</option><option value="repeat">Repeat clients</option></select></label></div><p id="crm-status" role="status"></p><div class="crm-layout"><div id="crm-list"></div><div id="crm-detail" aria-live="polite"></div></div></div>`;
-  home.after(clientsPanel, settings);
+  const analyticsPanel = document.createElement('div'); analyticsPanel.id = 'admin-panel-analytics'; analyticsPanel.className = 'admin-panel';
+  home.after(analyticsPanel, clientsPanel, settings);
   const theme = document.createElement('button'); theme.type = 'button'; theme.id = 'admin-theme'; theme.className = 'btn-admin-ghost';
   const applyTheme = value => { root.dataset.theme = value; theme.textContent = value === 'dark' ? 'Light mode' : 'Dark mode'; theme.setAttribute('aria-pressed', String(value === 'dark')); };
   let saved = 'light'; try { saved = localStorage.getItem('faith_admin_theme') || 'light'; } catch {}
@@ -92,24 +93,35 @@ export function mountStudioDashboard(api) {
 
   function renderOverview() {
     if (!state) return;
-    const scopedRows = filterByRange(state.rows), m = studioOverview(scopedRows, state.profiles, state.reviews);
     metrics = studioOverview(state.rows, state.profiles, state.reviews);
-    const estRevenue = m.paid.reduce((sum, r) => sum + (Number(api.servicePrice(r.service_name)) || Number(r.deposit_amount) || 70), 0);
-    const avgTicket = m.paid.length ? Math.round(estRevenue / m.paid.length) : 0;
+    const m = metrics;
     const totalActive = m.paid.length + m.pending.length;
     const confirmPct = totalActive ? (m.paid.length / totalActive) * 100 : 0;
-    const hairPct = m.upcoming.length ? (m.ready / m.upcoming.length) * 100 : 100;
-    const repeatPct = m.clients.length ? (m.repeat / m.clients.length) * 100 : 0;
-    const weekday = buildWeekdaySvg(scopedRows), trendSvg = buildTrendSvg(state.rows, api.servicePrice);
     const pendingReviews = state.reviews.filter(r => r.status === 'pending');
-    const maxSvc = Math.max(1, ...m.services.map(s => s.count)), totSvc = Math.max(1, m.services.reduce((n, s) => n + s.count, 0));
     const metric = (l, v, n, h = false) => `<article class="overview-metric ${h ? 'hero-metric' : ''}"><small>${l}</small><strong>${v}</strong><span>${n}</span></article>`;
+    const nextFive = [...m.upcoming].sort((a, b) => new Date(a.appointment_time) - new Date(b.appointment_time)).slice(0, 5);
+
+    home.innerHTML = `<div class="overview-heading"><div><small>DAILY OPERATIONS</small><h1>Studio Overview</h1><p>${esc(state.status)}</p></div><div class="overview-actions">${button('Open Analytics', 'analytics')}${button('View Clients', 'clients')}</div></div>
+      <div class="overview-metrics" aria-live="polite">${metric('Upcoming bookings', m.upcoming.length, `${m.ready} of ${m.upcoming.length} hair photos received`, true)}${metric('Pending deposits', money(m.outstanding), `${m.pending.length} waiting on approval`)}${metric('Deposits collected', money(m.collected), `${m.paid.length} confirmed bookings`)}${metric('Total clients', m.clients.length, `${m.repeat} repeat · ${m.rating === null ? 'no rating yet' : m.rating.toFixed(1) + ' ★'}`)}</div>
+      <div class="overview-grid"><section class="admin-card"><h2>Upcoming schedule</h2><p>Next confirmed &amp; pending appointments</p>${nextFive.length ? nextFive.map(r => `<article class="queue-row"><div><b>${esc(r.client_name)} · ${esc(r.service_name)}</b><small>${esc(date(r))} · ${r.status === 'pending_deposit' ? 'Pending deposit' : 'Confirmed'} · ${r.hair_photo_paths?.length ? 'Hair photo ready' : 'Needs hair photo'}</small></div><div class="overview-actions">${r.proof_path ? button('Proof', 'proof', r.id) : ''}${r.status === 'pending_deposit' ? button('Mark paid', 'approve', r.id) : ''}</div></article>`).join('') : '<p class="overview-empty">No upcoming appointments yet.</p>'}</section>
+      <section class="admin-card"><h2>Action queue</h2><p>Pending deposits &amp; reviews needing your OK</p><div class="deposit-pipeline" aria-label="${m.paid.length} paid and ${m.pending.length} pending"><span style="width:${confirmPct}%"></span></div><div class="pipeline-legend"><b>Paid ${m.paid.length} · ${money(m.collected)}</b><span>Pending ${m.pending.length} · ${money(m.outstanding)}</span></div>${m.pending.map(r => `<article class="queue-row"><div><b>${esc(r.client_name)}</b><small>${money(Number(r.deposit_amount)||0)} deposit · ${esc(date(r))}</small></div><div class="overview-actions">${r.proof_path ? button('View proof', 'proof', r.id) : ''}${button('Mark deposit paid', 'approve', r.id)}</div></article>`).join('') || '<p class="overview-empty">All deposits are up to date.</p>'}<div class="queue-row"><div><b>${pendingReviews.length} pending reviews</b><small>Review before publishing</small></div>${button('Open reviews', 'reviews')}</div><div class="overview-actions" style="margin-top:12px">${button('All deposits', 'deposits')}${button('Full Analytics', 'analytics')}</div></section></div>`;
+
+    const scopedRows = filterByRange(state.rows), am = studioOverview(scopedRows, state.profiles, state.reviews);
+    const estRevenue = am.paid.reduce((sum, r) => sum + (Number(api.servicePrice(r.service_name)) || Number(r.deposit_amount) || 70), 0);
+    const avgTicket = am.paid.length ? Math.round(estRevenue / am.paid.length) : 0;
+    const amActive = am.paid.length + am.pending.length;
+    const amConfirmPct = amActive ? (am.paid.length / amActive) * 100 : 0;
+    const amHairPct = am.upcoming.length ? (am.ready / am.upcoming.length) * 100 : 100;
+    const amRepeatPct = am.clients.length ? (am.repeat / am.clients.length) * 100 : 0;
+    const weekday = buildWeekdaySvg(scopedRows), trendSvg = buildTrendSvg(state.rows, api.servicePrice);
+    const maxSvc = Math.max(1, ...am.services.map(s => s.count)), totSvc = Math.max(1, am.services.reduce((n, s) => n + s.count, 0));
     const rangeBtn = (val, label) => `<button type="button" class="range-pill ${String(rangeDays) === String(val) ? 'on' : ''}" data-action="range" data-id="${val}">${label}</button>`;
-    home.innerHTML = `<div class="overview-heading"><div><small>STUDIO ANALYTICS</small><h1>Analytics &amp; Studio Overview</h1><p>${esc(state.status)}</p></div><div class="range-bar" role="group" aria-label="Analytics timeframe">${rangeBtn('7','7D')}${rangeBtn('30','30D')}${rangeBtn('90','90D')}${rangeBtn('all','All time')}</div></div>
-      <div class="overview-metrics" aria-live="polite">${metric('Est. studio revenue', money(estRevenue), `${m.paid.length} confirmed · avg ${money(avgTicket)}/visit`, true)}${metric('Deposits collected', money(m.collected), `${m.paid.length} paid · ${Math.round(confirmPct)}% confirmed`)}${metric('Pending deposits', money(m.outstanding), `${m.pending.length} waiting on approval`)}${metric('Upcoming bookings', m.upcoming.length, `Busiest day: ${weekday.peakDay}`)}${metric('Clients & repeat rate', `${m.clients.length}`, `${m.repeat} repeat (${Math.round(repeatPct)}%)`)}${metric('Rating & hair ready', m.rating === null ? '—' : `${m.rating.toFixed(1)} ★`, `${m.ratingCount} reviews · ${m.ready}/${m.upcoming.length} hair photos`)}</div>
+
+    analyticsPanel.innerHTML = `<div class="overview-heading"><div><small>PERFORMANCE &amp; REVENUE</small><h1>Studio Analytics</h1><p>Real-time revenue estimates, booking pace, deposit conversion, and client retention</p></div><div class="range-bar" role="group" aria-label="Analytics timeframe">${rangeBtn('7','7D')}${rangeBtn('30','30D')}${rangeBtn('90','90D')}${rangeBtn('all','All time')}</div></div>
+      <div class="overview-metrics" aria-live="polite">${metric('Est. studio revenue', money(estRevenue), `${am.paid.length} confirmed · avg ${money(avgTicket)}/visit`, true)}${metric('Deposits collected', money(am.collected), `${am.paid.length} paid · ${Math.round(amConfirmPct)}% confirmed`)}${metric('Pending deposits', money(am.outstanding), `${am.pending.length} awaiting confirmation`)}${metric('Busiest booking day', weekday.peakDay, `${scopedRows.filter(r => r.status !== 'cancelled').length} bookings in window`)}${metric('Repeat client rate', `${Math.round(amRepeatPct)}%`, `${am.repeat} of ${am.clients.length} clients returned 2+ times`)}${metric('Avg rating & hair prep', am.rating === null ? '—' : `${am.rating.toFixed(1)} ★`, `${am.ratingCount} reviews · ${Math.round(amHairPct)}% hair ready`)}</div>
       <div class="overview-grid analytics-charts"><section class="admin-card chart-card"><div class="chart-head"><div><h2>Revenue trend</h2><p>Estimated studio earnings across the last 6 weeks</p></div><span class="chart-chip">${money(estRevenue)} total</span></div>${trendSvg}</section><section class="admin-card chart-card"><div class="chart-head"><div><h2>Busiest days</h2><p>Bookings by day of week (helps dial in studio hours)</p></div><span class="chart-chip">Peak: ${weekday.peakDay}</span></div>${weekday.svg}</section></div>
-      <section class="admin-card rings-card"><div class="chart-head"><div><h2>Studio health &amp; conversion</h2><p>Live operational rates across deposits, hair prep, and repeat clients</p></div></div><div class="rings-grid">${ringSvg(confirmPct, 'Deposit confirmation', `${m.paid.length} of ${totalActive} active paid`)}${ringSvg(hairPct, 'Hair photo readiness', `${m.ready} of ${m.upcoming.length} upcoming received`)}${ringSvg(repeatPct, 'Repeat client rate', `${m.repeat} of ${m.clients.length} returned 2+ times`)}</div></section>
-      <div class="overview-grid"><section class="admin-card"><h2>Top services mix</h2><p>Booking share &amp; estimated menu revenue per service</p>${m.services.length ? m.services.map(s => { const p = api.servicePrice(s.name), sh = Math.round((s.count / totSvc) * 100), w = Math.max(8, Math.round((s.count / maxSvc) * 100)); return `<div class="svc-bar-row"><div class="svc-bar-top"><b>${esc(s.name)}</b><span>${s.count} (${sh}%) · ${p === null ? 'consult' : money(p * s.count)}</span></div><div class="svc-bar-track"><span style="width:${w}%"></span></div></div>`; }).join('') : '<p class="overview-empty">Service trends appear after the first booking.</p>'}</section><section class="admin-card"><h2>Action queue</h2><p>Pending deposits &amp; reviews needing your OK</p><div class="deposit-pipeline" aria-label="${m.paid.length} paid and ${m.pending.length} pending"><span style="width:${confirmPct}%"></span></div><div class="pipeline-legend"><b>Paid ${m.paid.length} · ${money(m.collected)}</b><span>Pending ${m.pending.length} · ${money(m.outstanding)}</span></div>${m.pending.map(r => `<article class="queue-row"><div><b>${esc(r.client_name)}</b><small>${money(Number(r.deposit_amount)||0)} deposit · ${esc(date(r))}</small></div><div class="overview-actions">${r.proof_path ? button('View proof', 'proof', r.id) : ''}${button('Mark deposit paid', 'approve', r.id)}</div></article>`).join('') || '<p class="overview-empty">All deposits are up to date.</p>'}<div class="queue-row"><div><b>${pendingReviews.length} pending reviews</b><small>Review before publishing</small></div>${button('Open reviews', 'reviews')}</div><div class="overview-actions" style="margin-top:12px">${button('All deposits', 'deposits')}${button('All clients', 'clients')}</div></section></div>`;
+      <section class="admin-card rings-card"><div class="chart-head"><div><h2>Studio health &amp; conversion</h2><p>Operational rates across deposits, hair prep, and repeat clients</p></div></div><div class="rings-grid">${ringSvg(amConfirmPct, 'Deposit confirmation', `${am.paid.length} of ${amActive} active paid`)}${ringSvg(amHairPct, 'Hair photo readiness', `${am.ready} of ${am.upcoming.length} upcoming received`)}${ringSvg(amRepeatPct, 'Repeat client rate', `${am.repeat} of ${am.clients.length} returned 2+ times`)}</div></section>
+      <section class="admin-card"><h2>Top services mix</h2><p>Booking share &amp; estimated menu revenue per service</p>${am.services.length ? am.services.map(s => { const p = api.servicePrice(s.name), sh = Math.round((s.count / totSvc) * 100), w = Math.max(8, Math.round((s.count / maxSvc) * 100)); return `<div class="svc-bar-row"><div class="svc-bar-top"><b>${esc(s.name)}</b><span>${s.count} (${sh}%) · ${p === null ? 'consult' : money(p * s.count)}</span></div><div class="svc-bar-track"><span style="width:${w}%"></span></div></div>`; }).join('') : '<p class="overview-empty">Service trends appear after the first booking.</p>'}</section>`;
   }
 
   root.querySelector('#crm-search').oninput = renderClients;
@@ -119,7 +131,7 @@ export function mountStudioDashboard(api) {
     const action = b.dataset.action;
     if (action === 'range') { rangeDays = b.dataset.id; renderOverview(); return; }
     if (action === 'client') { selected = b.dataset.id; renderClients(); return; }
-    if (['setup','deposits','reviews','clients'].includes(action)) { api.setTab(action); return; }
+    if (['setup','deposits','reviews','clients','analytics'].includes(action)) { api.setTab(action); return; }
     const r = state?.rows.find(r => r.id === b.dataset.id); if (!r) return;
     if (action === 'proof') api.proof(r);
     if (action === 'hair') api.hair(r);

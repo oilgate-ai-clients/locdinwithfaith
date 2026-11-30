@@ -9,7 +9,7 @@
 // logo-driven favicons, slot-aware photo editor, hours picker, services editor, pre-appointment hair photos.
 
 import { seedSampleBookings, sampleProofUrl, sampleHairUrl } from './studio-fixtures.js?v=r14-20261129';
-import { mountStudioDashboard } from './studio-dashboard.js?v=r14-20261129';
+import { mountStudioDashboard } from './studio-dashboard.js?v=r16-20261129';
 
 const MAX_PROOF_BYTES = 10 * 1024 * 1024; // 10 MB
 const MAX_CLIENT_PHOTO_BYTES = 10 * 1024 * 1024;
@@ -2636,7 +2636,7 @@ function wireClientAccount() {
 /* ---------------- KLAS-Style Studio Admin ---------------- */
 function setAdminTab(tab) {
   const alias = { decisions: 'setup' };
-  const valid = ['home', 'clients', 'deposits', 'services', 'photos', 'reviews', 'setup', 'settings'];
+  const valid = ['home', 'analytics', 'clients', 'deposits', 'services', 'photos', 'reviews', 'setup', 'settings'];
   const t = alias[tab] || tab;
   currentAdminTab = valid.includes(t) ? t : 'home';
   $$('.admin-tab').forEach(b => b.classList.toggle('on', b.dataset.adminTab === currentAdminTab));
