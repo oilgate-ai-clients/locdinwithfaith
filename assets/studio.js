@@ -4,7 +4,11 @@
 //   - Bulletproof Supabase auth callbacks (/admin/ & /?auth_target=account + implicit double-hash repair)
 //   - Owner-scoped Customer Account (#account): appointments, profile, notification consent, client_photos, optional password
 //   - Verified reviews + moderated first-party review submission (no fabricated quotes or ratings)
-//   - Gallery Lookbook modal + Studio Admin (Home, Deposits, Reviews, Decisions, Photos, Settings)
+//   - Gallery Lookbook modal + Studio Admin (Home, Deposits, Services, Photos, Reviews, Setup)
+// Round 6 (UX overhaul): builder bar, Test Mode sample data, KLAS-grade onboarding, logo lightbox,
+// logo-driven favicons, slot-aware photo editor, hours picker, services editor, pre-appointment hair photos.
+
+import { seedSampleBookings, sampleProofUrl, sampleHairUrl } from './studio-fixtures.js?v=r9-20261129';
 
 const MAX_PROOF_BYTES = 10 * 1024 * 1024; // 10 MB
 const MAX_CLIENT_PHOTO_BYTES = 10 * 1024 * 1024;
@@ -67,6 +71,18 @@ const SERVICES = {
     slugKey: 'cal_slug_mobile'
   }
 };
+
+// Editable menu defaults (duration + description shown in Services & Prices editor).
+const SERVICE_EDIT_DEFAULTS = {
+  retwist: { duration: '2 hr', desc: 'Fresh retwist with neat parting and a finished style. Add Wash (+$15), Detox (+$20) or Attachment (+$10).' },
+  all3: { duration: '~2 hr 15 min', desc: 'Shampoo & wash, retwist, style and a hot towel facial.' },
+  reattach: { duration: 'Up to 4 hr', desc: '1–5 locs $10/loc · 6–10 $8/loc · 11–20 $100+ · 21+ $150+' },
+  fullhead: { duration: 'Up to 4 hr', desc: 'Wash included · consultation photos required.' },
+  treatment: { duration: '15–45 min', desc: 'Hot oil $30 · Facial/scalp massage $55 · Deep conditioning $70' },
+  mobile: { duration: 'Varies', desc: 'Faith comes to you · +$20 under 30 min / +$35 over 30 min' }
+};
+const BASE_SERVICE_KEYS = Object.keys(SERVICES);
+const SERVICES_ORIGINAL = JSON.parse(JSON.stringify(SERVICES));
 
 // Faith's real posted hours (Central Phoenix / America/Phoenix local time)
 const DEFAULT_HOURS_WINDOWS = {
@@ -186,6 +202,9 @@ for (let i = 1; i <= 4; i++) LABELS['about-' + i] = 'About · strip ' + i;
 
 const cfg = window.FAITH_BACKEND || {};
 const live = /^https:\/\/[a-z0-9]+\.supabase\.co$/.test(cfg.url || '') && !!cfg.key;
+// One handoff switch: showDevBar (legacy showAdminTab still honored). false = no builder bar, no Test Mode, no sample admin.
+const PREVIEW = cfg.showDevBar === true || cfg.showAdminTab === true;
+const IN_DEVFRAME = new URLSearchParams(location.search).get('devframe') === '1';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const anonHeaders = { apikey: cfg.key, Authorization: 'Bearer ' + cfg.key };
@@ -209,19 +228,78 @@ let decisionLiveSave = false; // Deliberate opt-in for this page only; reload re
 let decisionLoadVersion = 0;
 
 function isDecisionTestMode() {
-  return cfg.showAdminTab === true && !decisionLiveSave;
+  return PREVIEW && !decisionLiveSave;
 }
+const isTestMode = isDecisionTestMode;
 
 function renderDecisionMode() {
-  const preview = cfg.showAdminTab === true;
-  const test = isDecisionTestMode();
-  if ($('#decision-mode-banner')) $('#decision-mode-banner').hidden = !preview;
-  if ($('#decision-mode-message')) $('#decision-mode-message').textContent = test
-    ? 'Test Mode — your picks here stay in this browser as test decisions until we send the site to Faith.'
-    : 'Live Mode — decisions you save now update the live site. Test decisions stay separate.';
-  if ($('#decision-save-live')) $('#decision-save-live').checked = preview && decisionLiveSave;
+  const test = isTestMode();
+  const sample = adminSampleMode && !session;
+  if ($('#decision-mode-banner')) $('#decision-mode-banner').hidden = !PREVIEW;
+  if ($('#decision-mode-message')) {
+    $('#decision-mode-message').textContent = sample
+      ? 'Sample preview — you are not signed in. Sample clients, bookings and every change you try stay in this browser only.'
+      : test
+        ? 'Test Mode — sample bookings are shown and every change stays in this browser. Turn on live saving to update the real site.'
+        : 'Live Mode — saves now update the live site clients see. Sample bookings are hidden.';
+  }
+  const liveBox = $('#decision-save-live');
+  if (liveBox) {
+    liveBox.checked = PREVIEW && decisionLiveSave;
+    liveBox.disabled = !isAdminVerified;
+  }
+  if ($('#decision-live-note')) $('#decision-live-note').textContent = isAdminVerified ? '' : 'Sign in as studio admin to save live.';
   if ($('#reset-test-decisions')) $('#reset-test-decisions').hidden = !test;
+  if ($('#admin-sample-signin')) $('#admin-sample-signin').hidden = !sample;
   if ($('#save-dec-logo')) $('#save-dec-logo').textContent = test ? 'Save test logo' : 'Save & publish logo';
+  document.body.classList.toggle('faith-test-mode', test);
+  $$('.devbar-test').forEach(el => { el.textContent = test ? 'Test Mode' : 'Live Mode'; el.classList.toggle('live', !test); });
+}
+
+/* ---------------- Test Mode local store (never touches Supabase) ---------------- */
+const TEST_SETTINGS_KEY = 'faith_test_settings_v1';
+const TEST_IMAGES_KEY = 'faith_test_images_v1';
+const TEST_BOOKINGS_KEY = 'faith_test_bookings_v1';
+const TEST_CLIENT_HAIR_KEY = 'faith_test_client_hair_v1';
+
+function readJSON(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    const val = JSON.parse(raw);
+    return val ?? fallback;
+  } catch { return fallback; }
+}
+function writeJSON(key, val) {
+  try { localStorage.setItem(key, JSON.stringify(val)); return true; } catch { return false; }
+}
+
+function applyTestOverlay() {
+  if (!isTestMode()) return;
+  const s = readJSON(TEST_SETTINGS_KEY, {});
+  if (s && typeof s === 'object') Object.assign(settings, s);
+  const imgs = readJSON(TEST_IMAGES_KEY, {});
+  if (imgs && typeof imgs === 'object') Object.assign(currentImages, imgs);
+}
+
+// Saves settings rows: Test Mode → this browser; Live Mode → Supabase site_settings (studio admin only).
+async function saveSettingsRows(rows) {
+  if (isTestMode()) {
+    const cur = readJSON(TEST_SETTINGS_KEY, {});
+    rows.forEach(r => { cur[r.key] = r.value; settings[r.key] = r.value; });
+    if (!writeJSON(TEST_SETTINGS_KEY, cur)) return { ok: false, test: true, msg: 'Browser storage is unavailable.' };
+    return { ok: true, test: true };
+  }
+  if (!sb || !session || !isAdminVerified) return { ok: false, test: false, msg: 'Sign in as studio admin to save to the live site.' };
+  const { error } = await sb.from('site_settings').upsert(rows);
+  if (error) return { ok: false, test: false, msg: error.message };
+  rows.forEach(r => { settings[r.key] = r.value; });
+  return { ok: true, test: false };
+}
+
+function savedMsg(res, liveText) {
+  if (!res.ok) return 'Not saved: ' + (res.msg || 'try again.');
+  return res.test ? 'Saved in this browser (Test Mode).' : liveText;
 }
 let bookingsList = [];
 let reviewsListAdmin = [];
@@ -248,6 +326,13 @@ let authCallbackInFlight = false;
 let authCallbackError = null; // { target, message }
 let adminCooldownTimer = null;
 let clientCooldownTimer = null;
+// Round 6 state
+let adminSampleMode = false;     // Builder preview of Studio Admin without sign-in (sample data only)
+let adminWantsSignIn = false;    // User chose "Sign in" from the sample preview
+let clientSampleMode = false;    // Builder preview of a sample client account
+let testBookings = [];           // Test Mode sample bookings (localStorage)
+let lastUndo = null;             // { id, prev } for sample deposit Undo toast
+let round6Ready = false;         // round6-ux.sql applied (hair photos, services_json public read)
 
 /* ---------------- Helpers ---------------- */
 function escapeHtml(str) {
@@ -294,9 +379,201 @@ function normalizeCalTarget(rawUrl, slug = '') {
 }
 
 function getDepositAmount(serviceKey) {
+  const ov = getServiceOverride(serviceKey);
+  if (ov && Number.isFinite(Number(ov.deposit)) && Number(ov.deposit) > 0) return Number(ov.deposit);
   const svc = SERVICES[serviceKey] || SERVICES.retwist;
-  const val = Number(settings[svc.depositKey]);
+  const val = svc.depositKey ? Number(settings[svc.depositKey]) : NaN;
   return Number.isFinite(val) && val > 0 ? val : svc.defaultDeposit;
+}
+
+/* ---------------- Services & Prices model (services_json) ---------------- */
+function parseServicesJson() {
+  try {
+    const raw = settings.services_json;
+    if (!raw) return null;
+    const arr = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return Array.isArray(arr) ? arr.filter(s => s && typeof s.key === 'string') : null;
+  } catch { return null; }
+}
+function getServiceOverride(key) {
+  const list = parseServicesJson();
+  return list ? list.find(s => s.key === key) || null : null;
+}
+function buildServicesModel() {
+  const saved = parseServicesJson() || [];
+  const byKey = Object.fromEntries(saved.map(s => [s.key, s]));
+  const model = BASE_SERVICE_KEYS.map(k => {
+    const base = SERVICES_ORIGINAL[k];
+    const ed = SERVICE_EDIT_DEFAULTS[k] || {};
+    const sv = byKey[k] || {};
+    const depBase = Number(settings[base.depositKey]);
+    return {
+      key: k,
+      name: sv.name ?? base.name,
+      price: sv.price ?? base.price,
+      duration: sv.duration ?? ed.duration ?? '',
+      desc: sv.desc ?? ed.desc ?? '',
+      deposit: Number(sv.deposit ?? (Number.isFinite(depBase) && depBase > 0 ? depBase : base.defaultDeposit)),
+      active: sv.active !== false,
+      custom: false
+    };
+  });
+  saved.filter(s => !BASE_SERVICE_KEYS.includes(s.key) && /^custom-[a-z0-9]{3,16}$/.test(s.key)).forEach(s => {
+    model.push({
+      key: s.key, name: s.name || 'New service', price: s.price || '', duration: s.duration || '', desc: s.desc || '',
+      deposit: Number(s.deposit) || 20, active: s.active !== false, custom: true
+    });
+  });
+  return model;
+}
+function isServiceActive(key) {
+  const ov = getServiceOverride(key);
+  return !ov || ov.active !== false;
+}
+// Push saved overrides into the runtime SERVICES map (names, prices, meta, custom services).
+function applyServiceOverrides() {
+  const saved = parseServicesJson();
+  Object.keys(SERVICES).forEach(k => { if (!BASE_SERVICE_KEYS.includes(k)) delete SERVICES[k]; });
+  BASE_SERVICE_KEYS.forEach(k => { SERVICES[k] = { ...SERVICES_ORIGINAL[k] }; });
+  if (!saved) return;
+  buildServicesModel().forEach(m => {
+    const meta = [m.duration, m.desc].filter(Boolean).join(' · ');
+    if (SERVICES[m.key]) {
+      Object.assign(SERVICES[m.key], { name: m.name, price: m.price, meta: meta || SERVICES[m.key].meta, defaultDeposit: m.deposit });
+    } else if (m.custom) {
+      SERVICES[m.key] = { key: m.key, name: m.name, price: m.price, meta, defaultDeposit: m.deposit, depositKey: null, slugKey: 'cal_slug_retwist', custom: true };
+    }
+  });
+  if (!SERVICES[selectedService] || !isServiceActive(selectedService)) {
+    selectedService = Object.keys(SERVICES).find(k => isServiceActive(k) && k !== 'mobile') || 'retwist';
+  }
+}
+function applyServicesToPage() {
+  applyServiceOverrides();
+  const saved = parseServicesJson();
+  $$('[data-svc-custom-card]').forEach(el => el.remove());
+  if (!saved) return;
+  buildServicesModel().forEach(m => {
+    const dep = formatMoney(getDepositAmount(m.key));
+    $$(`[data-svc-name="${m.key}"]`).forEach(el => { el.textContent = m.name; });
+    $$(`[data-svc-price="${m.key}"]`).forEach(el => { el.textContent = m.price; });
+    $$(`[data-svc-price-dash="${m.key}"]`).forEach(el => { el.textContent = '— ' + m.price; });
+    $$(`[data-svc-deposit="${m.key}"]`).forEach(el => { el.textContent = `${dep} Deposit`; });
+    $$(`[data-svc-tile-meta="${m.key}"]`).forEach(el => { el.textContent = [m.duration, `${dep} deposit`].filter(Boolean).join(' · '); });
+    $$(`[data-svc-meta="${m.key}"]`).forEach(el => { el.textContent = [m.duration, `${dep} deposit toward total`].filter(Boolean).join(' · '); });
+    $$(`[data-svc-galkind="${m.key}"]`).forEach(el => { el.textContent = `${m.name} · ${m.price}`; });
+    $$(`[data-svc-cta-label="${m.key}"]`).forEach(el => { el.textContent = `Book a ${m.name} — ${m.price}`; });
+    $$(`[data-svc-card="${m.key}"]`).forEach(el => {
+      el.hidden = !m.active;
+      const title = el.querySelector('h3');
+      if (title) title.textContent = m.name;
+      const summary = el.querySelector('.bd p');
+      if (summary) summary.textContent = m.desc;
+      const body = el.querySelector('.svc-card-body');
+      if (body) {
+        let desc = body.querySelector('[data-service-description]');
+        if (!desc) {
+          desc = document.createElement('p');
+          desc.className = 'svc-meta';
+          desc.dataset.serviceDescription = '';
+          body.querySelector('.svc-meta')?.after(desc);
+        }
+        desc.textContent = m.desc;
+      }
+    });
+    if (m.key === 'mobile' && $('#book-mobile-btn')) $('#book-mobile-btn').hidden = !m.active;
+  });
+  // Custom services get their own card on the Services page.
+  const host = $('#services .service-cards');
+  if (host) {
+    buildServicesModel().filter(m => m.custom && m.active).forEach((m, i) => {
+      const art = document.createElement('article');
+      art.className = 'svc-card';
+      art.dataset.svcCustomCard = m.key;
+      art.innerHTML = `
+        <div class="svc-card-head"><span class="svc-num">New · ${escapeHtml(m.name)}</span><span class="svc-num">${escapeHtml(formatMoney(m.deposit))} Deposit</span></div>
+        <div class="svc-card-body">
+          <div class="svc-card-title-row"><h2>${escapeHtml(m.name)}</h2><span class="svc-price">${escapeHtml(m.price)}</span></div>
+          <div class="svc-meta">${escapeHtml([m.duration, formatMoney(m.deposit) + ' deposit toward total'].filter(Boolean).join(' · '))}</div>
+          ${m.desc ? `<p class="svc-meta">${escapeHtml(m.desc)}</p>` : ''}
+          <div><a href="#book?service=${encodeURIComponent(m.key)}" data-book-cta data-book-service="${escapeHtml(m.key)}" class="btn btn-bright btn-sm">Book ${escapeHtml(m.name)}</a></div>
+        </div>`;
+      host.append(art);
+    });
+  }
+}
+
+/* ---------------- Studio hours model (studio_hours_json) ---------------- */
+const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
+const DAY_SHORT = { 0: 'Sun', 1: 'Mon', 2: 'Tue', 3: 'Wed', 4: 'Thu', 5: 'Fri', 6: 'Sat' };
+function minToHHMM(m) { const h = Math.floor(m / 60); const mm = m % 60; return `${String(h).padStart(2, '0')}:${String(mm).padStart(2, '0')}`; }
+function hhmmToMin(s) { const [h, m] = String(s || '').split(':').map(Number); return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : NaN; }
+function fmtClock(min, compact = false) {
+  if (min >= 1440) return compact ? '12 AM' : '12:00 AM';
+  const h = Math.floor(min / 60); const m = min % 60;
+  const ap = h >= 12 ? 'PM' : 'AM';
+  const h12 = ((h + 11) % 12) + 1;
+  if (compact) return m ? `${h12}:${String(m).padStart(2, '0')} ${ap}` : `${h12} ${ap}`;
+  return `${h12}:${String(m).padStart(2, '0')} ${ap}`;
+}
+function defaultHoursModel() {
+  const out = {};
+  Object.entries(DEFAULT_HOURS_WINDOWS).forEach(([d, w]) => { out[d] = { open: true, start: minToHHMM(w.startMin), end: minToHHMM(w.endMin) }; });
+  return out;
+}
+function getHoursModel() {
+  try {
+    const raw = settings.studio_hours_json;
+    const obj = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null;
+    if (obj && typeof obj === 'object') {
+      const base = defaultHoursModel();
+      DAY_ORDER.forEach(d => {
+        const v = obj[d] ?? obj[String(d)];
+        if (v && typeof v === 'object' && !Number.isNaN(hhmmToMin(v.start)) && !Number.isNaN(hhmmToMin(v.end))) {
+          base[d] = { open: v.open !== false, start: v.start, end: v.end };
+        }
+      });
+      return base;
+    }
+  } catch { /* fall through to defaults */ }
+  return defaultHoursModel();
+}
+function getHoursWindow(dayIdx) {
+  const m = getHoursModel()[dayIdx];
+  const label = DEFAULT_HOURS_WINDOWS[dayIdx]?.label || DAY_SHORT[dayIdx];
+  if (!m || !m.open) return { label, closed: true, text: 'Closed' };
+  const startMin = hhmmToMin(m.start);
+  const endMin = hhmmToMin(m.end);
+  return { label, startMin, endMin, text: `${fmtClock(startMin)} – ${fmtClock(endMin)}` };
+}
+function hoursSummaryLines(model = getHoursModel()) {
+  const groups = new Map();
+  DAY_ORDER.forEach(d => {
+    const v = model[d];
+    const key = v && v.open ? `${fmtClock(hhmmToMin(v.start), true)}–${fmtClock(hhmmToMin(v.end), true)}` : 'Closed';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(d);
+  });
+  const lines = [];
+  groups.forEach((days, key) => {
+    const idx = days.map(d => DAY_ORDER.indexOf(d)).sort((a, b) => a - b);
+    const runs = [];
+    idx.forEach(i => {
+      const last = runs[runs.length - 1];
+      if (last && i === last[1] + 1) last[1] = i; else runs.push([i, i]);
+    });
+    const label = runs.map(([a, b]) => a === b ? DAY_SHORT[DAY_ORDER[a]] : (b === a + 1 ? `${DAY_SHORT[DAY_ORDER[a]]}, ${DAY_SHORT[DAY_ORDER[b]]}` : `${DAY_SHORT[DAY_ORDER[a]]}–${DAY_SHORT[DAY_ORDER[b]]}`)).join(', ');
+    lines.push({ first: idx[0], text: key === 'Closed' ? `${label} · Closed` : `${label} · ${key}` });
+  });
+  return lines.sort((a, b) => a.first - b.first).map(l => l.text);
+}
+function applyHoursToPage() {
+  if (!settings.studio_hours_json) return;
+  const lines = hoursSummaryLines();
+  $$('[data-hours-list]').forEach(ul => {
+    ul.replaceChildren(...lines.map(t => { const li = document.createElement('li'); li.textContent = t; return li; }));
+  });
+  updateHoursHintUI();
 }
 
 function getPayHandles() {
@@ -395,6 +672,19 @@ async function ensureSupabaseClient() {
   if (!live) return null;
   const { createClient } = await import('https://esm.sh/@supabase/supabase-js@2');
   sb = createClient(cfg.url, cfg.key, {
+    global: {
+      fetch: (input, init = {}) => {
+        const url = new URL(typeof input === 'string' ? input : input.url);
+        const method = (init.method || input.method || 'GET').toUpperCase();
+        const readRpc = /\/rpc\/(is_studio_admin|admin_email_allowed)$/.test(url.pathname);
+        if (isTestMode() && url.origin === cfg.url && !['GET', 'HEAD', 'OPTIONS'].includes(method) &&
+            !url.pathname.startsWith('/auth/') && !readRpc) {
+          return Promise.resolve(new Response(JSON.stringify({ message: 'Test Mode protects live data. Turn on live saving to make this change.' }),
+            { status: 409, headers: { 'Content-Type': 'application/json' } }));
+        }
+        return fetch(input, init);
+      }
+    },
     auth: {
       flowType: 'implicit',
       persistSession: true,
@@ -537,8 +827,21 @@ function updateBookCtas() {
   });
 }
 
+function applyRound6Settings() {
+  round6Ready = settings.round6_ux_schema_ready === 'true';
+  try {
+    const icons = settings.brand_icon_urls ? JSON.parse(settings.brand_icon_urls) : null;
+    window.FAITH_BRAND_ICON_URLS = icons && typeof icons === 'object' ? icons : null;
+  } catch { window.FAITH_BRAND_ICON_URLS = null; }
+  applyServicesToPage();
+  applyHoursToPage();
+}
+
 async function loadPublic() {
   if (!live) {
+    applyTestOverlay();
+    applyRound6Settings();
+    applySlots();
     applyLogoAndPayHandles();
     updateBookCtas();
     renderPublicReviews();
@@ -559,7 +862,9 @@ async function loadPublic() {
   } catch (e) {
     console.warn('Public settings load warning:', e.message || e);
   }
+  applyTestOverlay();
   await loadPublicReviews();
+  applyRound6Settings();
   applySlots();
   applyGalleryCustomLinks();
   applyLogoAndPayHandles();
@@ -849,7 +1154,7 @@ function updateBookingStepPills(step) {
 function renderBookingChoices() {
   const container = $('#book-choices');
   if (container) {
-    const mainKeys = ['retwist', 'all3', 'reattach', 'fullhead', 'treatment'];
+    const mainKeys = Object.keys(SERVICES).filter(k => k !== 'mobile' && isServiceActive(k));
     container.innerHTML = mainKeys.map(k => {
       const s = SERVICES[k];
       const dep = getDepositAmount(k);
@@ -950,6 +1255,8 @@ function renderBookingServiceOptions() {
         </label>
       </div>
     `;
+  } else if (SERVICES[selectedService]?.custom) {
+    html += `<p class="fp-sms-note">${escapeHtml(SERVICES[selectedService].meta || '')}${SERVICES[selectedService].meta ? ' · ' : ''}Faith confirms the exact details and total when she reviews your request.</p>`;
   }
 
   box.innerHTML = html;
@@ -963,7 +1270,7 @@ function getPostedWindowForDate(dateStr) {
   if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
-  return DEFAULT_HOURS_WINDOWS[dt.getUTCDay()] || null;
+  return getHoursWindow(dt.getUTCDay());
 }
 
 function validatePreferredDateTime(dateStr, timeStr) {
@@ -973,6 +1280,9 @@ function validatePreferredDateTime(dateStr, timeStr) {
     return { ok: false, message: 'Please choose today or a future date.' };
   }
   const win = getPostedWindowForDate(dateStr);
+  if (win && win.closed) {
+    return { ok: false, message: `Faith’s studio is closed on ${win.label}s. Please pick another day, or text Faith at (480) 806-7675 for special timing.` };
+  }
   if (!timeStr) {
     return {
       ok: false,
@@ -1051,12 +1361,12 @@ function updateHoursHintUI() {
   const timeVal = timeInput?.value || '';
   if (!dateVal) {
     hint.className = 'fp-hours-hint';
-    hint.textContent = 'Posted hours: Mon, Wed, Fri–Sun 8 AM–11:30 PM · Thu 8 AM–11:45 PM · Tue 11 PM–11:30 PM. Faith confirms your exact slot after reviewing your request.';
+    hint.textContent = `Posted hours: ${hoursSummaryLines().join(' · ')}. Faith confirms your exact slot after reviewing your request.`;
     return;
   }
   const check = validatePreferredDateTime(dateVal, timeVal || '12:00');
   const win = getPostedWindowForDate(dateVal);
-  if (timeVal && !check.ok) {
+  if ((timeVal || win?.closed) && !check.ok) {
     hint.className = 'fp-hours-hint warn';
     hint.textContent = check.message;
   } else {
@@ -1162,6 +1472,13 @@ function renderBookingScreen() {
 }
 
 async function insertBookingRecord(record) {
+  if (isTestMode()) {
+    loadTestBookings();
+    testBookings.unshift({ ...record, sample: true, status: 'pending_deposit',
+      created_at: new Date().toISOString(), hair_photo_paths: [] });
+    if (!writeJSON(TEST_BOOKINGS_KEY, testBookings)) throw Error('Browser storage is full. Reset test data and try again.');
+    return;
+  }
   const client = await ensureSupabaseClient();
   if (!client) throw Error('Booking backend is temporarily unavailable.');
 
@@ -1302,12 +1619,140 @@ function showDepositProofStep(info) {
   if (st) { st.textContent = ''; st.className = 'proof-status'; }
   const prev = $('#proof-upload-preview');
   if (prev) { prev.hidden = true; prev.src = ''; }
+  renderHairStep(info);
   proofSection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+/* ---------------- Pre-appointment hair photos (booking step 3 + My Account) ---------------- */
+function getHairPolicy() {
+  try {
+    const p = settings.hair_photo_policy ? JSON.parse(settings.hair_photo_policy) : null;
+    if (p && typeof p === 'object') {
+      return {
+        required: Array.isArray(p.required) ? p.required : ['reattach', 'fullhead'],
+        ask_all: p.ask_all !== false,
+        remind_days: Number(p.remind_days) > 0 ? Number(p.remind_days) : 2
+      };
+    }
+  } catch { /* defaults */ }
+  return { required: ['reattach', 'fullhead'], ask_all: true, remind_days: 2 };
+}
+function serviceKeyFromName(name) {
+  const n = String(name || '').toLowerCase();
+  if (n.includes('full-head') || n.includes('full head')) return 'fullhead';
+  if (n.includes('reattach')) return 'reattach';
+  if (n.includes('mobile')) return 'mobile';
+  if (n.includes('all 3')) return 'all3';
+  if (n.includes('treatment')) return 'treatment';
+  return 'retwist';
+}
+function hairRequiredFor(serviceKey) {
+  return getHairPolicy().required.includes(serviceKey);
+}
+function hairStatus(row) {
+  const paths = Array.isArray(row?.hair_photo_paths) ? row.hair_photo_paths : null;
+  if (!paths) return null; // schema not ready for this row
+  return paths.length ? 'received' : 'needed';
+}
+
+async function uploadHairPhoto(bookingId, file) {
+  if (!isImageFile(file)) throw Error('Images only (JPG, PNG, WEBP, or HEIC).');
+  if (file.size > MAX_CLIENT_PHOTO_BYTES) throw Error('Each photo must be under 10 MB.');
+  if (isTestMode()) {
+    loadTestBookings();
+    const row = testBookings.find(b => b.id === bookingId);
+    if (!row) throw Error('Sample booking not found. Reset test data and try again.');
+    if (row.hair_photo_paths.length >= 6) throw Error('Up to six photos per booking.');
+    const url = await fileToDataUrl(file);
+    if (!url) throw Error('That image could not be opened. Try JPG, PNG or WEBP.');
+    row.hair_photo_paths.push(url);
+    row.hair_photo_received_at = new Date().toISOString();
+    if (!writeJSON(TEST_BOOKINGS_KEY, testBookings)) throw Error('Browser storage is full.');
+    return url;
+  }
+  const client = await ensureSupabaseClient();
+  if (!client) throw Error('Photo uploads are temporarily unavailable.');
+  const path = `${bookingId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeFileExt(file.name)}`;
+  const up = await client.storage.from('hair-photos').upload(path, file, { contentType: file.type || 'image/jpeg', upsert: false });
+  if (up.error) throw Error(up.error.message || 'Upload could not complete.');
+  const rpc = await client.rpc('attach_hair_photo', { p_booking_id: bookingId, p_path: path });
+  if (rpc.error) throw Error(rpc.error.message);
+  if (rpc.data !== true) throw Error('Photo saved, but it could not be linked to this booking.');
+  return path;
+}
+
+function renderHairStep(info) {
+  const box = $('#hair-photo-step');
+  if (!box) return;
+  const policy = getHairPolicy();
+  const key = selectedService || serviceKeyFromName(info?.service);
+  const required = hairRequiredFor(key);
+  box.hidden = !(required || policy.ask_all);
+  const req = $('#hair-step-req');
+  if (req) req.textContent = required
+    ? 'Required for this service — Faith needs to see your hair before your visit.'
+    : 'Recommended — helps Faith plan your time and products.';
+  const badge = $('#hair-step-badge');
+  if (badge) { badge.textContent = required ? 'Required' : 'Recommended'; badge.className = 'status-badge warn'; }
+  const thumbs = $('#hair-thumbs');
+  if (thumbs) thumbs.replaceChildren();
+  const st = $('#hair-upload-status');
+  if (st) { st.textContent = ''; st.className = 'proof-status'; }
+}
+
+function wireHairStep() {
+  const input = $('#hair-file-input');
+  if (!input) return;
+  input.addEventListener('change', async () => {
+    const files = [...(input.files || [])].slice(0, 6);
+    const st = $('#hair-upload-status');
+    const thumbs = $('#hair-thumbs');
+    const badge = $('#hair-step-badge');
+    if (!files.length || !st) return;
+    st.className = 'proof-status';
+    if (!activeBooking) { st.textContent = 'Submit your appointment request first.'; st.classList.add('err'); return; }
+    files.forEach(f => {
+      if (!isImageFile(f) || !thumbs) return;
+      const im = document.createElement('img');
+      im.src = URL.createObjectURL(f);
+      im.alt = 'Your hair photo preview';
+      thumbs.append(im);
+    });
+    if (!activeBooking.savedToDb || !live) {
+      st.textContent = 'Photos noted. Add them from My Account once your request finishes saving.';
+      st.classList.add('err');
+      return;
+    }
+    st.textContent = `Sending ${files.length} photo${files.length === 1 ? '' : 's'} privately to Faith…`;
+    try {
+      for (const f of files) await uploadHairPhoto(activeBooking.id, f);
+      st.textContent = isTestMode() ? 'Hair photo received (Test Mode, this browser only).' : 'Hair photo received! Faith will see it with your booking.';
+      st.classList.add('ok');
+      if (badge) { badge.textContent = 'Received ✓'; badge.className = 'status-badge ok'; }
+    } catch (err) {
+      st.textContent = 'Could not send yet: ' + (err.message || 'try again') + ' — you can add it later in My Account.';
+      st.classList.add('err');
+    } finally {
+      input.value = '';
+    }
+  });
 }
 
 async function uploadProofFileToBucket(bookingId, file) {
   if (!isImageFile(file)) throw Error('Please choose an image file (JPG, PNG, WEBP, or HEIC screenshot).');
   if (file.size > MAX_PROOF_BYTES) throw Error('Screenshot is over 10 MB. Please choose a smaller image.');
+  if (isTestMode()) {
+    loadTestBookings();
+    const row = testBookings.find(b => b.id === bookingId);
+    const url = await fileToDataUrl(file);
+    if (!url) throw Error('That image could not be opened. Try JPG, PNG or WEBP.');
+    if (row) {
+      row.proof_path = url;
+      row.proof_uploaded_at = new Date().toISOString();
+      if (!writeJSON(TEST_BOOKINGS_KEY, testBookings)) throw Error('Browser storage is full.');
+    }
+    return url;
+  }
   const client = await ensureSupabaseClient();
   if (!client) throw Error('Deposit uploads are temporarily unavailable. Please text Faith at (480) 806-7675.');
   const ext = safeFileExt(file.name);
@@ -1444,7 +1889,12 @@ function wireBookingInteractions() {
       st.textContent = 'Uploading your screenshot privately to Faith…';
       try {
         const proofPath = await uploadProofFileToBucket(activeBooking.id, file);
-        const client = await ensureSupabaseClient();
+        const client = isTestMode() ? null : await ensureSupabaseClient();
+        if (isTestMode()) {
+          st.textContent = 'Screenshot received (Test Mode, this browser only).';
+          st.classList.add('ok');
+          return;
+        }
         if (activeBooking.savedToDb) {
           const rpc = await client.rpc('attach_deposit_proof', {
             p_booking_id: activeBooking.id,
@@ -1635,6 +2085,7 @@ function renderClientBookings(rows = [], note = '') {
   const st = $('#client-bookings-status');
   if (!list) return;
   if (st) st.textContent = note;
+  renderClientHairReminder(rows);
   if (!rows.length) {
     list.innerHTML = '<p style="font-size:13.5px;color:var(--dmuted)">No appointments under this account yet. Request a visit on the Booking page and it will appear here.</p>';
     return;
@@ -1662,6 +2113,56 @@ function renderClientBookings(rows = [], note = '') {
       </div>
     `;
 
+    const hs = hairStatus(row);
+    if (hs) {
+      const hairLine = document.createElement('div');
+      hairLine.className = 'client-hair-line ' + hs;
+      hairLine.innerHTML = hs === 'received'
+        ? `<span class="status-badge ok">Hair photo received ✓</span><span class="fp-sms-note">${row.hair_photo_paths.length} photo${row.hair_photo_paths.length === 1 ? '' : 's'} sent privately to Faith.</span>`
+        : `<span class="status-badge warn">Hair photo needed</span><span class="fp-sms-note">Show Faith how your hair looks right now${hairRequiredFor(serviceKeyFromName(row.service_name)) ? ' (required for this service)' : ''}.</span>`;
+      const lab = document.createElement('label');
+      lab.className = 'client-file-label client-hair-upload';
+      lab.textContent = hs === 'received' ? 'Add another photo' : 'Upload hair photo';
+      const inp = document.createElement('input');
+      inp.type = 'file';
+      inp.accept = 'image/*';
+      inp.multiple = true;
+      lab.append(inp);
+      const msg = document.createElement('span');
+      msg.className = 'proof-status';
+      msg.setAttribute('role', 'status');
+      inp.onchange = async () => {
+        const files = [...(inp.files || [])].slice(0, 6);
+        if (!files.length) return;
+        msg.className = 'proof-status';
+        if (row.localOnly) { msg.textContent = 'This booking is still syncing — try again in a minute.'; return; }
+        if (row.sample) {
+          try {
+            for (const f of files) await uploadHairPhoto(row.id, f);
+            msg.textContent = 'Saved in this browser (sample account).';
+            msg.classList.add('ok');
+            refreshClientAccountView();
+          } catch (err) {
+            msg.textContent = 'Could not save: ' + err.message;
+            msg.classList.add('err');
+          }
+          return;
+        }
+        msg.textContent = 'Uploading privately…';
+        try {
+          for (const f of files) await uploadHairPhoto(row.id, f);
+          msg.textContent = 'Hair photo received!';
+          msg.classList.add('ok');
+          await loadClientBookings();
+        } catch (err) {
+          msg.textContent = 'Could not upload: ' + (err.message || 'try again');
+          msg.classList.add('err');
+        }
+      };
+      hairLine.append(lab, msg);
+      card.append(hairLine);
+    }
+
     if (row.client_change_request) {
       const chg = document.createElement('p');
       chg.className = 'fp-sms-note';
@@ -1672,7 +2173,7 @@ function renderClientBookings(rows = [], note = '') {
     const actions = document.createElement('div');
     actions.className = 'client-appt-actions';
 
-    if (!isConfirmed && !hasProof) {
+    if (!isConfirmed && !hasProof && !row.sample) {
       const proofBtn = document.createElement('a');
       proofBtn.href = '#book?proof=1';
       proofBtn.className = 'btn btn-dark btn-sm';
@@ -1680,7 +2181,7 @@ function renderClientBookings(rows = [], note = '') {
       actions.append(proofBtn);
     }
 
-    if (round5SchemaReady && row.id && !row.localOnly) {
+    if (round5SchemaReady && row.id && !row.localOnly && !row.sample) {
       const chgBtn = document.createElement('button');
       chgBtn.type = 'button';
       chgBtn.className = 'btn-line-sm';
@@ -1732,6 +2233,10 @@ function renderClientBookings(rows = [], note = '') {
 }
 
 async function loadClientBookings() {
+  if (clientSampleMode && !session?.user?.id) {
+    renderClientBookings(getSampleClientRows(), 'Sample client account — preview only. Nothing here is saved to the live site.');
+    return;
+  }
   if (!sb || !session?.user?.id) {
     renderClientBookings([]);
     return;
@@ -1742,13 +2247,23 @@ async function loadClientBookings() {
     localRows = JSON.parse(localStorage.getItem(cacheKey) || '[]').map(r => ({ ...r, localOnly: true }));
   } catch { localRows = []; }
 
+  const baseCols = 'id,service_name,appointment_time,appointment_label,deposit_amount,status,proof_path,client_change_request,created_at';
   try {
-    const { data, error } = await sb
+    let res = await sb
       .from('bookings')
-      .select('id,service_name,appointment_time,appointment_label,deposit_amount,status,proof_path,client_change_request,created_at')
+      .select(baseCols + ',hair_photo_paths,hair_photo_received_at')
       .eq('user_id', session.user.id)
       .order('created_at', { ascending: false })
       .limit(20);
+    if (res.error) {
+      res = await sb
+        .from('bookings')
+        .select(baseCols)
+        .eq('user_id', session.user.id)
+        .order('created_at', { ascending: false })
+        .limit(20);
+    }
+    const { data, error } = res;
     if (error) throw error;
     const rows = data || [];
     renderClientBookings(rows, rows.length ? 'Live appointment status synced to your account.' : '');
@@ -1821,13 +2336,17 @@ async function refreshClientAccountView() {
   }
 
   const signedIn = !!session?.user;
-  if (outBox) outBox.hidden = signedIn;
-  if (inBox) inBox.hidden = !signedIn;
-  if (signOutBtn) signOutBtn.hidden = !signedIn;
+  const sampleView = !signedIn && PREVIEW && clientSampleMode;
+  if (outBox) outBox.hidden = signedIn || sampleView;
+  if (inBox) inBox.hidden = !(signedIn || sampleView);
+  if (signOutBtn) signOutBtn.hidden = !(signedIn || sampleView);
+  if (signOutBtn) signOutBtn.textContent = sampleView ? 'Exit sample account' : 'Sign out';
+  if ($('#client-sample-btn')) $('#client-sample-btn').hidden = !PREVIEW;
+  document.body.classList.toggle('client-sample-view', sampleView);
   if (badge) {
     badge.textContent = signedIn
       ? `Signed in as ${session.user.email || 'client'} · Session saved`
-      : 'Free email sign-in · Session stays signed in';
+      : (sampleView ? 'Sample client account · preview only' : 'Free email sign-in · Session stays signed in');
   }
 
   if (authCallbackError && authCallbackError.target === 'account') {
@@ -1838,6 +2357,9 @@ async function refreshClientAccountView() {
 
   if (signedIn) {
     await Promise.all([loadClientProfile(), loadClientBookings(), loadClientPhotos()]);
+  } else if (sampleView) {
+    renderClientPhotos([], 'Sample account: consultation photos you add here stay in this browser.');
+    await loadClientBookings();
   } else {
     renderClientPhotos([]);
     renderClientBookings([]);
@@ -1961,10 +2483,21 @@ function wireClientAccount() {
   });
 
   $('#client-signout')?.addEventListener('click', async () => {
+    if (clientSampleMode && !session?.user) {
+      clientSampleMode = false;
+      await refreshClientAccountView();
+      return;
+    }
     const client = await ensureSupabaseClient();
     await client?.auth.signOut();
     session = null;
     await refreshGlobalAuth();
+  });
+
+  $('#client-sample-btn')?.addEventListener('click', async () => {
+    if (!PREVIEW) return;
+    clientSampleMode = true;
+    await refreshClientAccountView();
   });
 
   $('#client-profile-form')?.addEventListener('submit', async e => {
@@ -2098,67 +2631,140 @@ function wireClientAccount() {
 
 /* ---------------- KLAS-Style Studio Admin ---------------- */
 function setAdminTab(tab) {
-  const valid = ['home', 'deposits', 'reviews', 'decisions', 'photos', 'settings'];
-  currentAdminTab = valid.includes(tab) ? tab : 'home';
+  const alias = { decisions: 'setup', settings: 'setup' };
+  const valid = ['home', 'deposits', 'services', 'photos', 'reviews', 'setup'];
+  const t = alias[tab] || tab;
+  currentAdminTab = valid.includes(t) ? t : 'home';
   $$('.admin-tab').forEach(b => b.classList.toggle('on', b.dataset.adminTab === currentAdminTab));
   $$('.admin-panel').forEach(p => p.classList.toggle('on', p.id === 'admin-panel-' + currentAdminTab));
 }
 
+function jumpToAdmin(tab, anchorId) {
+  setAdminTab(tab);
+  const el = anchorId ? document.getElementById(anchorId) : null;
+  if (el) {
+    setTimeout(() => {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      el.classList.remove('flash');
+      void el.offsetWidth;
+      el.classList.add('flash');
+    }, 60);
+  } else {
+    $('#admin-tabs')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+
 function getDecisionsProgress() {
-  const keys = ['brand_logo', 'studio_hours', 'reattach_pricing', 'booking_calendar'];
-  let done = 0;
-  keys.forEach(k => {
-    const val = decisionAnswers[k];
-    if (val && typeof val === 'object' && Object.values(val).some(v => String(v ?? '').trim().length > 0)) done++;
-  });
-  return { done, total: keys.length };
+  const steps = getOnboardingSteps();
+  return { done: steps.filter(s => s.done).length, total: steps.length };
+}
+
+function hasPayHandleSaved() {
+  return ['pay_cashapp', 'pay_venmo', 'pay_zelle', 'pay_applepay', 'pay_other'].some(k => String(settings[k] || '').trim());
+}
+
+// KLAS-grade guided setup: 7 steps, each with a plain sentence and a one-tap jump to the exact card.
+function getOnboardingSteps() {
+  const calAns = decisionAnswers.booking_calendar || {};
+  const hasCal = !!normalizeCalTarget(settings.cal_com_url);
+  return [
+    {
+      key: 'calendar', title: 'Calendar & booking', tab: 'setup', anchor: 'setup-calendar',
+      why: hasCal ? 'Cal.com is connected — clients pick open slots right on your site.' : 'Choose Cal.com live slots (free, guided) or keep your built-in request form.',
+      done: !!calAns.calendar_provider || hasCal
+    },
+    {
+      key: 'logo', title: 'Brand logo + favicon', tab: 'setup', anchor: 'setup-logo',
+      why: 'Pick 1 of 24 logos. Your browser-tab icon and phone home-screen icon update automatically.',
+      done: !!(decisionAnswers.brand_logo && decisionAnswers.brand_logo.logo_id)
+    },
+    {
+      key: 'hours', title: 'Studio hours', tab: 'setup', anchor: 'setup-hours',
+      why: 'Tap open/closed and pick times. Booking only offers times inside your hours.',
+      done: !!settings.studio_hours_json || Object.values(decisionAnswers.studio_hours || {}).some(v => String(v || '').trim())
+    },
+    {
+      key: 'services', title: 'Services & prices', tab: 'services', anchor: 'services-editor',
+      why: 'Change names, prices, durations and deposits anytime. Turn a service off to hide it.',
+      done: !!settings.services_json
+    },
+    {
+      key: 'photos', title: 'Gallery photos', tab: 'photos', anchor: 'photos-editor',
+      why: 'Tap any photo spot to swap in your own work — hero, services, gallery and About.',
+      done: Object.keys(currentImages).length > 0
+    },
+    {
+      key: 'pay', title: 'Pay handles & deposits', tab: 'setup', anchor: 'setup-pay',
+      why: 'Add Cash App, Venmo or Zelle so clients know where to send deposits.',
+      done: hasPayHandleSaved()
+    },
+    {
+      key: 'hair', title: 'Pre-appointment hair photos', tab: 'setup', anchor: 'setup-hair',
+      why: 'Ask clients for a “how my hair looks now” photo with every booking, with reminders.',
+      done: !!settings.hair_photo_policy
+    }
+  ];
+}
+
+function renderOnboarding() {
+  const list = $('#onboard-list');
+  if (!list) return;
+  const steps = getOnboardingSteps();
+  const done = steps.filter(s => s.done).length;
+  const firstTodo = steps.findIndex(s => !s.done);
+  if ($('#onboard-count')) $('#onboard-count').textContent = `${done} of ${steps.length} set up`;
+  if ($('#onboard-bar')) $('#onboard-bar').style.width = `${Math.round((done / steps.length) * 100)}%`;
+  list.replaceChildren(...steps.map((s, i) => {
+    const li = document.createElement('li');
+    li.className = 'ob-step ' + (s.done ? 'done' : (i === firstTodo ? 'next' : 'todo'));
+    li.innerHTML = `
+      <span class="ob-num" aria-hidden="true">${s.done ? '✓' : i + 1}</span>
+      <div class="ob-body"><b>${escapeHtml(s.title)}</b><span>${escapeHtml(s.why)}</span></div>
+      <button type="button" class="${i === firstTodo ? 'btn-admin-primary' : 'btn-admin-ghost'}">${s.done ? 'Review' : 'Set up →'}</button>
+    `;
+    li.querySelector('button').onclick = () => jumpToAdmin(s.tab, s.anchor);
+    return li;
+  }));
 }
 
 function renderAdminHome() {
   const hasCal = !!normalizeCalTarget(settings.cal_com_url);
   const customPhotoCount = Object.keys(currentImages).length;
   const hasPhotos = customPhotoCount > 0;
-  const decProg = getDecisionsProgress();
-  const decisionsDone = decProg.done >= decProg.total;
-  const pendingCount = bookingsList.filter(b => b.status === 'pending_deposit').length;
+  const steps = getOnboardingSteps();
+  const firstTodo = steps.find(s => !s.done);
+  const allRows = getAllDepositRows();
+  const pendingCount = allRows.filter(b => b.status === 'pending_deposit').length;
+  const hairNeeded = allRows.filter(b => b.status !== 'cancelled' && hairStatus(b) === 'needed' && isUpcoming(b)).length;
   const pendingReviewsCount = reviewsListAdmin.filter(r => r.status === 'pending').length;
 
-  const setGs = (id, done) => {
-    const el = $('#' + id);
-    if (!el) return;
-    el.classList.toggle('done', done);
-    const tick = el.querySelector('.gs-tick');
-    if (tick) tick.textContent = done ? '✓' : '○';
-  };
-  setGs('gs-cal', true); // First-party request form is already live; Cal.com is optional upgrade
-  setGs('gs-photos', hasPhotos);
-  setGs('gs-decisions', decisionsDone);
+  renderOnboarding();
 
   const nextText = $('#admin-next-step-text');
   const nextBtn = $('#admin-next-step-btn');
   if (nextText && nextBtn) {
-    if (!realSiteSchemaReady) {
+    if (live && !realSiteSchemaReady && isAdminVerified) {
       nextText.textContent = 'Online booking storage is not ready yet. Contact your site support team.';
-      nextBtn.textContent = 'Check Settings';
-      nextBtn.onclick = () => setAdminTab('settings');
+      nextBtn.textContent = 'Open Setup';
+      nextBtn.onclick = () => setAdminTab('setup');
     } else if (pendingCount > 0) {
       nextText.textContent = `Review ${pendingCount} ${pendingCount === 1 ? 'booking' : 'bookings'} waiting on deposit confirmation.`;
       nextBtn.textContent = 'Open Deposits';
+      nextBtn.onclick = () => setAdminTab('deposits');
+    } else if (hairNeeded > 0) {
+      nextText.textContent = `${hairNeeded} upcoming ${hairNeeded === 1 ? 'client still needs' : 'clients still need'} to send a hair photo.`;
+      nextBtn.textContent = 'See who';
       nextBtn.onclick = () => setAdminTab('deposits');
     } else if (pendingReviewsCount > 0) {
       nextText.textContent = `Moderate ${pendingReviewsCount} new client ${pendingReviewsCount === 1 ? 'review' : 'reviews'} waiting for approval.`;
       nextBtn.textContent = 'Open Reviews';
       nextBtn.onclick = () => setAdminTab('reviews');
-    } else if (!round5SchemaReady) {
-      nextText.textContent = 'Account features and review moderation are not ready yet. Contact your site support team.';
-      nextBtn.textContent = 'View Settings';
-      nextBtn.onclick = () => setAdminTab('settings');
-    } else if (!decisionsDone) {
-      nextText.textContent = `Answer the ${decProg.total - decProg.done} remaining studio decision${decProg.total - decProg.done === 1 ? '' : 's'} (logo, hours, prices, calendar).`;
-      nextBtn.textContent = 'Open Decisions';
-      nextBtn.onclick = () => setAdminTab('decisions');
+    } else if (firstTodo) {
+      nextText.textContent = `Set up: ${firstTodo.title}. ${firstTodo.why}`;
+      nextBtn.textContent = 'Set it up →';
+      nextBtn.onclick = () => jumpToAdmin(firstTodo.tab, firstTodo.anchor);
     } else {
-      nextText.textContent = 'First-party booking requests, client accounts, deposit proofs, and studio photos are active.';
+      nextText.textContent = 'Your studio is fully set up. New bookings, deposits and hair photos will show here.';
       nextBtn.textContent = 'View Deposits';
       nextBtn.onclick = () => setAdminTab('deposits');
     }
@@ -2173,7 +2779,7 @@ function renderAdminHome() {
   if (calNote) {
     calNote.textContent = hasCal
       ? `Cal.com embed live at ${normalizeCalTarget(settings.cal_com_url).fullUrl}`
-      : 'Clients submit booking requests directly on this site. Paste a Cal.com URL in Settings if you want live calendar slots.';
+      : 'Clients request bookings right on this site. Connect free Cal.com in Setup for live open slots.';
   }
 
   const phEl = $('#conn-photos-status');
@@ -2184,14 +2790,14 @@ function renderAdminHome() {
   const phNote = $('#conn-photos-note');
   if (phNote) {
     phNote.textContent = hasPhotos
-      ? `${customPhotoCount} custom studio photo${customPhotoCount === 1 ? '' : 's'} live on the site.`
+      ? `${customPhotoCount} custom studio photo${customPhotoCount === 1 ? '' : 's'} on the site.`
       : 'Your portfolio starter photos are live; swap any photo anytime in Photos.';
   }
 
   const authEl = $('#conn-auth-status');
   if (authEl) {
-    authEl.className = 'status-pill ok';
-    authEl.textContent = 'Working';
+    authEl.className = 'status-pill ' + (isAdminVerified ? 'ok' : 'muted');
+    authEl.textContent = isAdminVerified ? 'Working' : 'Sample preview';
   }
 
   const depEl = $('#conn-deposits-status');
@@ -2202,6 +2808,16 @@ function renderAdminHome() {
     depNote.textContent = realSiteSchemaReady
       ? 'Private screenshot storage and deposit confirmation list are active.'
       : 'Private deposit proofs and booking storage are not ready yet. Contact your site support team.';
+  }
+
+  const hairEl = $('#conn-hair-status');
+  const hairNote = $('#conn-hair-note');
+  if (hairEl && hairNote) {
+    hairEl.className = 'status-pill ' + (round6Ready ? 'ok' : 'warn');
+    hairEl.textContent = round6Ready ? 'Ready' : 'Setup needed';
+    hairNote.textContent = round6Ready
+      ? 'Private hair-photo storage is on. Clients upload right after booking and in My Account.'
+      : 'Hair-photo storage is not switched on yet. Clients can still share photos in My Account.';
   }
 
   const pBadge = $('#admin-pending-badge');
@@ -2216,7 +2832,7 @@ function renderAdminHome() {
   }
   const dBadge = $('#admin-decisions-badge');
   if (dBadge) {
-    const remaining = decProg.total - decProg.done;
+    const remaining = steps.filter(s => !s.done).length;
     dBadge.textContent = String(remaining);
     dBadge.hidden = remaining === 0;
   }
@@ -2293,10 +2909,156 @@ async function loadAdminClientPhotos() {
   }
 }
 
+/* ---------------- Test Mode sample bookings ---------------- */
+function loadTestBookings() {
+  const saved = readJSON(TEST_BOOKINGS_KEY, null);
+  if (Array.isArray(saved) && saved.length) { testBookings = saved; return; }
+  testBookings = seedSampleBookings({
+    cashapp: String(settings.pay_cashapp || '').trim(),
+    venmo: String(settings.pay_venmo || '').trim(),
+    zelle: String(settings.pay_zelle || '').trim()
+  });
+  writeJSON(TEST_BOOKINGS_KEY, testBookings);
+}
+function saveTestBookings() { writeJSON(TEST_BOOKINGS_KEY, testBookings); }
+function resetTestBookings() {
+  try { localStorage.removeItem(TEST_BOOKINGS_KEY); } catch { /* ignore */ }
+  lastUndo = null;
+  loadTestBookings();
+}
+function getAllDepositRows() {
+  const real = isAdminVerified && !isTestMode() ? bookingsList : [];
+  const sample = isTestMode() ? testBookings : [];
+  return [...sample, ...real];
+}
+function isUpcoming(row) {
+  if (!row.appointment_time) return false;
+  const t = new Date(row.appointment_time).getTime();
+  return Number.isFinite(t) && t > Date.now() - 6 * 60 * 60 * 1000;
+}
+function sortDepositRows(rows) {
+  return rows.sort((a, b) => {
+    if (a.status !== b.status) return a.status === 'pending_deposit' ? -1 : 1;
+    const ta = a.appointment_time ? new Date(a.appointment_time).getTime() : new Date(a.created_at).getTime();
+    const tb = b.appointment_time ? new Date(b.appointment_time).getTime() : new Date(b.created_at).getTime();
+    return a.status === 'pending_deposit' ? ta - tb : tb - ta;
+  });
+}
+
+function showDepToast(text, undoFn) {
+  const t = $('#dep-toast');
+  if (!t) return;
+  t.innerHTML = `<span>${escapeHtml(text)}</span>`;
+  if (undoFn) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn-admin-ghost';
+    b.textContent = 'Undo';
+    b.onclick = () => { undoFn(); t.hidden = true; };
+    t.append(b);
+  }
+  t.hidden = false;
+  clearTimeout(showDepToast._t);
+  showDepToast._t = setTimeout(() => { t.hidden = true; }, 7000);
+}
+
+function reminderMailto(row) {
+  const first = String(row.client_name || '').split(' ')[0] || 'there';
+  const when = row.appointment_time ? formatDateTime(row.appointment_time) : 'your upcoming appointment';
+  const subject = `Quick photo before your ${row.service_name ? row.service_name.split(' · ')[0] : 'appointment'} 🎀`;
+  const body = `Hi ${first}!\n\nBefore ${when}, could you send me a quick photo of how your hair looks right now? ` +
+    `It helps me plan your time and products.\n\nYou can upload it in My Account: ${location.origin}/#account\n\nThank you!\nFaith · Loc'd In with Faith`;
+  return `mailto:${encodeURIComponent(row.client_email || '')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
+async function setDepositStatus(row, confirm) {
+  const patch = confirm
+    ? { status: 'confirmed', confirmed_by: row.sample ? 'You (test)' : (session?.user?.email || 'admin'), confirmed_at: new Date().toISOString() }
+    : { status: 'pending_deposit', confirmed_by: null, confirmed_at: null };
+  if (row.sample) {
+    const i = testBookings.findIndex(b => b.id === row.id);
+    if (i === -1) return false;
+    const prev = { status: testBookings[i].status, confirmed_by: testBookings[i].confirmed_by, confirmed_at: testBookings[i].confirmed_at };
+    testBookings[i] = { ...testBookings[i], ...patch };
+    saveTestBookings();
+    renderDepositsList();
+    renderAdminHome();
+    showDepToast(confirm ? `${row.client_name} moved to Confirmed.` : `${row.client_name} moved back to Pending.`, () => {
+      testBookings[i] = { ...testBookings[i], ...prev };
+      saveTestBookings();
+      renderDepositsList();
+      renderAdminHome();
+    });
+    return true;
+  }
+  if (!sb || !session || !isAdminVerified) return false;
+  const { error } = await sb.from('bookings').update(patch).eq('id', row.id);
+  if (error) { alert('Could not update booking: ' + error.message); return false; }
+  await loadAdminBookings();
+  return true;
+}
+
+async function markHairReminded(row) {
+  const stamp = new Date().toISOString();
+  if (row.sample) {
+    const i = testBookings.findIndex(b => b.id === row.id);
+    if (i !== -1) { testBookings[i].hair_photo_reminded_at = stamp; saveTestBookings(); }
+    renderDepositsList();
+    return;
+  }
+  if (!sb || !session || !isAdminVerified) return;
+  const { error } = await sb.from('bookings').update({ hair_photo_reminded_at: stamp }).eq('id', row.id);
+  if (!error) await loadAdminBookings();
+}
+
+async function openHairPhotos(row) {
+  const dlg = $('#proof-dialog');
+  const img = $('#proof-dialog-img');
+  const st = $('#proof-dialog-status');
+  if (!dlg || !img || !st) return;
+  $('#proof-dialog-title').textContent = 'Hair photo (before)';
+  img.hidden = true;
+  img.src = '';
+  st.textContent = 'Loading private hair photo…';
+  if (typeof dlg.showModal === 'function') dlg.showModal(); else dlg.setAttribute('open', 'open');
+  const paths = row.hair_photo_paths || [];
+  const gallery = $('#proof-dialog-thumbs');
+  if (gallery) gallery.replaceChildren();
+  const urls = [];
+  for (const p of paths) {
+    if (String(p).startsWith('data:image/')) { urls.push(p); continue; }
+    if (row.sample || String(p).startsWith('sample:')) { urls.push(sampleHairUrl(p)); continue; }
+    if (!sb) continue;
+    const { data } = await sb.storage.from('hair-photos').createSignedUrl(p, 300);
+    if (data?.signedUrl) urls.push(data.signedUrl);
+  }
+  if (!urls.length) { st.textContent = 'Could not load the hair photo.'; return; }
+  const show = u => { img.src = u; img.hidden = false; };
+  show(urls[0]);
+  st.textContent = `${row.client_name || row.client_email} · ${row.service_name} · ${urls.length} photo${urls.length === 1 ? '' : 's'}${row.sample ? ' · SAMPLE' : ''}`;
+  if (gallery && urls.length > 1) {
+    gallery.replaceChildren(...urls.map(u => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.innerHTML = `<img src="${escapeHtml(u)}" alt="Hair photo thumbnail">`;
+      b.onclick = () => show(u);
+      return b;
+    }));
+  }
+}
+
 function renderDepositsList() {
   const list = $('#admin-deposits-list');
   if (!list) return;
-  const rows = bookingsList.filter(b => depositFilter === 'all' ? true : b.status === depositFilter);
+  const testBar = $('#dep-test-bar');
+  if (testBar) testBar.hidden = !isTestMode();
+  const rows = sortDepositRows(getAllDepositRows().filter(b => depositFilter === 'all' ? true : b.status === depositFilter));
+  const st = $('#admin-deposits-status');
+  if (st && (isTestMode() || !isAdminVerified)) {
+    const all = getAllDepositRows();
+    const pend = all.filter(b => b.status === 'pending_deposit').length;
+    st.textContent = `${pend} pending deposit · ${all.length - pend} confirmed${isTestMode() ? ' · includes SAMPLE bookings (Test Mode)' : ''}`;
+  }
   if (!rows.length) {
     list.innerHTML = `<p style="color:var(--muted)">No ${depositFilter === 'all' ? '' : depositFilter.replace('_', ' ') + ' '}bookings yet.</p>`;
     return;
@@ -2304,7 +3066,7 @@ function renderDepositsList() {
   list.replaceChildren(...rows.map(row => {
     const isConfirmed = row.status === 'confirmed';
     const card = document.createElement('article');
-    card.className = 'dep-row ' + (isConfirmed ? 'confirmed' : 'pending');
+    card.className = 'dep-row ' + (isConfirmed ? 'confirmed' : 'pending') + (row.sample ? ' sample' : '');
 
     const whenText = row.appointment_time
       ? formatDateTime(row.appointment_time)
@@ -2317,7 +3079,7 @@ function renderDepositsList() {
     card.innerHTML = `
       <div class="dep-row-top">
         <div class="dep-row-who">
-          <b>${escapeHtml(row.client_name || row.client_email)}</b>
+          <b>${escapeHtml(row.client_name || row.client_email)}${row.sample ? ' <span class="sample-pill">SAMPLE</span>' : ''}</b>
           <span>${escapeHtml(row.client_email)}${row.client_phone ? ' · ' + escapeHtml(row.client_phone) : ''}</span>
         </div>
         <span class="status-pill ${isConfirmed ? 'ok' : 'warn'}">${isConfirmed ? 'Confirmed' : 'Pending deposit'}</span>
@@ -2331,6 +3093,50 @@ function renderDepositsList() {
       ${row.notes ? `<div class="dep-row-meta"><span><b>Client notes:</b> ${escapeHtml(row.notes)}</span></div>` : ''}
       ${row.client_change_request ? `<div class="dep-row-meta"><span style="color:var(--pink-chrome)"><b>Reschedule/cancel note:</b> ${escapeHtml(row.client_change_request)}</span></div>` : ''}
     `;
+
+    // Hair photo status (pre-appointment)
+    const hs = hairStatus(row);
+    if (hs) {
+      const hair = document.createElement('div');
+      hair.className = 'dep-hair ' + hs;
+      if (hs === 'received') {
+        hair.innerHTML = `<span class="status-pill ok">Hair photo received</span>`;
+        const vb = document.createElement('button');
+        vb.type = 'button';
+        vb.className = 'btn-admin-ghost';
+        vb.textContent = `View hair photo${row.hair_photo_paths.length > 1 ? 's (' + row.hair_photo_paths.length + ')' : ''}`;
+        vb.onclick = () => openHairPhotos(row);
+        hair.append(vb);
+      } else {
+        hair.innerHTML = `<span class="status-pill warn">Hair photo reminder needed</span>`;
+        if (row.hair_photo_reminded_at) {
+          const note = document.createElement('span');
+          note.className = 'dep-hair-note';
+          note.textContent = `Reminded ${formatDateTime(row.hair_photo_reminded_at)}`;
+          hair.append(note);
+        }
+        if (row.client_email && row.email_updates_opt_in === true && !row.sample) {
+          const mail = document.createElement('a');
+          mail.className = 'btn-admin-ghost';
+          mail.href = reminderMailto(row);
+          mail.textContent = 'Email reminder (draft)';
+          mail.title = 'Opens a ready-to-send email in your mail app. Nothing is sent automatically.';
+          hair.append(mail);
+        } else {
+          const note = document.createElement('span');
+          note.className = 'dep-hair-note';
+          note.textContent = 'Client did not opt in to email — they see the reminder in My Account.';
+          hair.append(note);
+        }
+        const mk = document.createElement('button');
+        mk.type = 'button';
+        mk.className = 'btn-admin-ghost';
+        mk.textContent = 'Mark reminded';
+        mk.onclick = () => markHairReminded(row);
+        hair.append(mk);
+      }
+      card.append(hair);
+    }
 
     if (isConfirmed && (row.confirmed_by || row.confirmed_at)) {
       const audit = document.createElement('div');
@@ -2363,17 +3169,8 @@ function renderDepositsList() {
     toggleBtn.textContent = isConfirmed ? 'Undo' : 'Mark deposit paid';
     toggleBtn.onclick = async () => {
       toggleBtn.disabled = true;
-      const nextStatus = isConfirmed ? 'pending_deposit' : 'confirmed';
-      const patch = nextStatus === 'confirmed'
-        ? { status: 'confirmed', confirmed_by: session.user.email || 'admin', confirmed_at: new Date().toISOString() }
-        : { status: 'pending_deposit', confirmed_by: null, confirmed_at: null };
-      const { error } = await sb.from('bookings').update(patch).eq('id', row.id);
-      if (error) {
-        alert('Could not update booking: ' + error.message);
-        toggleBtn.disabled = false;
-        return;
-      }
-      await loadAdminBookings();
+      const ok = await setDepositStatus(row, !isConfirmed);
+      if (!ok) toggleBtn.disabled = false;
     };
     actions.append(toggleBtn);
     card.append(actions);
@@ -2386,12 +3183,20 @@ async function openProofScreenshot(row) {
   const img = $('#proof-dialog-img');
   const st = $('#proof-dialog-status');
   if (!dlg || !img || !st) return;
+  if ($('#proof-dialog-title')) $('#proof-dialog-title').textContent = 'Deposit proof';
+  if ($('#proof-dialog-thumbs')) $('#proof-dialog-thumbs').replaceChildren();
   img.hidden = true;
   img.src = '';
   st.textContent = 'Loading private screenshot…';
   if (typeof dlg.showModal === 'function') dlg.showModal();
   else dlg.setAttribute('open', 'open');
 
+  if (row.sample) {
+    st.textContent = `${row.client_name} · ${row.service_name} · ${formatMoney(row.deposit_amount)} · SAMPLE screenshot`;
+    img.src = row.proof_path?.startsWith('data:image/') ? row.proof_path : sampleProofUrl(row);
+    img.hidden = false;
+    return;
+  }
   const { data, error } = await sb.storage.from('deposit-proofs').createSignedUrl(row.proof_path, 120);
   if (error || !data?.signedUrl) {
     st.textContent = 'Could not load screenshot: ' + (error?.message || 'File not found');
@@ -2509,6 +3314,24 @@ function renderAdminReviewsList() {
 }
 
 /* ---------------- Admin Decisions (4 Only + 12 Read-only Defaults) ---------------- */
+function fitLogosIn(root) {
+  requestAnimationFrame(() => {
+    root.querySelectorAll('.logo-fit').forEach(stage => {
+      const logo = stage.querySelector('.fl-logo');
+      if (!logo) return;
+      logo.style.transform = 'none';
+      const sw = stage.clientWidth - 24;
+      const sh = stage.clientHeight - 16;
+      const lw = logo.scrollWidth || logo.offsetWidth;
+      const lh = logo.scrollHeight || logo.offsetHeight;
+      if (!lw || !lh) return;
+      const max = Number(stage.dataset.maxScale || 1.6);
+      const s = Math.max(0.4, Math.min(max, sw / lw, sh / lh));
+      logo.style.transform = `scale(${s.toFixed(3)})`;
+    });
+  });
+}
+
 function renderLogoPicker() {
   const wrap = $('#admin-logo-picker');
   if (!wrap) return;
@@ -2521,24 +3344,130 @@ function renderLogoPicker() {
   wrap.replaceChildren(...allLogos.map((logo, idx) => {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'logo-choice-card' + (selectedLogoId === logo.id ? ' on' : '');
+    const isOn = selectedLogoId === logo.id;
+    btn.className = 'logo-choice-card' + (isOn ? ' on' : '');
     btn.dataset.logoId = logo.id;
-    btn.setAttribute('aria-pressed', selectedLogoId === logo.id ? 'true' : 'false');
+    btn.setAttribute('aria-label', `Inspect logo ${idx + 1}: ${logo.name}${isOn ? ' (selected)' : ''}`);
     const markup = typeof logo.render === 'function'
       ? logo.render()
       : (window.FAITH_LOGO_API ? window.FAITH_LOGO_API.renderHtml(logo.id) : '');
     btn.innerHTML = `
-      <div class="logo-choice-stage">${markup}</div>
-      <div class="logo-choice-meta">#${idx + 1} · ${escapeHtml(logo.name)}</div>
+      <div class="logo-choice-stage logo-fit">${markup}</div>
+      <div class="logo-choice-meta"><span>#${idx + 1} · ${escapeHtml(logo.name.replace(' (Default)', ''))}</span>${isOn ? '<span class="logo-on-badge">✓ Selected</span>' : '<span class="logo-zoom-hint">Tap to zoom</span>'}</div>
     `;
-    btn.onclick = () => {
-      selectedLogoId = logo.id;
-      localStorage.setItem('faith_logo_preview', logo.id);
-      if (window.FAITH_LOGO_API) window.FAITH_LOGO_API.apply(logo.id);
-      renderLogoPicker();
-    };
+    btn.onclick = () => openLogoLightbox(idx);
     return btn;
   }));
+  fitLogosIn(wrap);
+  renderFaviconPreview();
+}
+
+function renderFaviconPreview() {
+  const box = $('#favicon-preview');
+  if (!box || !window.FAITH_ICON_API) return;
+  box.innerHTML = window.FAITH_ICON_API.previewHtml(selectedLogoId);
+}
+
+let lightboxIdx = 0;
+function openLogoLightbox(idx) {
+  const dlg = $('#logo-lightbox');
+  const allLogos = window.FAITH_LOGOS || [];
+  if (!dlg || !allLogos.length) return;
+  lightboxIdx = (idx + allLogos.length) % allLogos.length;
+  const logo = allLogos[lightboxIdx];
+  const markup = typeof logo.render === 'function' ? logo.render() : '';
+  $('#lb-count').textContent = `Logo ${lightboxIdx + 1} of ${allLogos.length} · ${logo.group || ''}`;
+  $('#lb-name').textContent = logo.name;
+  $('#lb-note').textContent = logo.note || '';
+  $('#lb-stage').innerHTML = markup;
+  $('#lb-stage-light').innerHTML = markup;
+  $('#lb-header').innerHTML = `<span class="lb-header-mock">${markup}</span><span class="lb-header-btn">Book now</span>`;
+  if (window.FAITH_ICON_API) $('#lb-icons').innerHTML = window.FAITH_ICON_API.previewHtml(logo.id);
+  const sel = $('#lb-select');
+  const isOn = selectedLogoId === logo.id;
+  sel.textContent = isOn ? '✓ Selected — this is your logo' : 'Select this logo';
+  sel.disabled = isOn;
+  if (!dlg.open) {
+    if (typeof dlg.showModal === 'function') dlg.showModal(); else dlg.setAttribute('open', 'open');
+  }
+  fitLogosIn(dlg);
+}
+
+async function selectLogo(logoId, statusSel = '#dec-logo-status') {
+  const logoObj = (window.FAITH_LOGOS || []).find(l => l.id === logoId);
+  if (!logoObj) return;
+  selectedLogoId = logoObj.id;
+  try { localStorage.setItem('faith_logo_preview', logoObj.id); } catch { /* ignore */ }
+  if (window.FAITH_LOGO_API) window.FAITH_LOGO_API.apply(logoObj.id); // favicon + touch icon follow via faith-logo-change
+  renderLogoPicker();
+  await saveLogoChoice(logoObj, statusSel);
+}
+
+async function saveLogoChoice(logoObj, statusSel = '#dec-logo-status') {
+  const note = ($('#dec-logo-note')?.value || '').trim();
+  const st = $(statusSel);
+  const ok = await saveDecisionRow('brand_logo', { logo_id: logoObj.id, logo_name: logoObj.name, logo_note: note }, statusSel);
+  if (!ok) return false;
+  const res = await saveSettingsRows([{ key: 'active_logo', value: logoObj.id }]);
+  if (!res.ok) { if (st) st.textContent = 'Logo not published: ' + res.msg; return false; }
+  if (res.test) {
+    if (st) st.textContent = `“${logoObj.name}” selected · tab icon + phone icon updated (Test Mode, this browser).`;
+  } else {
+    if (st) st.textContent = `Published “${logoObj.name}” — the live site, browser-tab icon and phone icon now use it.`;
+    uploadBrandIcons(logoObj.id);
+  }
+  applyLogoAndPayHandles();
+  renderAdminHome();
+  return true;
+}
+
+// Live publish: host 180/192/512 PNGs so iOS/Android "Add to Home Screen" gets a real image URL.
+async function uploadBrandIcons(logoId) {
+  if (!sb || !session || !isAdminVerified || !window.FAITH_ICON_API) return;
+  try {
+    const out = { logo: logoId };
+    for (const size of [180, 192, 512]) {
+      const blob = await window.FAITH_ICON_API.blob(logoId, size);
+      if (!blob) continue;
+      const path = `brand/icon-${logoId}-${size}.png`;
+      const up = await sb.storage.from('site-images').upload(path, blob, { contentType: 'image/png', upsert: true });
+      if (up.error) return;
+      out['u' + size] = sb.storage.from('site-images').getPublicUrl(path).data.publicUrl + '?v=' + Date.now();
+    }
+    await sb.from('site_settings').upsert({ key: 'brand_icon_urls', value: JSON.stringify(out) });
+    settings.brand_icon_urls = JSON.stringify(out);
+    window.FAITH_BRAND_ICON_URLS = out;
+    window.FAITH_ICON_API.refresh();
+  } catch { /* data-URL icons stay active */ }
+}
+
+function wireLogoLightbox() {
+  const dlg = $('#logo-lightbox');
+  if (!dlg || dlg.dataset.wired) return;
+  dlg.dataset.wired = '1';
+  $('#lb-prev').onclick = () => openLogoLightbox(lightboxIdx - 1);
+  $('#lb-next').onclick = () => openLogoLightbox(lightboxIdx + 1);
+  $('#lb-close').onclick = () => dlg.close();
+  $('#lb-select').onclick = async () => {
+    const logo = (window.FAITH_LOGOS || [])[lightboxIdx];
+    if (!logo) return;
+    await selectLogo(logo.id);
+    openLogoLightbox(lightboxIdx);
+  };
+  dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+  dlg.addEventListener('keydown', e => {
+    if (e.key === 'ArrowLeft') { e.preventDefault(); openLogoLightbox(lightboxIdx - 1); }
+    if (e.key === 'ArrowRight') { e.preventDefault(); openLogoLightbox(lightboxIdx + 1); }
+  });
+  let sx = null;
+  dlg.addEventListener('touchstart', e => { sx = e.touches[0]?.clientX ?? null; }, { passive: true });
+  dlg.addEventListener('touchend', e => {
+    if (sx == null) return;
+    const dx = (e.changedTouches[0]?.clientX ?? sx) - sx;
+    if (Math.abs(dx) > 60) openLogoLightbox(lightboxIdx + (dx < 0 ? 1 : -1));
+    sx = null;
+  });
+  window.addEventListener('resize', () => { if (dlg.open) fitLogosIn(dlg); if ($('#admin-logo-picker')) fitLogosIn($('#admin-logo-picker')); });
 }
 
 function renderReadonlyDefaults() {
@@ -2551,44 +3480,32 @@ function renderReadonlyDefaults() {
 
 function hydrateDecisionForms() {
   renderDecisionMode();
-  selectedLogoId = settings.active_logo || 'flyer-chrome-pink';
-  $$('#admin-panel-decisions input[type="radio"]').forEach(input => { input.checked = input.defaultChecked; });
+  selectedLogoId = settings.active_logo || localStorage.getItem('faith_logo_preview') || 'flyer-chrome-pink';
+  $$('#admin-panel-setup input[type="radio"]').forEach(input => { input.checked = input.defaultChecked; });
   const logoAns = decisionAnswers.brand_logo || {};
-  if (logoAns.logo_id) selectedLogoId = logoAns.logo_id;
+  if (logoAns.logo_id && isTestMode()) selectedLogoId = logoAns.logo_id;
   if ($('#dec-logo-note')) $('#dec-logo-note').value = logoAns.logo_note || '';
   if ($('#dec-logo-status')) $('#dec-logo-status').textContent = logoAns.logo_name ? `Saved: ${logoAns.logo_name}` : '';
   renderLogoPicker();
 
-  const hoursAns = decisionAnswers.studio_hours || {};
-  $$('[data-dec-hours]').forEach(inp => {
-    inp.value = hoursAns[inp.dataset.decHours] || '';
-  });
+  renderHoursPicker();
   if ($('#dec-hours-status')) {
-    const hasH = Object.values(hoursAns).some(v => String(v || '').trim().length > 0);
+    const hasH = !!settings.studio_hours_json || Object.values(decisionAnswers.studio_hours || {}).some(v => String(v || '').trim().length > 0);
     $('#dec-hours-status').textContent = hasH ? 'Saved' : '';
   }
 
-  const priceAns = decisionAnswers.reattach_pricing || {};
-  if (priceAns.full_head_price) {
-    const rad = $(`input[name="dec_reattach_full"][value="${priceAns.full_head_price}"]`);
-    if (rad) rad.checked = true;
-  }
-  if (priceAns.prep_required) {
-    const rad = $(`input[name="dec_prep_rule"][value="${priceAns.prep_required}"]`);
-    if (rad) rad.checked = true;
-  }
-  if ($('#dec-price-notes')) $('#dec-price-notes').value = priceAns.price_notes || '';
-  if ($('#dec-prices-status')) $('#dec-prices-status').textContent = priceAns.full_head_price ? 'Saved' : '';
-
   const calAns = decisionAnswers.booking_calendar || {};
-  if (calAns.calendar_provider) {
-    const rad = $(`input[name="dec_cal_choice"][value="${calAns.calendar_provider}"]`);
+  const provider = calAns.calendar_provider || (normalizeCalTarget(settings.cal_com_url) ? 'cal_com' : '');
+  if (provider) {
+    const rad = $(`input[name="dec_cal_choice"][value="${provider}"]`);
     if (rad) rad.checked = true;
   }
   if ($('#dec-cal-status')) $('#dec-cal-status').textContent = calAns.calendar_provider ? 'Saved' : '';
+  syncCalWizard();
+  hydrateHairPolicyForm();
 
   const prog = getDecisionsProgress();
-  if ($('#admin-decisions-progress')) $('#admin-decisions-progress').textContent = `${prog.done} / ${prog.total} answered`;
+  if ($('#admin-decisions-progress')) $('#admin-decisions-progress').textContent = `${prog.done} / ${prog.total} set up`;
 }
 
 async function saveDecisionRow(questionKey, payload, statusSelector) {
@@ -2683,125 +3600,557 @@ function hydrateAdminSettingsForm() {
   }
 }
 
+/* ---------------- Studio Hours picker (Open/Closed + 15/30-min dropdowns) ---------------- */
+let hoursStep = 30;
+let hoursDraft = null;
+function timeOptions(selected, isEnd) {
+  const out = [];
+  const startAt = isEnd ? hoursStep : 0;
+  const stopAt = isEnd ? 1440 : 1440 - hoursStep;
+  const selMin = hhmmToMin(selected);
+  let hasSel = false;
+  for (let m = startAt; m <= stopAt; m += hoursStep) {
+    const val = m >= 1440 ? '24:00' : minToHHMM(m);
+    const sel = m === selMin;
+    if (sel) hasSel = true;
+    out.push(`<option value="${val}"${sel ? ' selected' : ''}>${m >= 1440 ? 'Midnight' : fmtClock(m)}</option>`);
+  }
+  if (!hasSel && Number.isFinite(selMin)) {
+    out.unshift(`<option value="${escapeHtml(selected)}" selected>${selMin >= 1440 ? 'Midnight' : fmtClock(selMin)}</option>`);
+  }
+  return out.join('');
+}
+function renderHoursPicker(model) {
+  const wrap = $('#hours-picker');
+  if (!wrap) return;
+  hoursDraft = model || hoursDraft || getHoursModel();
+  if (!model && !wrap.dataset.touched) hoursDraft = getHoursModel();
+  wrap.replaceChildren(...DAY_ORDER.map(d => {
+    const v = hoursDraft[d];
+    const row = document.createElement('div');
+    row.className = 'hrs-row' + (v.open ? '' : ' closed');
+    row.dataset.day = String(d);
+    const label = DEFAULT_HOURS_WINDOWS[d].label;
+    row.innerHTML = `
+      <span class="hrs-day">${label}</span>
+      <label class="switch" title="Open or closed">
+        <input type="checkbox" data-hrs-open ${v.open ? 'checked' : ''} aria-label="${label} open">
+        <span class="switch-track" aria-hidden="true"></span>
+        <em>${v.open ? 'Open' : 'Closed'}</em>
+      </label>
+      <div class="hrs-times">
+        <select data-hrs-start aria-label="${label} opening time" ${v.open ? '' : 'disabled'}>${timeOptions(v.start, false)}</select>
+        <span class="hrs-to">to</span>
+        <select data-hrs-end aria-label="${label} closing time" ${v.open ? '' : 'disabled'}>${timeOptions(v.end, true)}</select>
+      </div>
+      <span class="hrs-err" role="alert"></span>
+    `;
+    const openBox = row.querySelector('[data-hrs-open]');
+    const s = row.querySelector('[data-hrs-start]');
+    const e = row.querySelector('[data-hrs-end]');
+    const sync = () => {
+      wrap.dataset.touched = '1';
+      hoursDraft[d] = { open: openBox.checked, start: s.value, end: e.value };
+      row.classList.toggle('closed', !openBox.checked);
+      row.querySelector('em').textContent = openBox.checked ? 'Open' : 'Closed';
+      s.disabled = e.disabled = !openBox.checked;
+      const bad = openBox.checked && hhmmToMin(e.value) <= hhmmToMin(s.value);
+      row.querySelector('.hrs-err').textContent = bad ? 'Closing time must be after opening time.' : '';
+      updateHoursPreview();
+    };
+    openBox.onchange = sync; s.onchange = sync; e.onchange = sync;
+    return row;
+  }));
+  updateHoursPreview();
+}
+function updateHoursPreview() {
+  const p = $('#hours-preview');
+  if (p && hoursDraft) p.textContent = 'Clients will see: ' + hoursSummaryLines(hoursDraft).join(' · ');
+}
+function copyMondayTo(days) {
+  if (!hoursDraft) return;
+  const mon = hoursDraft[1];
+  days.forEach(d => { hoursDraft[d] = { ...mon }; });
+  $('#hours-picker').dataset.touched = '1';
+  renderHoursPicker(hoursDraft);
+}
+async function saveHours() {
+  const st = $('#dec-hours-status');
+  if (!hoursDraft) return;
+  const bad = DAY_ORDER.find(d => hoursDraft[d].open && hhmmToMin(hoursDraft[d].end) <= hhmmToMin(hoursDraft[d].start));
+  if (bad !== undefined) { if (st) st.textContent = `Fix ${DEFAULT_HOURS_WINDOWS[bad].label}: closing time must be after opening time.`; return; }
+  const json = JSON.stringify(hoursDraft);
+  const text = {};
+  const keyFor = { 0: 'hours_sun', 1: 'hours_mon', 2: 'hours_tue', 3: 'hours_wed', 4: 'hours_thu', 5: 'hours_fri', 6: 'hours_sat' };
+  DAY_ORDER.forEach(d => {
+    const v = hoursDraft[d];
+    text[keyFor[d]] = v.open ? `${fmtClock(hhmmToMin(v.start))} – ${fmtClock(hhmmToMin(v.end))}` : 'Closed';
+  });
+  const res = await saveSettingsRows([{ key: 'studio_hours_json', value: json }]);
+  if (!res.ok) { if (st) st.textContent = 'Not saved: ' + res.msg; return; }
+  await saveDecisionRow('studio_hours', text, '#dec-hours-status');
+  if (st) st.textContent = savedMsg(res, 'Saved! Booking times and every hours list on the site now use these hours.');
+  $('#hours-picker').dataset.touched = '';
+  applyHoursToPage();
+  renderAdminHome();
+}
+
+/* ---------------- Cal.com guided setup + first-party fallback ---------------- */
+function syncCalWizard() {
+  const choice = $('input[name="dec_cal_choice"]:checked')?.value || 'first_party';
+  const wiz = $('#cal-wizard');
+  if (wiz) wiz.hidden = choice !== 'cal_com';
+  const list = $('#cal-event-list');
+  if (list) {
+    list.replaceChildren(...Object.keys(SERVICES).filter(k => isServiceActive(k)).map(k => {
+      const s = SERVICES[k];
+      const m = buildServicesModel().find(x => x.key === k) || {};
+      const li = document.createElement('li');
+      const text = `${s.name}${m.duration ? ' · ' + m.duration : ''}`;
+      li.innerHTML = `<span>${escapeHtml(text)}</span>`;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn-admin-ghost btn-xs';
+      b.textContent = 'Copy name';
+      b.onclick = async () => {
+        try { await navigator.clipboard.writeText(s.name); b.textContent = 'Copied ✓'; } catch { b.textContent = s.name; }
+        setTimeout(() => { b.textContent = 'Copy name'; }, 1600);
+      };
+      li.append(b);
+      return li;
+    }));
+  }
+  const target = normalizeCalTarget(settings.cal_com_url);
+  const linkState = $('#cal-link-state');
+  if (linkState) {
+    linkState.className = 'status-pill ' + (target ? 'ok' : 'muted');
+    linkState.textContent = target ? `Connected: ${target.fullUrl}` : 'No Cal.com link yet';
+  }
+}
+function testCalLink() {
+  const raw = ($('#set-cal-url')?.value || '').trim();
+  const out = $('#cal-test-result');
+  if (!out) return;
+  const t = normalizeCalTarget(raw);
+  if (!raw) { out.innerHTML = 'Paste your Cal.com link first (for example <code>https://cal.com/locdinwithfaith</code>).'; return; }
+  if (!t) { out.textContent = 'That doesn’t look like a Cal.com link. It should look like https://cal.com/your-name.'; return; }
+  out.innerHTML = `Looks good: <b>${escapeHtml(t.fullUrl)}</b> · <a href="${escapeHtml(t.fullUrl)}" target="_blank" rel="noopener">Open it in a new tab ↗</a> to make sure your event types show, then tap Save.`;
+}
+
+/* ---------------- Hair photo rule (setup-hair) ---------------- */
+function hydrateHairPolicyForm() {
+  const p = getHairPolicy();
+  $$('[data-hair-req]').forEach(cb => { cb.checked = p.required.includes(cb.dataset.hairReq); });
+  if ($('#hair-ask-all')) $('#hair-ask-all').checked = p.ask_all;
+  if ($('#hair-remind-days')) $('#hair-remind-days').value = String(p.remind_days);
+  if ($('#hair-policy-status')) $('#hair-policy-status').textContent = settings.hair_photo_policy ? 'Saved' : '';
+}
+async function saveHairPolicy() {
+  const policy = {
+    required: $$('[data-hair-req]').filter(cb => cb.checked).map(cb => cb.dataset.hairReq),
+    ask_all: !!$('#hair-ask-all')?.checked,
+    remind_days: Number($('#hair-remind-days')?.value || 2)
+  };
+  const res = await saveSettingsRows([{ key: 'hair_photo_policy', value: JSON.stringify(policy) }]);
+  if ($('#hair-policy-status')) $('#hair-policy-status').textContent = savedMsg(res, 'Saved! Clients see this rule right after booking and in My Account.');
+  renderAdminHome();
+}
+
+/* ---------------- Services & Prices editor ---------------- */
+let servicesDraft = null;
+function renderServicesEditor(model) {
+  const wrap = $('#services-editor-list');
+  if (!wrap) return;
+  servicesDraft = model || buildServicesModel();
+  wrap.replaceChildren(...servicesDraft.map((s, i) => {
+    const art = document.createElement('article');
+    art.className = 'svc-edit' + (s.active ? '' : ' off');
+    art.dataset.idx = String(i);
+    art.innerHTML = `
+      <div class="svc-edit-head">
+        <b>${escapeHtml(s.name || 'New service')}</b>
+        <label class="switch" title="Show this service to clients">
+          <input type="checkbox" data-f="active" ${s.active ? 'checked' : ''} aria-label="Show ${escapeHtml(s.name)} to clients">
+          <span class="switch-track" aria-hidden="true"></span>
+          <em>${s.active ? 'Shown to clients' : 'Hidden'}</em>
+        </label>
+      </div>
+      <div class="svc-edit-grid">
+        <label>Service name<input type="text" data-f="name" maxlength="60" value="${escapeHtml(s.name)}"></label>
+        <label>Price shown<input type="text" data-f="price" maxlength="30" placeholder="$70" value="${escapeHtml(s.price)}"></label>
+        <label>Duration<input type="text" data-f="duration" maxlength="30" placeholder="2 hr" value="${escapeHtml(s.duration)}"></label>
+        <label>Deposit ($)<input type="number" data-f="deposit" min="0" step="1" value="${escapeHtml(s.deposit)}"></label>
+        <label class="span2">Short description<textarea data-f="desc" maxlength="220" rows="2">${escapeHtml(s.desc)}</textarea></label>
+      </div>
+      ${s.custom ? '<div><button type="button" class="btn-admin-ghost" data-svc-remove>Remove this service</button></div>' : ''}
+    `;
+    art.querySelectorAll('[data-f]').forEach(inp => {
+      inp.addEventListener('input', () => {
+        const f = inp.dataset.f;
+        servicesDraft[i][f] = f === 'active' ? inp.checked : (f === 'deposit' ? Math.max(0, Number(inp.value) || 0) : inp.value);
+        if (f === 'active') {
+          art.classList.toggle('off', !inp.checked);
+          art.querySelector('.switch em').textContent = inp.checked ? 'Shown to clients' : 'Hidden';
+        }
+        if (f === 'name') art.querySelector('.svc-edit-head b').textContent = inp.value || 'New service';
+        $('#services-status').textContent = 'Unsaved changes';
+      });
+      if (inp.type === 'checkbox') inp.addEventListener('change', () => inp.dispatchEvent(new Event('input')));
+    });
+    art.querySelector('[data-svc-remove]')?.addEventListener('click', () => {
+      servicesDraft.splice(i, 1);
+      renderServicesEditor(servicesDraft);
+      $('#services-status').textContent = 'Unsaved changes';
+    });
+    return art;
+  }));
+}
+async function saveServices() {
+  const st = $('#services-status');
+  if (!servicesDraft) return;
+  if (!servicesDraft.some(s => s.active)) { st.textContent = 'Keep at least one service shown to clients.'; return; }
+  const clean = servicesDraft.map(s => ({
+    key: s.key,
+    name: String(s.name || '').trim().slice(0, 60) || 'Service',
+    price: String(s.price || '').trim().slice(0, 30),
+    duration: String(s.duration || '').trim().slice(0, 30),
+    desc: String(s.desc || '').trim().slice(0, 220),
+    deposit: Math.max(0, Number(s.deposit) || 0),
+    active: s.active !== false
+  }));
+  const dep = k => String(clean.find(s => s.key === k)?.deposit ?? '');
+  const rows = [
+    { key: 'services_json', value: JSON.stringify(clean) },
+    { key: 'deposit_retwist', value: dep('retwist') },
+    { key: 'deposit_all3', value: dep('all3') },
+    { key: 'deposit_reattach', value: dep('reattach') },
+    { key: 'deposit_mobile', value: dep('mobile') }
+  ].filter(r => r.value !== '');
+  st.textContent = 'Saving…';
+  const res = await saveSettingsRows(rows);
+  st.textContent = savedMsg(res, round6Ready
+    ? 'Saved! Services, Home, Booking and prices on the live site are updated.'
+    : 'Saved! New prices will appear once the booking connection is ready.');
+  if (res.ok) {
+    applyServicesToPage();
+    applyLogoAndPayHandles();
+    renderBookingChoices();
+    updateBookingSummaryStrip();
+    renderServicesEditor();
+    hydrateAdminSettingsForm();
+    syncCalWizard();
+    renderAdminHome();
+  }
+}
+
+/* ---------------- Photo editor (slot-aware, focal point, mobile sheet) ---------------- */
+const SLOT_GROUPS = [
+  { title: 'Home & Faith', match: s => ['hero', 'avatar', 'portrait'].includes(s) },
+  { title: 'Service cards', match: s => s.startsWith('svc-') },
+  { title: 'From the chair (Home)', match: s => s.startsWith('reel-') },
+  { title: 'Gallery · Behind the Chair', match: s => /^gallery-[1-4]$/.test(s) },
+  { title: 'Gallery · Faith tiles', match: s => /^gallery-[5-8]$/.test(s) },
+  { title: 'About', match: s => s.startsWith('about') }
+];
+const SLOT_WHERE = {
+  hero: 'Home · top of the page',
+  avatar: 'Home · small round photo',
+  portrait: 'Home “Meet Faith” + About page',
+  'svc-retwist': 'Home menu tile · Services page · Gallery',
+  'svc-all3': 'Home menu tile · Services page · Gallery',
+  'svc-reattach': 'Home menu tile · Services page · Gallery',
+  'svc-mobile': 'Home mobile band · Services page · Gallery',
+  'about-mini': 'About page'
+};
+for (let i = 1; i <= 4; i++) { LABELS['gallery-' + i] = 'Behind the Chair · tile ' + i; SLOT_WHERE['gallery-' + i] = 'Gallery page · opens the lookbook'; }
+for (let i = 5; i <= 8; i++) { LABELS['gallery-' + i] = 'Faith · tile ' + (i - 4); SLOT_WHERE['gallery-' + i] = 'Gallery page · links to Faith’s posts'; }
+for (let i = 1; i <= 4; i++) SLOT_WHERE['reel-' + i] = 'Home · “From the chair” strip';
+for (let i = 1; i <= 4; i++) SLOT_WHERE['about-' + i] = 'About page photo strip';
+function slotGroup(slot) { return (SLOT_GROUPS.find(g => g.match(slot)) || { title: 'Photos' }).title; }
+
+function canEditPhotosLive() { return !!(sb && session && isAdminVerified); }
+
 function renderSlots() {
   const grid = $('#slot-grid');
   if (!grid) return;
-  grid.replaceChildren(...Object.keys(defaults).map(slot => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'slot-card';
-    const img = document.createElement('img');
-    img.src = currentImages[slot] || defaults[slot].src;
-    img.alt = LABELS[slot] || slot;
-    const t = document.createElement('span');
-    t.textContent = LABELS[slot] || slot;
-    b.append(img, t);
-    b.onclick = () => openCropper(slot);
-    return b;
+  const slots = Object.keys(defaults);
+  grid.replaceChildren(...SLOT_GROUPS.map(g => {
+    const mine = slots.filter(g.match);
+    if (!mine.length) return document.createDocumentFragment();
+    const sec = document.createElement('section');
+    sec.className = 'slot-group';
+    sec.innerHTML = `<h3>${escapeHtml(g.title)}</h3>`;
+    const row = document.createElement('div');
+    row.className = 'slot-row';
+    mine.forEach(slot => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'slot-card';
+      const custom = !!currentImages[slot];
+      b.innerHTML = `<span class="slot-img"><img src="${escapeHtml(currentImages[slot] || defaults[slot].src)}" alt="${escapeHtml(LABELS[slot] || slot)}" loading="lazy"><span class="slot-edit">✎ Edit</span></span>
+        <span class="slot-name">${escapeHtml(LABELS[slot] || slot)}</span>
+        <span class="slot-state ${custom ? 'custom' : ''}">${custom ? 'Your photo' : 'Starter photo'}</span>`;
+      b.onclick = () => openPhotoEditor(slot, b);
+      row.append(b);
+    });
+    sec.append(row);
+    return sec;
   }));
 }
 
-let cropState = { slot: null, img: null, zoom: 1, x: 0.5, y: 0.5 };
+const pe = { slot: null, target: null, src: '', img: null, fx: 0.5, fy: 0.3, changed: false };
 
-function openCropper(slot) {
-  cropState.slot = slot;
-  const r = defaults[slot]?.ratio || 0.8;
-  const w = 600;
-  const h = Math.max(300, Math.min(900, Math.round(w / r)));
-  const c = $('#crop-canvas');
-  c.width = w;
-  c.height = h;
-  $('#crop-title').textContent = 'Replace: ' + (LABELS[slot] || slot);
-  $('#cropper').hidden = false;
-  $('#crop-status').textContent = '';
+function openPhotoEditor(slot, anchorEl) {
+  const dlg = $('#photo-editor');
+  if (!dlg || !defaults[slot]) return;
+  pe.slot = slot;
+  pe.target = slot;
+  pe.changed = false;
+  pe.fx = 0.5;
+  pe.fy = 0.3;
+  const sel = $('#pe-slot');
+  if (sel) {
+    sel.innerHTML = SLOT_GROUPS.map(g => {
+      const opts = Object.keys(defaults).filter(g.match).map(s => `<option value="${s}"${s === slot ? ' selected' : ''}>${escapeHtml(LABELS[s] || s)}</option>`).join('');
+      return opts ? `<optgroup label="${escapeHtml(g.title)}">${opts}</optgroup>` : '';
+    }).join('');
+  }
+  updatePeHeader();
+  const lib = $('#pe-lib');
+  if (lib) {
+    const seen = new Set();
+    lib.replaceChildren();
+    [...Object.values(currentImages), ...Object.values(defaults).map(d => d.src)].forEach(src => {
+      if (!src || seen.has(src)) return;
+      seen.add(src);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.innerHTML = `<img src="${escapeHtml(src)}" alt="Photo you already have" loading="lazy">`;
+      b.onclick = () => { peLoad(src); pe.changed = true; };
+      lib.append(b);
+    });
+  }
+  $('#pe-status').textContent = isTestMode()
+    ? 'Test Mode: saving updates this browser only.'
+    : (canEditPhotosLive() ? 'Saving updates the live site right away.' : 'Sign in as studio admin to save live.');
+  $('#pe-reset').hidden = !currentImages[slot];
+  peLoad(currentImages[slot] || defaults[slot].src);
 
-  const seen = new Set();
-  const lib = $('#crop-lib');
-  lib.replaceChildren();
-  [...Object.values(currentImages), ...Object.values(defaults).map(d => d.src)].forEach(src => {
-    if (!src || seen.has(src)) return;
-    seen.add(src);
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    const im = document.createElement('img');
-    im.src = src;
-    im.alt = 'Library photo';
-    btn.append(im);
-    btn.onclick = () => loadCropImage(src);
-    lib.append(btn);
-  });
-  loadCropImage(currentImages[slot] || defaults[slot].src);
+  // Position: anchored popover near the clicked photo on desktop; bottom sheet on phones (CSS).
+  dlg.style.removeProperty('top');
+  dlg.style.removeProperty('left');
+  dlg.classList.remove('anchored');
+  if (typeof dlg.showModal === 'function') dlg.showModal(); else dlg.setAttribute('open', 'open');
+  if (anchorEl && window.innerWidth >= 900) {
+    const r = anchorEl.getBoundingClientRect();
+    const w = Math.min(560, window.innerWidth - 32);
+    const h = Math.min(dlg.offsetHeight || 640, window.innerHeight - 32);
+    let left = r.right + 16;
+    if (left + w > window.innerWidth - 16) left = Math.max(16, r.left - w - 16);
+    if (left < 16) left = Math.max(16, (window.innerWidth - w) / 2);
+    const top = Math.min(Math.max(16, r.top - 40), window.innerHeight - h - 16);
+    dlg.classList.add('anchored');
+    dlg.style.left = `${Math.round(left)}px`;
+    dlg.style.top = `${Math.round(Math.max(16, top))}px`;
+    dlg.style.setProperty('--pe-top', dlg.style.top);
+  }
 }
 
-function loadCropImage(src) {
+function updatePeHeader() {
+  const t = pe.target;
+  $('#pe-group').textContent = slotGroup(t);
+  $('#pe-title').textContent = LABELS[t] || t;
+  $('#pe-where').textContent = 'Shows on: ' + (SLOT_WHERE[t] || 'your site');
+  const ratio = defaults[t]?.ratio || 0.8;
+  const prev = $('#pe-preview');
+  if (prev) prev.style.aspectRatio = `${ratio}`;
+  const note = $('#pe-ratio');
+  if (note) note.textContent = ratio > 1.05 ? 'Wide crop' : (ratio < 0.95 ? 'Tall crop' : 'Square crop');
+}
+
+function peLoad(src) {
   const im = new Image();
   im.crossOrigin = 'anonymous';
   im.onload = () => {
-    cropState.img = im;
-    cropState.zoom = 1;
-    cropState.x = 0.5;
-    cropState.y = 0.5;
-    $('#crop-zoom').value = 1;
-    $('#crop-x').value = 0.5;
-    $('#crop-y').value = 0.5;
-    drawCrop();
+    pe.img = im;
+    pe.src = src;
+    const view = $('#pe-img');
+    view.src = src;
+    const prev = $('#pe-preview-img');
+    prev.src = src;
+    peFocus();
   };
+  im.onerror = () => { $('#pe-status').textContent = 'That photo could not be loaded. Try another.'; };
   im.src = src;
 }
 
-function drawCrop() {
-  const c = $('#crop-canvas');
-  const im = cropState.img;
-  if (!c || !im) return;
-  const ctx = c.getContext('2d');
-  const scale = Math.max(c.width / im.width, c.height / im.height) * cropState.zoom;
-  const dw = im.width * scale;
-  const dh = im.height * scale;
-  const dx = (c.width - dw) * cropState.x;
-  const dy = (c.height - dh) * cropState.y;
-  ctx.clearRect(0, 0, c.width, c.height);
-  ctx.drawImage(im, dx, dy, dw, dh);
+function peFocus() {
+  const dot = $('#pe-focus');
+  if (dot) { dot.style.left = `${pe.fx * 100}%`; dot.style.top = `${pe.fy * 100}%`; }
+  const prev = $('#pe-preview-img');
+  if (prev) prev.style.objectPosition = `${pe.fx * 100}% ${pe.fy * 100}%`;
 }
 
-function wireCropper() {
-  if (!$('#crop-zoom')) return;
-  $('#crop-zoom').oninput = e => { cropState.zoom = +e.target.value; drawCrop(); };
-  $('#crop-x').oninput = e => { cropState.x = +e.target.value; drawCrop(); };
-  $('#crop-y').oninput = e => { cropState.y = +e.target.value; drawCrop(); };
-  $('#crop-file').onchange = e => {
-    const f = e.target.files[0];
-    if (f) loadCropImage(URL.createObjectURL(f));
-  };
-  $('#crop-cancel').onclick = () => { $('#cropper').hidden = true; };
+function renderCrop(maxW) {
+  const im = pe.img;
+  if (!im) return null;
+  const ratio = defaults[pe.target]?.ratio || 0.8;
+  const w = Math.min(maxW, im.naturalWidth || im.width);
+  const h = Math.round(w / ratio);
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  const scale = Math.max(w / im.width, h / im.height);
+  const dw = im.width * scale;
+  const dh = im.height * scale;
+  ctx.drawImage(im, (w - dw) * pe.fx, (h - dh) * pe.fy, dw, dh);
+  return c;
+}
 
-  $('#crop-reset').onclick = async () => {
-    if (!sb || !session || !isAdminVerified || !cropState.slot) return;
-    $('#crop-status').textContent = 'Restoring original photo…';
-    const { error } = await sb.from('site_images').delete().eq('slot', cropState.slot);
-    if (error) { $('#crop-status').textContent = 'Not restored: ' + error.message; return; }
-    delete currentImages[cropState.slot];
-    applySlots();
-    renderSlots();
-    renderAdminHome();
-    $('#cropper').hidden = true;
-  };
-
-  $('#crop-save').onclick = async () => {
-    if (!sb || !session || !isAdminVerified || !cropState.slot) return;
-    $('#crop-status').textContent = 'Saving photo to live site…';
-    const blob = await new Promise(res => $('#crop-canvas').toBlob(res, 'image/webp', 0.88));
-    const path = `${cropState.slot}-${Date.now()}.webp`;
+async function savePhotoEditor() {
+  const st = $('#pe-status');
+  const slot = pe.target;
+  if (!pe.img || !slot) return;
+  if (isTestMode()) {
+    const c = renderCrop(900);
+    let url = '';
+    try { url = c.toDataURL('image/webp', 0.82); } catch { st.textContent = 'This photo can’t be edited in the browser (it comes from another site). Upload it instead.'; return; }
+    const imgs = readJSON(TEST_IMAGES_KEY, {});
+    imgs[slot] = url;
+    if (!writeJSON(TEST_IMAGES_KEY, imgs)) { st.textContent = 'Browser storage is full. Restore a few photos first.'; return; }
+    currentImages[slot] = url;
+  } else {
+    if (!canEditPhotosLive()) { st.textContent = 'Sign in as studio admin to save live.'; return; }
+    st.textContent = 'Saving photo to the live site…';
+    const c = renderCrop(1400);
+    let blob = null;
+    try { blob = await new Promise(res => c.toBlob(res, 'image/webp', 0.86)); } catch { blob = null; }
+    if (!blob) { st.textContent = 'This photo can’t be processed here. Upload it from your device instead.'; return; }
+    const path = `${slot}-${Date.now()}.webp`;
     const up = await sb.storage.from('site-images').upload(path, blob, { contentType: 'image/webp', upsert: true });
-    if (up.error) { $('#crop-status').textContent = 'Not saved: ' + up.error.message; return; }
+    if (up.error) { st.textContent = 'Not saved: ' + up.error.message; return; }
     const url = sb.storage.from('site-images').getPublicUrl(path).data.publicUrl;
-    const { error } = await sb.from('site_images').upsert({ slot: cropState.slot, url, updated_at: new Date().toISOString() });
-    if (error) { $('#crop-status').textContent = 'Not saved: ' + error.message; return; }
-    currentImages[cropState.slot] = url;
-    applySlots();
-    renderSlots();
-    renderAdminHome();
-    $('#cropper').hidden = true;
+    const { error } = await sb.from('site_images').upsert({ slot, url, updated_at: new Date().toISOString() });
+    if (error) { st.textContent = 'Not saved: ' + error.message; return; }
+    currentImages[slot] = url;
+  }
+  applySlots();
+  renderSlots();
+  renderAdminHome();
+  $('#photo-editor').close();
+  showPeToast(`${LABELS[slot] || slot} updated${isTestMode() ? ' (Test Mode)' : ''}.`);
+}
+
+async function resetPhotoSlot() {
+  const slot = pe.target;
+  const st = $('#pe-status');
+  if (isTestMode()) {
+    const imgs = readJSON(TEST_IMAGES_KEY, {});
+    delete imgs[slot];
+    writeJSON(TEST_IMAGES_KEY, imgs);
+    delete currentImages[slot];
+    // Reload live image (if any) under the test overlay
+    await loadPublic();
+  } else {
+    if (!canEditPhotosLive()) { st.textContent = 'Sign in as studio admin to restore live photos.'; return; }
+    st.textContent = 'Restoring original photo…';
+    const { error } = await sb.from('site_images').delete().eq('slot', slot);
+    if (error) { st.textContent = 'Not restored: ' + error.message; return; }
+    delete currentImages[slot];
+  }
+  applySlots();
+  renderSlots();
+  renderAdminHome();
+  $('#photo-editor').close();
+}
+
+function showPeToast(text) {
+  let t = $('#pe-toast');
+  if (!t) {
+    t = document.createElement('div');
+    t.id = 'pe-toast';
+    t.className = 'pe-toast';
+    t.setAttribute('role', 'status');
+    document.body.append(t);
+  }
+  t.textContent = text;
+  t.hidden = false;
+  clearTimeout(showPeToast._t);
+  showPeToast._t = setTimeout(() => { t.hidden = true; }, 3200);
+}
+
+function wirePhotoEditor() {
+  const dlg = $('#photo-editor');
+  if (!dlg || dlg.dataset.wired) return;
+  dlg.dataset.wired = '1';
+  const view = $('#pe-img');
+  const setFromEvent = e => {
+    const r = view.getBoundingClientRect();
+    const p = e.touches ? e.touches[0] : e;
+    pe.fx = Math.min(1, Math.max(0, (p.clientX - r.left) / r.width));
+    pe.fy = Math.min(1, Math.max(0, (p.clientY - r.top) / r.height));
+    pe.changed = true;
+    peFocus();
   };
+  view.addEventListener('click', setFromEvent);
+  let dragging = false;
+  view.addEventListener('pointerdown', e => { dragging = true; setFromEvent(e); view.setPointerCapture?.(e.pointerId); });
+  view.addEventListener('pointermove', e => { if (dragging) setFromEvent(e); });
+  view.addEventListener('pointerup', () => { dragging = false; });
+  $('#pe-file').onchange = e => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    if (!isImageFile(f)) { $('#pe-status').textContent = 'Images only (JPG, PNG, WEBP, or HEIC).'; return; }
+    pe.changed = true;
+    peLoad(URL.createObjectURL(f));
+    e.target.value = '';
+  };
+  $('#pe-slot').onchange = e => { pe.target = e.target.value; updatePeHeader(); $('#pe-reset').hidden = !currentImages[pe.target]; };
+  $('#pe-save').onclick = savePhotoEditor;
+  $('#pe-reset').onclick = resetPhotoSlot;
+  $('#pe-cancel').onclick = () => dlg.close();
+  $('#pe-close').onclick = () => dlg.close();
+  dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+}
+
+// "Edit photos right on the site": every photo gets a labeled badge; tap opens the editor where you tapped.
+let photoEditOnPage = false;
+function setPhotoEditOnPage(on) {
+  photoEditOnPage = !!on && (PREVIEW || isAdminVerified);
+  try { sessionStorage.setItem('faith_pe_onpage', photoEditOnPage ? '1' : ''); } catch { /* ignore */ }
+  document.body.classList.toggle('pe-onpage', photoEditOnPage);
+  $$('.pe-badge').forEach(b => b.remove());
+  if (photoEditOnPage) {
+    $$('main img[data-slot]').forEach(img => {
+      if (img.closest('#admin')) return;
+      const host = img.parentElement;
+      if (!host) return;
+      host.classList.add('pe-host');
+      const badge = document.createElement('span');
+      badge.className = 'pe-badge';
+      badge.textContent = '✎ ' + (LABELS[img.dataset.slot] || img.dataset.slot);
+      host.append(badge);
+    });
+  }
+  const bar = $('#pe-onpage-bar');
+  if (bar) bar.hidden = !photoEditOnPage;
+}
+function wirePhotoEditOnPage() {
+  document.addEventListener('click', e => {
+    if (!photoEditOnPage) return;
+    const host = e.target.closest('.pe-host');
+    const img = host?.querySelector('img[data-slot]') || e.target.closest('img[data-slot]');
+    if (!img || img.closest('#admin') || img.closest('dialog')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openPhotoEditor(img.dataset.slot, img);
+  }, true);
+  $('#pe-onpage-done')?.addEventListener('click', () => { setPhotoEditOnPage(false); location.hash = '#admin?tab=photos'; });
+  $('#pe-onpage-start')?.addEventListener('click', () => { setPhotoEditOnPage(true); location.hash = '#home'; });
+  let saved = '';
+  try { saved = sessionStorage.getItem('faith_pe_onpage') || ''; } catch { saved = ''; }
+  if (saved === '1' && PREVIEW) setPhotoEditOnPage(true);
 }
 
 /* ---------------- Admin Auth & Wiring ---------------- */
@@ -2835,17 +4184,32 @@ async function refreshAdminView() {
     const st = $('#signin-status');
     if (st) st.textContent = authCallbackError.message;
     authCallbackError = null;
+    adminWantsSignIn = true;
   }
+
+  if ($('#admin-back-to-sample')) $('#admin-back-to-sample').hidden = !PREVIEW;
 
   if (!session) {
     isAdminVerified = false;
-    if (gate) gate.hidden = false;
-    if (app) app.hidden = true;
     if (userBar) userBar.hidden = true;
     if (notAdminBox) notAdminBox.hidden = true;
+    if (PREVIEW && !adminWantsSignIn) {
+      // One-click builder preview: full Studio Admin with sample data, nothing touches Supabase.
+      adminSampleMode = true;
+      if (gate) gate.hidden = true;
+      if (app) app.hidden = false;
+      renderAdminPanels();
+      await loadAdminDecisions();
+      return;
+    }
+    adminSampleMode = false;
+    if (gate) gate.hidden = false;
+    if (app) app.hidden = true;
+    renderDecisionMode();
     return;
   }
 
+  adminSampleMode = false;
   if (signedEmail) signedEmail.textContent = session.user.email || 'Signed in';
   if (userBar) userBar.hidden = false;
 
@@ -2862,9 +4226,12 @@ async function refreshAdminView() {
     try {
       const check = await sb.from('site_settings').select('key,value');
       if (!check.error && Array.isArray(check.data)) {
+        if (!isTestMode()) settings = {};
         check.data.forEach(r => { settings[r.key] = r.value; });
         realSiteSchemaReady = settings.real_site_schema_ready === 'true';
         round5SchemaReady = settings.round5_repair_schema_ready === 'true';
+        applyTestOverlay();
+        applyRound6Settings();
       }
     } catch { /* keep public settings loaded earlier */ }
   }
@@ -2875,9 +4242,7 @@ async function refreshAdminView() {
   if (app) app.hidden = !allowed;
 
   if (allowed) {
-    renderSlots();
-    hydrateAdminSettingsForm();
-    renderAdminHome();
+    renderAdminPanels();
     await Promise.all([
       loadAdminDecisions(),
       loadAdminBookings(),
@@ -2887,32 +4252,51 @@ async function refreshAdminView() {
   }
 }
 
+function renderAdminPanels() {
+  if (isTestMode()) loadTestBookings();
+  renderDecisionMode();
+  renderSlots();
+  hydrateAdminSettingsForm();
+  renderServicesEditor();
+  renderDepositsList();
+  renderAdminHome();
+  if (!isAdminVerified) {
+    const rl = $('#admin-reviews-list');
+    if (rl) rl.innerHTML = '<p style="color:var(--muted)">Sign in as studio admin to moderate real client reviews. Your two verified reviews stay live on the site.</p>';
+    const cp = $('#admin-client-photos-list');
+    if (cp) cp.innerHTML = '';
+    if ($('#admin-client-photos-status')) $('#admin-client-photos-status').textContent = 'Sign in to see client consultation photos.';
+  }
+}
+
 async function ensureAdminBooted() {
   if (adminBooted) return;
   adminBooted = true;
-  wireCropper();
+  wirePhotoEditor();
+  wireLogoLightbox();
   renderReadonlyDefaults();
   renderDecisionMode();
   if ($('#decision-save-live')) $('#decision-save-live').onchange = async e => {
+    if (!isAdminVerified) { e.target.checked = false; return; }
     decisionLiveSave = e.target.checked;
     decisionAnswers = {};
-    hydrateDecisionForms();
-    await loadAdminDecisions();
+    await loadPublic();
+    await refreshAdminView();
   };
-  if ($('#reset-test-decisions')) $('#reset-test-decisions').onclick = () => {
-    if (!isDecisionTestMode()) return;
-    try { localStorage.removeItem(TEST_DECISIONS_KEY); }
-    catch {
-      $('#decision-mode-message').textContent = 'Could not reset test decisions: browser storage is unavailable.';
-      return;
-    }
+  if ($('#reset-test-decisions')) $('#reset-test-decisions').onclick = async () => {
+    if (!isTestMode()) return;
+    [TEST_DECISIONS_KEY, TEST_SETTINGS_KEY, TEST_IMAGES_KEY, TEST_BOOKINGS_KEY, TEST_CLIENT_HAIR_KEY, 'faith_logo_preview']
+      .forEach(k => { try { localStorage.removeItem(k); } catch { /* ignore */ } });
     ++decisionLoadVersion;
     decisionAnswers = {};
-    try { localStorage.removeItem('faith_logo_preview'); } catch { /* Test answers were already cleared. */ }
-    hydrateDecisionForms();
-    applyLogoAndPayHandles();
-    renderAdminHome();
+    if ($('#hours-picker')) $('#hours-picker').dataset.touched = '';
+    hoursDraft = null;
+    await loadPublic();
+    await refreshAdminView();
+    $('#decision-mode-message').textContent = 'Test data reset — sample bookings restored and every test change cleared from this browser.';
   };
+  $('#admin-sample-signin')?.addEventListener('click', () => { adminWantsSignIn = true; refreshAdminView(); });
+  $('#admin-back-to-sample')?.addEventListener('click', () => { adminWantsSignIn = false; refreshAdminView(); });
 
   $$('[data-admin-auth-mode]').forEach(btn => {
     btn.onclick = () => setAdminAuthMode(btn.dataset.adminAuthMode || 'link');
@@ -2922,19 +4306,25 @@ async function ensureAdminBooted() {
     btn.onclick = () => setAdminTab(btn.dataset.adminTab);
   });
   $$('[data-jump-tab]').forEach(btn => {
-    btn.onclick = () => setAdminTab(btn.dataset.jumpTab);
+    btn.onclick = () => jumpToAdmin(btn.dataset.jumpTab, btn.dataset.jumpAnchor);
   });
 
-  $$('.dep-filter-btn').forEach(btn => {
+  $$('.dep-filter-btn:not(.rev-filter-btn)').forEach(btn => {
     btn.onclick = () => {
       depositFilter = btn.dataset.depFilter || 'all';
-      $$('.dep-filter-btn').forEach(b => b.classList.toggle('on', b === btn));
+      $$('.dep-filter-btn:not(.rev-filter-btn)').forEach(b => b.classList.toggle('on', b === btn));
       renderDepositsList();
     };
   });
   if ($('#refresh-deposits')) {
-    $('#refresh-deposits').onclick = () => { loadAdminBookings(); loadAdminClientPhotos(); };
+    $('#refresh-deposits').onclick = () => { loadAdminBookings(); loadAdminClientPhotos(); renderDepositsList(); };
   }
+  $('#reset-test-bookings')?.addEventListener('click', () => {
+    resetTestBookings();
+    renderDepositsList();
+    renderAdminHome();
+    showDepToast('Sample bookings reset to the starting set.');
+  });
 
   $$('.rev-filter-btn').forEach(btn => {
     btn.onclick = () => {
@@ -2945,67 +4335,43 @@ async function ensureAdminBooted() {
   });
   if ($('#refresh-reviews')) $('#refresh-reviews').onclick = () => loadAdminReviews();
 
-  $$('[data-hours-preset]').forEach(btn => {
-    btn.onclick = () => {
-      const gg = { hours_mon: '8 AM - 11:30 PM', hours_tue: '11 PM - 11:30 PM', hours_wed: '8 AM - 11:30 PM', hours_thu: '8 AM - 11:45 PM', hours_fri: '8 AM - 11:30 PM', hours_sat: '8 AM - 11:30 PM', hours_sun: '8 AM - 11:30 PM' };
-      const ig = { hours_mon: '10 AM - 12 AM', hours_tue: '10 AM - 12 AM', hours_wed: '10 AM - 12 AM', hours_thu: '10 AM - 12 AM', hours_fri: '10 AM - 12 AM', hours_sat: 'By appointment', hours_sun: 'By appointment' };
-      const preset = btn.dataset.hoursPreset === 'ig' ? ig : gg;
-      Object.entries(preset).forEach(([k, v]) => {
-        const inp = $(`[data-dec-hours="${k}"]`);
-        if (inp) inp.value = v;
-      });
-    };
-  });
+  // Hours picker
+  $('#hours-step')?.addEventListener('change', e => { hoursStep = Number(e.target.value) || 30; renderHoursPicker(hoursDraft); });
+  $('#hours-copy-weekdays')?.addEventListener('click', () => copyMondayTo([2, 3, 4, 5]));
+  $('#hours-copy-all')?.addEventListener('click', () => copyMondayTo([2, 3, 4, 5, 6, 0]));
+  $('#hours-load-imported')?.addEventListener('click', () => { $('#hours-picker').dataset.touched = '1'; renderHoursPicker(defaultHoursModel()); });
+  $('#save-dec-hours')?.addEventListener('click', saveHours);
 
+  // Logo
   if ($('#save-dec-logo')) {
     $('#save-dec-logo').onclick = async () => {
       const logoObj = (window.FAITH_LOGOS || []).find(l => l.id === selectedLogoId) || { id: selectedLogoId, name: selectedLogoId };
-      const note = ($('#dec-logo-note')?.value || '').trim();
-      const saveLive = !isDecisionTestMode();
-      const ok = await saveDecisionRow('brand_logo', { logo_id: logoObj.id, logo_name: logoObj.name, logo_note: note }, '#dec-logo-status');
-      if (ok && saveLive && sb && session && isAdminVerified) {
-        const { error } = await sb.from('site_settings').upsert({ key: 'active_logo', value: logoObj.id });
-        if (!error) {
-          settings.active_logo = logoObj.id;
-          applyLogoAndPayHandles();
-          $('#dec-logo-status').textContent = `Saved & published "${logoObj.name}" to the live site.`;
-        }
-      }
+      await saveLogoChoice(logoObj);
     };
   }
 
-  if ($('#save-dec-hours')) {
-    $('#save-dec-hours').onclick = async () => {
-      const payload = {};
-      $$('[data-dec-hours]').forEach(inp => { payload[inp.dataset.decHours] = inp.value.trim(); });
-      await saveDecisionRow('studio_hours', payload, '#dec-hours-status');
-    };
-  }
-
-  if ($('#save-dec-prices')) {
-    $('#save-dec-prices').onclick = async () => {
-      const fullHead = $('input[name="dec_reattach_full"]:checked')?.value || '250';
-      const prepReq = $('input[name="dec_prep_rule"]:checked')?.value || 'optional';
-      const notes = ($('#dec-price-notes')?.value || '').trim();
-      await saveDecisionRow('reattach_pricing', {
-        full_head_price: fullHead,
-        prep_required: prepReq,
-        price_notes: notes
-      }, '#dec-prices-status');
-    };
-  }
-
+  // Calendar choice + guided Cal.com setup
+  $$('input[name="dec_cal_choice"]').forEach(r => r.addEventListener('change', syncCalWizard));
+  $('#cal-test-btn')?.addEventListener('click', testCalLink);
   if ($('#save-dec-calendar')) {
     $('#save-dec-calendar').onclick = async () => {
       const provider = $('input[name="dec_cal_choice"]:checked')?.value || 'first_party';
-      await saveDecisionRow('booking_calendar', { calendar_provider: provider }, '#dec-cal-status');
+      const ok = await saveDecisionRow('booking_calendar', { calendar_provider: provider }, '#dec-cal-status');
+      if (ok && provider === 'first_party' && settings.cal_com_url) {
+        const res = await saveSettingsRows([{ key: 'cal_com_url', value: '' }]);
+        if (res.ok) { lastMountedCalTarget = ''; renderBookingScreen(); }
+      }
+      if (ok) $('#dec-cal-status').textContent = provider === 'first_party'
+        ? 'Saved — clients use your built-in request form.'
+        : (normalizeCalTarget(settings.cal_com_url) ? 'Saved — Cal.com live slots are on.' : 'Saved — finish step 3 below to connect your Cal.com link.');
+      syncCalWizard();
+      renderAdminHome();
     };
   }
 
   if ($('#cal-settings-form')) {
     $('#cal-settings-form').onsubmit = async e => {
       e.preventDefault();
-      if (!sb || !session || !isAdminVerified) return;
       const st = $('#cal-settings-status');
       const rawUrl = $('#set-cal-url').value.trim();
       if (rawUrl && !normalizeCalTarget(rawUrl)) {
@@ -3020,25 +4386,27 @@ async function ensureAdminBooted() {
         { key: 'cal_slug_reattach', value: $('#set-cal-reattach').value.trim() },
         { key: 'cal_slug_mobile', value: $('#set-cal-mobile').value.trim() }
       ];
-      const { error } = await sb.from('site_settings').upsert(rows);
-      if (error) { st.textContent = 'Not saved: ' + error.message; return; }
-      rows.forEach(r => { settings[r.key] = r.value; });
+      const res = await saveSettingsRows(rows);
+      if (!res.ok) { st.textContent = 'Not saved: ' + res.msg; return; }
+      if (rawUrl) await saveDecisionRow('booking_calendar', { calendar_provider: 'cal_com' }, '#dec-cal-status');
       lastMountedCalTarget = '';
       updateBookCtas();
       renderBookingScreen();
+      syncCalWizard();
       renderAdminHome();
-      st.textContent = rawUrl
-        ? 'Saved! Every Book button now uses your embedded Cal.com calendar.'
-        : 'Cleared. Book buttons use the built-in first-party appointment request form on this site.';
+      st.textContent = res.test
+        ? 'Saved in this browser (Test Mode). Open Public view → Book to see the calendar.'
+        : (rawUrl
+          ? 'Saved! Every Book button now uses your embedded Cal.com calendar. Your built-in request form stays as the fallback.'
+          : 'Cleared. Book buttons use the built-in first-party appointment request form on this site.');
     };
   }
 
   if ($('#deposit-settings-form')) {
     $('#deposit-settings-form').onsubmit = async e => {
       e.preventDefault();
-      if (!sb || !session || !isAdminVerified) return;
       const st = $('#deposit-settings-status');
-      st.textContent = 'Saving deposit settings…';
+      st.textContent = 'Saving pay handles…';
       const rows = [
         { key: 'pay_cashapp', value: $('#set-pay-cashapp').value.trim() },
         { key: 'pay_venmo', value: $('#set-pay-venmo').value.trim() },
@@ -3050,20 +4418,57 @@ async function ensureAdminBooted() {
         { key: 'deposit_reattach', value: String(Math.max(0, Number($('#set-dep-reattach').value) || 50)) },
         { key: 'deposit_mobile', value: String(Math.max(0, Number($('#set-dep-mobile').value) || 20)) }
       ];
-      const { error } = await sb.from('site_settings').upsert(rows);
-      if (error) { st.textContent = 'Not saved: ' + error.message; return; }
-      rows.forEach(r => { settings[r.key] = r.value; });
+      // Keep the Services editor deposits in step with these amounts.
+      const saved = parseServicesJson();
+      if (saved) {
+        const map = { retwist: 'deposit_retwist', all3: 'deposit_all3', reattach: 'deposit_reattach', mobile: 'deposit_mobile' };
+        saved.forEach(s => { if (map[s.key]) s.deposit = Number(rows.find(r => r.key === map[s.key]).value); });
+        rows.push({ key: 'services_json', value: JSON.stringify(saved) });
+      }
+      const res = await saveSettingsRows(rows);
+      if (!res.ok) { st.textContent = 'Not saved: ' + res.msg; return; }
       applyLogoAndPayHandles();
+      applyServicesToPage();
       renderBookingChoices();
       updateBookingSummaryStrip();
-      st.textContent = 'Saved! Clients see these pay handles and deposit amounts right after requesting a booking.';
+      renderServicesEditor();
+      renderAdminHome();
+      st.textContent = savedMsg(res, 'Saved! Clients see these pay handles and deposit amounts right after requesting a booking.');
     };
   }
+
+  $('#save-hair-policy')?.addEventListener('click', saveHairPolicy);
+
+  // Services editor
+  $('#services-save')?.addEventListener('click', saveServices);
+  $('#services-add')?.addEventListener('click', () => {
+    const list = servicesDraft || buildServicesModel();
+    list.push({ key: 'custom-' + Date.now().toString(36), name: 'New service', price: '$', duration: '', desc: '', deposit: 20, active: true, custom: true });
+    renderServicesEditor(list);
+    $('#services-status').textContent = 'New service added — fill it in and tap Save.';
+    $('#services-editor-list').lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+  $('#services-restore')?.addEventListener('click', async () => {
+    const res = await saveSettingsRows([{ key: 'services_json', value: '' }]);
+    if (res.ok) {
+      if (res.test) {
+        const cur = readJSON(TEST_SETTINGS_KEY, {});
+        delete cur.services_json;
+        writeJSON(TEST_SETTINGS_KEY, cur);
+      }
+      delete settings.services_json;
+      applyServiceOverrides();
+      await loadPublic();
+      renderServicesEditor();
+      renderBookingChoices();
+      renderAdminHome();
+    }
+    $('#services-status').textContent = savedMsg(res, 'Original menu restored on the live site.');
+  });
 
   if ($('#gallery-links-form')) {
     $('#gallery-links-form').onsubmit = async e => {
       e.preventDefault();
-      if (!sb || !session || !isAdminVerified) return;
       const st = $('#gallery-links-status');
       const rows = [];
       for (let i = 1; i <= 4; i++) {
@@ -3075,11 +4480,10 @@ async function ensureAdminBooted() {
         rows.push({ key: 'personal_url_' + i, value: pv });
       }
       st.textContent = 'Saving gallery links…';
-      const { error } = await sb.from('site_settings').upsert(rows);
-      if (error) { st.textContent = 'Not saved: ' + error.message; return; }
-      rows.forEach(r => { settings[r.key] = r.value; });
+      const res = await saveSettingsRows(rows);
+      if (!res.ok) { st.textContent = 'Not saved: ' + res.msg; return; }
       applyGalleryCustomLinks();
-      st.textContent = 'Saved! Gallery tiles now open any specific post URLs you entered.';
+      st.textContent = savedMsg(res, 'Saved! Gallery tiles now open any specific post URLs you entered.');
     };
   }
 
@@ -3292,29 +4696,175 @@ async function processAuthCallbackOnBoot() {
   } catch { session = null; }
 }
 
-/* ---------------- Temporary Admin Nav Tab ---------------- */
-function renderAdminNavLinks() {
-  if (!cfg.showAdminTab) return;
-  const snav = $('.snav');
-  if (snav && !snav.querySelector('a[href="#admin"]')) {
-    const a = document.createElement('a');
-    a.href = '#admin';
-    a.dataset.s = 'admin';
-    a.textContent = 'Admin';
-    snav.append(a);
-  }
-  const mnav = $('#mnav');
-  if (mnav && !mnav.querySelector('a[href="#admin"]')) {
-    const a = document.createElement('a');
-    a.href = '#admin';
-    a.textContent = 'Admin';
-    mnav.append(a);
-  }
+/* ---------------- Sample client account + hair reminders (My Account) ---------------- */
+function fileToDataUrl(file, maxW = 700) {
+  return new Promise(resolve => {
+    try {
+      const url = URL.createObjectURL(file);
+      const im = new Image();
+      im.onload = () => {
+        const s = Math.min(1, maxW / im.width);
+        const c = document.createElement('canvas');
+        c.width = Math.round(im.width * s);
+        c.height = Math.round(im.height * s);
+        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+        try { resolve(c.toDataURL('image/webp', 0.8)); } catch { resolve(''); }
+        URL.revokeObjectURL(url);
+      };
+      im.onerror = () => resolve('');
+      im.src = url;
+    } catch { resolve(''); }
+  });
 }
+
+function getSampleClientRows() {
+  loadTestBookings();
+  return [testBookings[1], testBookings[0]].filter(Boolean);
+}
+
+function renderClientHairReminder(rows) {
+  const box = $('#client-hair-reminder');
+  if (!box) return;
+  const days = getHairPolicy().remind_days;
+  const soon = rows.filter(r => r.status !== 'cancelled' && hairStatus(r) === 'needed' && r.appointment_time &&
+    new Date(r.appointment_time).getTime() - Date.now() < days * 24 * 60 * 60 * 1000 + 12 * 60 * 60 * 1000 &&
+    new Date(r.appointment_time).getTime() > Date.now() - 6 * 60 * 60 * 1000);
+  const any = rows.filter(r => hairStatus(r) === 'needed');
+  const target = soon[0] || any[0];
+  if (!target) { box.hidden = true; return; }
+  box.hidden = false;
+  box.className = 'client-hair-reminder' + (soon.length ? ' soon' : '');
+  box.innerHTML = `<b>${soon.length ? 'Hair photo reminder' : 'Hair photo needed'}</b>
+    <span>Your ${escapeHtml(String(target.service_name || 'appointment').split(' · ')[0])} on ${escapeHtml(formatDateTime(target.appointment_time))} still needs a “how my hair looks now” photo. Upload it on that booking below — it goes privately to Faith.</span>`;
+}
+
+/* ---------------- Builder bar (Charlotte-style view switcher) ---------------- */
+let lastPublicHash = '#home';
+function currentDevView() {
+  const h = location.hash || '#home';
+  return h.startsWith('#admin') ? 'admin' : 'public';
+}
+function renderDevBar() {
+  if (!PREVIEW || IN_DEVFRAME || $('#devbar')) return;
+  const bar = document.createElement('div');
+  bar.id = 'devbar';
+  bar.className = 'devbar';
+  bar.setAttribute('role', 'toolbar');
+  bar.setAttribute('aria-label', 'Builder view switcher');
+  bar.innerHTML = `
+    <span class="devbar-label"><b>Builder</b><span class="devbar-test">Test Mode</span></span>
+    <div class="devbar-seg" role="group" aria-label="Switch view">
+      <button type="button" data-dev-view="public"><span class="lg">Public / Client View</span><span class="sm">Public</span></button>
+      <button type="button" data-dev-view="admin"><span class="lg">Studio Admin</span><span class="sm">Admin</span></button>
+      <button type="button" data-dev-view="mobile" class="devbar-mobile-btn"><span class="lg">Mobile Preview (390px)</span><span class="sm">390px</span></button>
+    </div>
+    <button type="button" class="devbar-hide" aria-label="Hide builder bar" title="Hide builder bar">×</button>
+  `;
+  document.body.prepend(bar);
+  const pill = document.createElement('button');
+  pill.type = 'button';
+  pill.id = 'devbar-pill';
+  pill.className = 'devbar-pill';
+  pill.textContent = 'Builder';
+  pill.hidden = true;
+  document.body.append(pill);
+
+  const setCollapsed = c => {
+    bar.hidden = c;
+    pill.hidden = !c;
+    document.body.classList.toggle('has-devbar', !c);
+    try { sessionStorage.setItem('faith_devbar_collapsed', c ? '1' : ''); } catch { /* ignore */ }
+  };
+  let collapsed = false;
+  try { collapsed = sessionStorage.getItem('faith_devbar_collapsed') === '1'; } catch { collapsed = false; }
+  setCollapsed(collapsed);
+  bar.querySelector('.devbar-hide').onclick = () => setCollapsed(true);
+  pill.onclick = () => setCollapsed(false);
+
+  bar.querySelectorAll('[data-dev-view]').forEach(b => {
+    b.onclick = () => {
+      const v = b.dataset.devView;
+      if (v === 'public') location.hash = lastPublicHash || '#home';
+      else if (v === 'admin') { adminWantsSignIn = false; location.hash = '#admin'; }
+      else openMobilePreview();
+    };
+  });
+  syncDevBar();
+  renderDecisionMode();
+}
+function syncDevBar() {
+  const h = location.hash || '#home';
+  if (!h.startsWith('#admin') && !/access_token=|error_code=/.test(h)) lastPublicHash = h;
+  const v = currentDevView();
+  $$('#devbar [data-dev-view]').forEach(b => b.classList.toggle('on', b.dataset.devView === v));
+}
+
+function openMobilePreview() {
+  let ov = $('#devframe-overlay');
+  const startHash = location.hash || '#home';
+  if (!ov) {
+    ov = document.createElement('div');
+    ov.id = 'devframe-overlay';
+    ov.className = 'devframe-overlay';
+    ov.setAttribute('role', 'dialog');
+    ov.setAttribute('aria-modal', 'true');
+    ov.setAttribute('aria-label', 'Mobile preview at 390 pixels wide');
+    ov.innerHTML = `
+      <div class="devframe-top">
+        <b>Mobile preview · 390 × 844</b>
+        <div class="devbar-seg" role="group" aria-label="Preview view">
+          <button type="button" data-frame-view="#home">Public</button>
+          <button type="button" data-frame-view="#book">Booking</button>
+          <button type="button" data-frame-view="#account">My Account</button>
+          <button type="button" data-frame-view="#admin">Studio Admin</button>
+        </div>
+        <button type="button" class="devframe-close">Close</button>
+      </div>
+      <div class="devframe-stage"><div class="devframe-phone"><iframe title="Mobile preview of the site at 390px" width="390" height="844"></iframe></div></div>
+    `;
+    document.body.append(ov);
+    const frame = ov.querySelector('iframe');
+    ov.querySelectorAll('[data-frame-view]').forEach(b => {
+      b.onclick = () => {
+        ov.querySelectorAll('[data-frame-view]').forEach(x => x.classList.toggle('on', x === b));
+        frame.src = `${location.pathname}?devframe=1${b.dataset.frameView}`;
+      };
+    });
+    ov.querySelector('.devframe-close').onclick = () => { ov.hidden = true; document.body.classList.remove('devframe-open'); syncDevBar(); };
+    ov.addEventListener('keydown', e => { if (e.key === 'Escape') ov.querySelector('.devframe-close').click(); });
+    const fit = () => {
+      const phone = ov.querySelector('.devframe-phone');
+      const avail = window.innerHeight - 96;
+      const s = Math.min(1, avail / 860, (window.innerWidth - 24) / 406);
+      phone.style.transform = `scale(${s.toFixed(3)})`;
+      phone.parentElement.style.height = `${Math.round(860 * s)}px`;
+    };
+    window.addEventListener('resize', fit);
+    ov._fit = fit;
+  }
+  const frame = ov.querySelector('iframe');
+  const base = startHash.startsWith('#admin') ? '#admin' : startHash.split('?')[0];
+  frame.src = `${location.pathname}?devframe=1${base}`;
+  ov.querySelectorAll('[data-frame-view]').forEach(x => x.classList.toggle('on', x.dataset.frameView === base));
+  ov.hidden = false;
+  document.body.classList.add('devframe-open');
+  ov._fit();
+  ov.querySelector('.devframe-close').focus();
+  $$('#devbar [data-dev-view]').forEach(b => b.classList.toggle('on', b.dataset.devView === 'mobile'));
+}
+
+// Keep other open tabs (public + admin) in step with Test Mode logo/settings changes.
+window.addEventListener('storage', e => {
+  if (!PREVIEW || !isTestMode()) return;
+  if ([TEST_SETTINGS_KEY, TEST_IMAGES_KEY, 'faith_logo_preview'].includes(e.key)) {
+    loadPublic().then(() => { if (location.hash.startsWith('#admin')) refreshAdminView(); });
+  }
+});
 
 /* ---------------- Route Listener ---------------- */
 async function syncRouteState() {
   const hash = location.hash || '#home';
+  syncDevBar();
   if (hash.startsWith('#book')) {
     renderBookingScreen();
   }
@@ -3329,16 +4879,21 @@ async function syncRouteState() {
     await ensureAdminBooted();
     if (tab) setAdminTab(tab);
     await refreshAdminView();
+    if (adminSampleMode || isAdminVerified) fitLogosIn($('#admin-logo-picker') || document.body);
   }
 }
 
-renderAdminNavLinks();
+renderDevBar();
 wireBookingInteractions();
+wireHairStep();
 wireReviewSubmission();
 wireLookbookModal();
 wireClientAccount();
+wirePhotoEditor();
+wirePhotoEditOnPage();
 await processAuthCallbackOnBoot();
 await loadPublic();
 await refreshGlobalAuth();
 await syncRouteState();
+document.documentElement.dataset.faithReady = 'true';
 window.addEventListener('hashchange', syncRouteState);
