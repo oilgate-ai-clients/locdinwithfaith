@@ -148,7 +148,16 @@ export function seedSampleBookings(handles = {}) {
       proof_path: 'sample:cashapp', proof_kind: 'cashapp', proof_to: handles.cashapp || '$YourCashTag', proof_uploaded_at: ago(30),
       hair_photo_paths: [], hair_photo_received_at: null, hair_photo_reminded_at: ago(5),
       email_updates_opt_in: true, created_at: ago(31), confirmed_by: 'Faith (sample)', confirmed_at: ago(26)
-    }
+    },
+    ...[28, 56].map((days, i) => ({
+      id: 'sample-history-' + i, sample: true,
+      client_name: 'Jasmine Carter', client_email: 'jasmine.sample@example.com', client_phone: '(480) 555-0142',
+      service_name: 'Retwist + Style', appointment_time: at(-days, 14), deposit_amount: 20,
+      status: 'confirmed', source: 'site_request', notes: 'SAMPLE previous visit',
+      proof_path: 'sample:cashapp', proof_kind: 'cashapp', proof_uploaded_at: at(-days - 2, 10),
+      hair_photo_paths: ['sample:hair:Previous visit:0'], hair_photo_received_at: at(-days - 2, 10),
+      email_updates_opt_in: true, created_at: at(-days - 3, 10), confirmed_by: 'Faith (sample)', confirmed_at: at(-days - 2, 11)
+    }))
   ];
 }
 

@@ -8,7 +8,8 @@
 // Round 6 (UX overhaul): builder bar, Test Mode sample data, KLAS-grade onboarding, logo lightbox,
 // logo-driven favicons, slot-aware photo editor, hours picker, services editor, pre-appointment hair photos.
 
-import { seedSampleBookings, sampleProofUrl, sampleHairUrl } from './studio-fixtures.js?v=r9-20261129';
+import { seedSampleBookings, sampleProofUrl, sampleHairUrl } from './studio-fixtures.js?v=r10-20261129';
+import { mountStudioDashboard } from './studio-dashboard.js?v=r10-20261129';
 
 const MAX_PROOF_BYTES = 10 * 1024 * 1024; // 10 MB
 const MAX_CLIENT_PHOTO_BYTES = 10 * 1024 * 1024;
@@ -304,6 +305,9 @@ function savedMsg(res, liveText) {
 let bookingsList = [];
 let reviewsListAdmin = [];
 let clientPhotosAdmin = [];
+let clientProfilesAdmin = [];
+let overviewLoadState = 'Loading studio records…';
+let dashboard;
 let publicReviews = [...VERIFIED_IMPORTED_REVIEWS];
 let depositFilter = 'all';
 let reviewAdminFilter = 'all';
@@ -2631,12 +2635,13 @@ function wireClientAccount() {
 
 /* ---------------- KLAS-Style Studio Admin ---------------- */
 function setAdminTab(tab) {
-  const alias = { decisions: 'setup', settings: 'setup' };
-  const valid = ['home', 'deposits', 'services', 'photos', 'reviews', 'setup'];
+  const alias = { decisions: 'setup' };
+  const valid = ['home', 'clients', 'deposits', 'services', 'photos', 'reviews', 'setup', 'settings'];
   const t = alias[tab] || tab;
   currentAdminTab = valid.includes(t) ? t : 'home';
   $$('.admin-tab').forEach(b => b.classList.toggle('on', b.dataset.adminTab === currentAdminTab));
   $$('.admin-panel').forEach(p => p.classList.toggle('on', p.id === 'admin-panel-' + currentAdminTab));
+  syncDevBar();
 }
 
 function jumpToAdmin(tab, anchorId) {
@@ -2728,6 +2733,9 @@ function renderOnboarding() {
 }
 
 function renderAdminHome() {
+  dashboard?.render({ rows: getAllDepositRows(), profiles: isTestMode() ? [] : clientProfilesAdmin,
+    reviews: [...(isTestMode() ? sampleAdminReviews() : reviewsListAdmin), ...VERIFIED_IMPORTED_REVIEWS.filter(r => !(isTestMode() ? [] : reviewsListAdmin).some(a => a.source_ref === r.source_ref))],
+    sample: isTestMode(), status: isTestMode() ? 'Sample studio · Test Mode · changes stay on this device' : overviewLoadState });
   const hasCal = !!normalizeCalTarget(settings.cal_com_url);
   const customPhotoCount = Object.keys(currentImages).length;
   const hasPhotos = customPhotoCount > 0;
@@ -2736,7 +2744,7 @@ function renderAdminHome() {
   const allRows = getAllDepositRows();
   const pendingCount = allRows.filter(b => b.status === 'pending_deposit').length;
   const hairNeeded = allRows.filter(b => b.status !== 'cancelled' && hairStatus(b) === 'needed' && isUpcoming(b)).length;
-  const pendingReviewsCount = reviewsListAdmin.filter(r => r.status === 'pending').length;
+  const pendingReviewsCount = (isTestMode() ? sampleAdminReviews() : reviewsListAdmin).filter(r => r.status === 'pending').length;
 
   renderOnboarding();
 
@@ -2839,19 +2847,24 @@ function renderAdminHome() {
 }
 
 /* ---------------- Admin Deposits & Client Consultation Photos ---------------- */
+async function allAdminRecords(table) {
+  const rows = [];
+  for (let start = 0; ; start += 500) {
+    const { data, error } = await sb.from(table).select('*').order(table === 'client_profiles' ? 'user_id' : 'id').range(start, start + 499);
+    if (error) throw error;
+    rows.push(...(data || []));
+    if (!data || data.length < 500) return rows;
+  }
+}
 async function loadAdminBookings() {
   const list = $('#admin-deposits-list');
   const st = $('#admin-deposits-status');
   if (!sb || !session || !isAdminVerified) return;
   if (st) st.textContent = 'Loading bookings…';
   try {
-    const { data, error } = await sb
-      .from('bookings')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(100);
-    if (error) throw error;
+    const data = await allAdminRecords('bookings');
     bookingsList = data || [];
+    overviewLoadState = 'Studio records · all dates';
     bookingsList.sort((a, b) => {
       if (a.status !== b.status) return a.status === 'pending_deposit' ? -1 : 1;
       const ta = a.appointment_time ? new Date(a.appointment_time).getTime() : new Date(a.created_at).getTime();
@@ -2868,6 +2881,7 @@ async function loadAdminBookings() {
     renderAdminHome();
   } catch (err) {
     bookingsList = [];
+    overviewLoadState = 'Bookings unavailable. Refresh Deposits to retry; totals may be incomplete.';
     if (st) st.textContent = 'Booking storage is not available yet.';
     if (list) list.innerHTML = '<p>Client bookings and deposit screenshots will appear here when online booking storage is ready.</p>';
     renderAdminHome();
@@ -3209,17 +3223,13 @@ async function openProofScreenshot(row) {
 
 /* ---------------- Admin Reviews Moderation ---------------- */
 async function loadAdminReviews() {
+  if (isTestMode()) { renderAdminReviewsList(); renderAdminHome(); return; }
   const list = $('#admin-reviews-list');
   const st = $('#admin-reviews-status');
   if (!sb || !session || !isAdminVerified || !list) return;
   if (st) st.textContent = 'Loading reviews…';
   try {
-    const { data, error } = await sb
-      .from('reviews')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(100);
-    if (error) throw error;
+    const data = await allAdminRecords('reviews');
     reviewsListAdmin = data || [];
     reviewsListAdmin.sort((a, b) => {
       if (a.status === 'pending' && b.status !== 'pending') return -1;
@@ -3238,9 +3248,23 @@ async function loadAdminReviews() {
   }
 }
 
+function sampleAdminReviews() {
+  return readJSON('faith_test_admin_reviews_v1', [{ id: 'sample-review-1', source: 'sample', status: 'pending', author_name: 'Jasmine Carter (SAMPLE)', rating: 5, comment: 'SAMPLE review for testing moderation only.', service_name: 'Retwist + Style', created_at: new Date().toISOString() }]);
+}
 function renderAdminReviewsList() {
   const list = $('#admin-reviews-list');
   if (!list) return;
+  if (isTestMode()) {
+    const reviews = sampleAdminReviews();
+    list.innerHTML = reviews.filter(r => reviewAdminFilter === 'all' || r.status === reviewAdminFilter).map(r => `<article class="dep-row"><b>${escapeHtml(r.author_name)}</b><p>${escapeHtml(r.comment)}</p><p>${escapeHtml(r.status)} · Test Mode only</p><button type="button" class="btn-admin-primary" data-sample-review="${escapeHtml(r.id)}">${r.status === 'pending' ? 'Approve sample review' : 'Return to pending'}</button></article>`).join('') || '<p>No matching sample reviews.</p>';
+    list.querySelectorAll('[data-sample-review]').forEach(b => b.onclick = () => {
+      const r = reviews.find(r => r.id === b.dataset.sampleReview);
+      r.status = r.status === 'pending' ? 'approved' : 'pending';
+      writeJSON('faith_test_admin_reviews_v1', reviews); renderAdminReviewsList(); renderAdminHome();
+    });
+    if ($('#admin-reviews-status')) $('#admin-reviews-status').textContent = 'Sample moderation · nothing is published to the live site.';
+    return;
+  }
   const rows = reviewsListAdmin.filter(r => reviewAdminFilter === 'all' ? true : r.status === reviewAdminFilter);
   if (!rows.length) {
     list.innerHTML = `<p style="color:var(--muted)">No ${reviewAdminFilter === 'all' ? '' : reviewAdminFilter + ' '}reviews.</p>`;
@@ -4247,7 +4271,8 @@ async function refreshAdminView() {
       loadAdminDecisions(),
       loadAdminBookings(),
       loadAdminReviews(),
-      loadAdminClientPhotos()
+      loadAdminClientPhotos(),
+      loadAdminProfiles()
     ]);
   }
 }
@@ -4260,7 +4285,8 @@ function renderAdminPanels() {
   renderServicesEditor();
   renderDepositsList();
   renderAdminHome();
-  if (!isAdminVerified) {
+  if (isTestMode()) renderAdminReviewsList();
+  if (!isAdminVerified && !isTestMode()) {
     const rl = $('#admin-reviews-list');
     if (rl) rl.innerHTML = '<p style="color:var(--muted)">Sign in as studio admin to moderate real client reviews. Your two verified reviews stay live on the site.</p>';
     const cp = $('#admin-client-photos-list');
@@ -4285,7 +4311,7 @@ async function ensureAdminBooted() {
   };
   if ($('#reset-test-decisions')) $('#reset-test-decisions').onclick = async () => {
     if (!isTestMode()) return;
-    [TEST_DECISIONS_KEY, TEST_SETTINGS_KEY, TEST_IMAGES_KEY, TEST_BOOKINGS_KEY, TEST_CLIENT_HAIR_KEY, 'faith_logo_preview']
+    [TEST_DECISIONS_KEY, TEST_SETTINGS_KEY, TEST_IMAGES_KEY, TEST_BOOKINGS_KEY, TEST_CLIENT_HAIR_KEY, 'faith_logo_preview', 'faith_test_admin_reviews_v1']
       .forEach(k => { try { localStorage.removeItem(k); } catch { /* ignore */ } });
     ++decisionLoadVersion;
     decisionAnswers = {};
@@ -4756,11 +4782,13 @@ function renderDevBar() {
     <div class="devbar-seg" role="group" aria-label="Switch view">
       <button type="button" data-dev-view="public"><span class="lg">Public / Client View</span><span class="sm">Public</span></button>
       <button type="button" data-dev-view="admin"><span class="lg">Studio Admin</span><span class="sm">Admin</span></button>
+      <button type="button" data-dev-view="setup">Setup &amp; Decisions</button>
       <button type="button" data-dev-view="mobile" class="devbar-mobile-btn"><span class="lg">Mobile Preview (390px)</span><span class="sm">390px</span></button>
     </div>
     <button type="button" class="devbar-hide" aria-label="Hide builder bar" title="Hide builder bar">×</button>
   `;
   document.body.prepend(bar);
+  new ResizeObserver(() => document.body.style.setProperty('--builder-height', bar.getBoundingClientRect().height + 'px')).observe(bar);
   const pill = document.createElement('button');
   pill.type = 'button';
   pill.id = 'devbar-pill';
@@ -4785,7 +4813,7 @@ function renderDevBar() {
     b.onclick = () => {
       const v = b.dataset.devView;
       if (v === 'public') location.hash = lastPublicHash || '#home';
-      else if (v === 'admin') { adminWantsSignIn = false; location.hash = '#admin'; }
+      else if (v === 'admin' || v === 'setup') { adminWantsSignIn = false; location.hash = v === 'setup' ? '#admin?tab=setup' : '#admin?tab=home'; setAdminTab(v === 'setup' ? 'setup' : 'home'); }
       else openMobilePreview();
     };
   });
@@ -4795,7 +4823,7 @@ function renderDevBar() {
 function syncDevBar() {
   const h = location.hash || '#home';
   if (!h.startsWith('#admin') && !/access_token=|error_code=/.test(h)) lastPublicHash = h;
-  const v = currentDevView();
+  const v = currentDevView() === 'admin' && currentAdminTab === 'setup' ? 'setup' : currentDevView();
   $$('#devbar [data-dev-view]').forEach(b => b.classList.toggle('on', b.dataset.devView === v));
 }
 
@@ -4883,6 +4911,29 @@ async function syncRouteState() {
   }
 }
 
+async function loadAdminProfiles() {
+  if (!sb || !session || !isAdminVerified || isTestMode()) return;
+  try { clientProfilesAdmin = await allAdminRecords('client_profiles'); }
+  catch { clientProfilesAdmin = []; overviewLoadState += ' · Client profiles unavailable; showing booking contacts.'; }
+  renderAdminHome();
+}
+
+dashboard = mountStudioDashboard({ preview: PREVIEW, setTab: setAdminTab,
+  approve: async row => { const ok = await setDepositStatus(row, true); renderAdminHome(); return ok; },
+  proof: openProofScreenshot, hair: openHairPhotos,
+  thumbnail: async (row, kind, path) => {
+    if (row.sample) return kind === 'proof' ? sampleProofUrl(row) : sampleHairUrl(path);
+    if (!sb || !session || !isAdminVerified || isTestMode()) return '';
+    const { data } = await sb.storage.from(kind === 'proof' ? 'deposit-proofs' : 'hair-photos').createSignedUrl(path, 300);
+    return data?.signedUrl || '';
+  },
+  servicePrice: name => {
+    const key = serviceKeyFromName(name);
+    if (key === 'reattach' || key === 'fullhead' || key === 'treatment') return null;
+    const base = Number(String(SERVICES[key === 'mobile' ? 'retwist' : key]?.price || '').match(/\d+(?:\.\d+)?/)?.[0]) || 0;
+    return base + (name.includes('Wash (+$15') ? 15 : 0) + (key === 'mobile' ? (/over 30/i.test(name) ? 35 : 20) : 0);
+  }
+});
 renderDevBar();
 wireBookingInteractions();
 wireHairStep();
