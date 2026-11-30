@@ -1234,6 +1234,13 @@
 
       <!-- TAB 4: DECISIONS -->
       <div class="admin-panel" id="admin-panel-decisions">
+        <div class="admin-card" id="decision-mode-banner" hidden style="border-left:3px solid var(--blush)">
+          <p id="decision-mode-message" role="status"></p>
+          <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:12px">
+            <button type="button" class="btn-admin-ghost" id="reset-test-decisions">Reset test decisions</button>
+            <label><input type="checkbox" id="decision-save-live"> Save decisions to the live site</label>
+          </div>
+        </div>
         <div class="admin-card">
           <div class="dep-filter-bar">
             <div>
@@ -1599,5 +1606,5 @@
 <script defer src="assets/logos.js?v=r6-20261123"></script>
 <script defer src="assets/backend-config.js?v=r6-20261123"></script>
 <script defer src="assets/preview.js?v=r6-20261123"></script>
-<script type="module" src="assets/studio.js?v=r7-20261125"></script>
+<script type="module" src="assets/studio.js?v=r8-20261129"></script>
 </body></html>

@@ -204,6 +204,25 @@ document.querySelectorAll('img[data-slot]').forEach(img => {
 let currentImages = {};
 let settings = {};
 let decisionAnswers = {};
+const TEST_DECISIONS_KEY = 'faith_studio_test_decisions_v1';
+let decisionLiveSave = false; // Deliberate opt-in for this page only; reload returns to Test Mode.
+let decisionLoadVersion = 0;
+
+function isDecisionTestMode() {
+  return cfg.showAdminTab === true && !decisionLiveSave;
+}
+
+function renderDecisionMode() {
+  const preview = cfg.showAdminTab === true;
+  const test = isDecisionTestMode();
+  if ($('#decision-mode-banner')) $('#decision-mode-banner').hidden = !preview;
+  if ($('#decision-mode-message')) $('#decision-mode-message').textContent = test
+    ? 'Test Mode — your picks here stay in this browser as test decisions until we send the site to Faith.'
+    : 'Live Mode — decisions you save now update the live site. Test decisions stay separate.';
+  if ($('#decision-save-live')) $('#decision-save-live').checked = preview && decisionLiveSave;
+  if ($('#reset-test-decisions')) $('#reset-test-decisions').hidden = !test;
+  if ($('#save-dec-logo')) $('#save-dec-logo').textContent = test ? 'Save test logo' : 'Save & publish logo';
+}
 let bookingsList = [];
 let reviewsListAdmin = [];
 let clientPhotosAdmin = [];
@@ -565,7 +584,7 @@ async function loadPublicReviews() {
       return;
     }
   } catch {
-    // reviews table may not be applied yet until Claude runs supabase/round5-repair.sql
+    // Keep verified reviews available while online review storage is unavailable.
   }
   publicReviews = base;
 }
@@ -697,7 +716,7 @@ function wireReviewSubmission() {
         });
         if (error) {
           if (/PGRST205|Could not find the table/i.test(error.message || '') || error.code === 'PGRST205') {
-            statusEl.textContent = 'Online review submissions finish activating once the database review update (supabase/round5-repair.sql) is applied.';
+            statusEl.textContent = 'Online reviews are temporarily unavailable. Please try again later.';
             statusEl.classList.add('err');
             return;
           }
@@ -1736,9 +1755,9 @@ async function loadClientBookings() {
     return;
   } catch {
     if (localRows.length) {
-      renderClientBookings(localRows, 'Showing requests placed from this browser while account booking history finishes syncing (supabase/round5-repair.sql pending).');
+      renderClientBookings(localRows, 'Showing requests placed from this browser while account booking history finishes syncing.');
     } else {
-      renderClientBookings([], 'Booking requests you submit while signed in appear here once account history sync (supabase/round5-repair.sql) is applied.');
+      renderClientBookings([], 'Your booking history is temporarily unavailable. Please try again later.');
     }
   }
 }
@@ -1782,7 +1801,7 @@ async function loadClientProfile() {
     }
   } catch (err) {
     if (statusEl && /PGRST205|Could not find the table/i.test(err?.message || '')) {
-      statusEl.textContent = 'Profile sync finishes activating once supabase/round5-repair.sql is applied.';
+      statusEl.textContent = 'Your profile is temporarily unavailable. Please try again later.';
     }
   }
 }
@@ -1976,7 +1995,7 @@ function wireClientAccount() {
       const { error } = await sb.from('client_profiles').upsert(payload, { onConflict: 'user_id' });
       if (error) {
         if (/PGRST205|Could not find the table/i.test(error.message || '')) {
-          st.textContent = 'Profile saving finishes activating once supabase/round5-repair.sql is applied.';
+          st.textContent = 'Your profile could not be saved right now. Please try again later.';
           st.classList.add('err');
           return;
         }
@@ -2119,7 +2138,7 @@ function renderAdminHome() {
   const nextBtn = $('#admin-next-step-btn');
   if (nextText && nextBtn) {
     if (!realSiteSchemaReady) {
-      nextText.textContent = 'Apply supabase/real-site.sql in Supabase so bookings, deposit proofs, and settings save live.';
+      nextText.textContent = 'Online booking storage is not ready yet. Contact your site support team.';
       nextBtn.textContent = 'Check Settings';
       nextBtn.onclick = () => setAdminTab('settings');
     } else if (pendingCount > 0) {
@@ -2131,7 +2150,7 @@ function renderAdminHome() {
       nextBtn.textContent = 'Open Reviews';
       nextBtn.onclick = () => setAdminTab('reviews');
     } else if (!round5SchemaReady) {
-      nextText.textContent = 'Have Claude apply supabase/round5-repair.sql in Supabase to enable client profiles, owner-scoped booking history, and review moderation.';
+      nextText.textContent = 'Account features and review moderation are not ready yet. Contact your site support team.';
       nextBtn.textContent = 'View Settings';
       nextBtn.onclick = () => setAdminTab('settings');
     } else if (!decisionsDone) {
@@ -2182,7 +2201,7 @@ function renderAdminHome() {
     depEl.textContent = realSiteSchemaReady ? 'Ready' : 'Setup needed';
     depNote.textContent = realSiteSchemaReady
       ? 'Private screenshot storage and deposit confirmation list are active.'
-      : 'Run supabase/real-site.sql in Supabase to enable private deposit proofs and booking storage.';
+      : 'Private deposit proofs and booking storage are not ready yet. Contact your site support team.';
   }
 
   const pBadge = $('#admin-pending-badge');
@@ -2233,8 +2252,8 @@ async function loadAdminBookings() {
     renderAdminHome();
   } catch (err) {
     bookingsList = [];
-    if (st) st.textContent = 'Bookings table not active yet (apply supabase/real-site.sql in Supabase).';
-    if (list) list.innerHTML = '<p>Once <code>supabase/real-site.sql</code> is applied in Supabase, client bookings and uploaded deposit screenshots appear here automatically.</p>';
+    if (st) st.textContent = 'Booking storage is not available yet.';
+    if (list) list.innerHTML = '<p>Client bookings and deposit screenshots will appear here when online booking storage is ready.</p>';
     renderAdminHome();
   }
 }
@@ -2408,8 +2427,8 @@ async function loadAdminReviews() {
     renderAdminHome();
   } catch (err) {
     reviewsListAdmin = [];
-    if (st) st.textContent = 'Review moderation activates once supabase/round5-repair.sql is applied in Supabase.';
-    list.innerHTML = '<p style="color:var(--muted)">Until <code>supabase/round5-repair.sql</code> runs, the two verified GlossGenius reviews (Syd &amp; sosa) display from verified snapshot data.</p>';
+    if (st) st.textContent = 'Review moderation is temporarily unavailable.';
+    list.innerHTML = '<p style="color:var(--muted)">Your two verified GlossGenius reviews are still displayed. New reviews will appear here when review moderation is available.</p>';
     renderAdminHome();
   }
 }
@@ -2531,6 +2550,9 @@ function renderReadonlyDefaults() {
 }
 
 function hydrateDecisionForms() {
+  renderDecisionMode();
+  selectedLogoId = settings.active_logo || 'flyer-chrome-pink';
+  $$('#admin-panel-decisions input[type="radio"]').forEach(input => { input.checked = input.defaultChecked; });
   const logoAns = decisionAnswers.brand_logo || {};
   if (logoAns.logo_id) selectedLogoId = logoAns.logo_id;
   if ($('#dec-logo-note')) $('#dec-logo-note').value = logoAns.logo_note || '';
@@ -2571,7 +2593,25 @@ function hydrateDecisionForms() {
 
 async function saveDecisionRow(questionKey, payload, statusSelector) {
   const st = $(statusSelector);
+  if (isDecisionTestMode()) {
+    const next = { ...decisionAnswers, [questionKey]: payload };
+    try {
+      localStorage.setItem(TEST_DECISIONS_KEY, JSON.stringify(next));
+    } catch {
+      if (st) st.textContent = 'Test decision not saved: browser storage is unavailable.';
+      return false;
+    }
+    decisionAnswers = next;
+    if (st) st.textContent = 'Saved in this browser (test only).';
+    if ($('#admin-decisions-progress')) {
+      const prog = getDecisionsProgress();
+      $('#admin-decisions-progress').textContent = `${prog.done} / ${prog.total} answered`;
+    }
+    renderAdminHome();
+    return true;
+  }
   if (!sb || !session || !isAdminVerified) return false;
+  const version = decisionLoadVersion;
   if (st) st.textContent = 'Saving…';
   const { error } = await sb.from('decision_answers').upsert({
     question_key: questionKey,
@@ -2583,6 +2623,7 @@ async function saveDecisionRow(questionKey, payload, statusSelector) {
     if (st) st.textContent = 'Not saved: ' + error.message;
     return false;
   }
+  if (version !== decisionLoadVersion || isDecisionTestMode()) return true;
   decisionAnswers[questionKey] = payload;
   if (st) st.textContent = 'Saved!';
   const prog = getDecisionsProgress();
@@ -2592,13 +2633,25 @@ async function saveDecisionRow(questionKey, payload, statusSelector) {
 }
 
 async function loadAdminDecisions() {
+  const version = ++decisionLoadVersion;
+  if (isDecisionTestMode()) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(TEST_DECISIONS_KEY) || '{}');
+      decisionAnswers = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+    } catch { decisionAnswers = {}; }
+    hydrateDecisionForms();
+    renderAdminHome();
+    return;
+  }
   if (!sb || !session || !isAdminVerified) return;
   try {
     const { data, error } = await sb.from('decision_answers').select('question_key,answer');
+    if (version !== decisionLoadVersion || isDecisionTestMode()) return;
     if (error) throw error;
     decisionAnswers = {};
     (data || []).forEach(r => { decisionAnswers[r.question_key] = r.answer || {}; });
   } catch {
+    if (version !== decisionLoadVersion || isDecisionTestMode()) return;
     decisionAnswers = {};
   }
   hydrateDecisionForms();
@@ -2839,6 +2892,27 @@ async function ensureAdminBooted() {
   adminBooted = true;
   wireCropper();
   renderReadonlyDefaults();
+  renderDecisionMode();
+  if ($('#decision-save-live')) $('#decision-save-live').onchange = async e => {
+    decisionLiveSave = e.target.checked;
+    decisionAnswers = {};
+    hydrateDecisionForms();
+    await loadAdminDecisions();
+  };
+  if ($('#reset-test-decisions')) $('#reset-test-decisions').onclick = () => {
+    if (!isDecisionTestMode()) return;
+    try { localStorage.removeItem(TEST_DECISIONS_KEY); }
+    catch {
+      $('#decision-mode-message').textContent = 'Could not reset test decisions: browser storage is unavailable.';
+      return;
+    }
+    ++decisionLoadVersion;
+    decisionAnswers = {};
+    try { localStorage.removeItem('faith_logo_preview'); } catch { /* Test answers were already cleared. */ }
+    hydrateDecisionForms();
+    applyLogoAndPayHandles();
+    renderAdminHome();
+  };
 
   $$('[data-admin-auth-mode]').forEach(btn => {
     btn.onclick = () => setAdminAuthMode(btn.dataset.adminAuthMode || 'link');
@@ -2887,8 +2961,9 @@ async function ensureAdminBooted() {
     $('#save-dec-logo').onclick = async () => {
       const logoObj = (window.FAITH_LOGOS || []).find(l => l.id === selectedLogoId) || { id: selectedLogoId, name: selectedLogoId };
       const note = ($('#dec-logo-note')?.value || '').trim();
+      const saveLive = !isDecisionTestMode();
       const ok = await saveDecisionRow('brand_logo', { logo_id: logoObj.id, logo_name: logoObj.name, logo_note: note }, '#dec-logo-status');
-      if (ok && sb && session) {
+      if (ok && saveLive && sb && session && isAdminVerified) {
         const { error } = await sb.from('site_settings').upsert({ key: 'active_logo', value: logoObj.id });
         if (!error) {
           settings.active_logo = logoObj.id;
