@@ -3071,7 +3071,7 @@ function renderDepositsList() {
   if (st && (isTestMode() || !isAdminVerified)) {
     const all = getAllDepositRows();
     const pend = all.filter(b => b.status === 'pending_deposit').length;
-    st.textContent = `${pend} pending deposit · ${all.length - pend} confirmed${isTestMode() ? ' · includes SAMPLE bookings (Test Mode)' : ''}`;
+    st.textContent = `${pend} pending deposit · ${all.length - pend} confirmed`;
   }
   if (!rows.length) {
     list.innerHTML = `<p style="color:var(--muted)">No ${depositFilter === 'all' ? '' : depositFilter.replace('_', ' ') + ' '}bookings yet.</p>`;
@@ -4785,6 +4785,7 @@ function renderDevBar() {
       <button type="button" data-dev-view="setup">Setup &amp; Decisions</button>
       <button type="button" data-dev-view="mobile" class="devbar-mobile-btn"><span class="lg">Mobile Preview (390px)</span><span class="sm">390px</span></button>
     </div>
+    <button type="button" class="devbar-reset" id="devbar-reset-btn" title="Reset sample bookings and local test changes">Reset test data</button>
     <button type="button" class="devbar-hide" aria-label="Hide builder bar" title="Hide builder bar">×</button>
   `;
   document.body.prepend(bar);
@@ -4807,6 +4808,7 @@ function renderDevBar() {
   try { collapsed = sessionStorage.getItem('faith_devbar_collapsed') === '1'; } catch { collapsed = false; }
   setCollapsed(collapsed);
   bar.querySelector('.devbar-hide').onclick = () => setCollapsed(true);
+  const rst = bar.querySelector('#devbar-reset-btn'); if (rst) rst.onclick = () => { const b = $('#reset-test-decisions'); if (b) b.click(); };
   pill.onclick = () => setCollapsed(false);
 
   bar.querySelectorAll('[data-dev-view]').forEach(b => {
