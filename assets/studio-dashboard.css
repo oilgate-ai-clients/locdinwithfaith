@@ -32,21 +32,26 @@ body.has-devbar #admin .dep-test-bar{display:none!important}
 #admin .ob-step,#admin .conn-row,#admin .overview-metrics{border:1.5px solid var(--line2)}
 #admin .ob-step.done .ob-num,#admin .gs-item.done .gs-tick{background:#140e12;border-color:#140e12;color:#fff}
 #admin[data-theme=dark] .ob-step.done .ob-num,#admin[data-theme=dark] .gs-item.done .gs-tick{background:#ff6bb5;border-color:#ff6bb5;color:#12080d}
-/* Dark mode: keep outer #efe7ea light purplish backdrop, turn all internal squares/cards obsidian black */
-#admin[data-theme=dark]{background:#efe7ea!important}
-#admin[data-theme=dark] .admin-topbar,#admin[data-theme=dark] .admin-topbar a,#admin[data-theme=dark] .admin-topbar b,#admin[data-theme=dark] #signed-email{color:#140e12!important}
-#admin[data-theme=dark] .admin-topbar .btn-admin-ghost{background:#120d11;color:#fff;border-color:#120d11}
-#admin[data-theme=dark] .admin-topbar .admin-badge{background:#120d11;color:#ff8cc6;border-color:#120d11}
-#admin[data-theme=dark] .overview-heading h1,#admin[data-theme=dark] .overview-heading h2,#admin[data-theme=dark] .overview-heading small{color:#140e12}
-#admin[data-theme=dark] .overview-heading p{color:#4d3f47}
-#admin[data-theme=dark] .admin-tabs{border-bottom-color:rgba(20,14,18,.28)}
-#admin[data-theme=dark] .admin-tab{background:#120d11;color:#f4ecf0;border:1.5px solid #120d11}
-#admin[data-theme=dark] .admin-tab.on{background:#c22d72;color:#fff;border-color:#120d11}
+/* True Dark Mode: deep obsidian backdrop + elevated charcoal cards with crisp rose-rim contrast */
+#admin[data-theme=dark]{background:#080608!important;color:#fff;--night:#080608;--char:#161116;--card:#161116;--cream:#fff;--muted:#dfd2da;--line:rgba(255,255,255,.18);--line2:rgba(255,255,255,.34);--pink-border:rgba(255,134,196,.48);--surface-cream-05:#211921;--surface-cream-10:#2c212c}
+#admin[data-theme=dark] .admin-topbar,#admin[data-theme=dark] .admin-topbar a,#admin[data-theme=dark] .admin-topbar b,#admin[data-theme=dark] #signed-email{color:#fff!important}
+#admin[data-theme=dark] .admin-topbar .btn-admin-ghost{background:#1b141b;color:#fff;border:1.5px solid rgba(255,255,255,.34)}
+#admin[data-theme=dark] .admin-topbar .btn-admin-ghost:hover{border-color:#ff8cc6;background:#261b25}
+#admin[data-theme=dark] .admin-topbar .admin-badge{background:#291723;color:#ff9fd0;border:1px solid rgba(255,134,196,.5)}
+#admin[data-theme=dark] .overview-heading h1,#admin[data-theme=dark] .overview-heading h2,#admin[data-theme=dark] .overview-heading small{color:#fff}
+#admin[data-theme=dark] .overview-heading p{color:#dfd2da}
+#admin[data-theme=dark] .admin-tabs{border-bottom-color:rgba(255,255,255,.18)}
+#admin[data-theme=dark] .admin-tab{background:#161116;color:#f3e9ef;border:1.5px solid rgba(255,255,255,.24)}
+#admin[data-theme=dark] .admin-tab:hover{border-color:#ff8cc6;color:#fff}
+#admin[data-theme=dark] .admin-tab.on{background:#ff6bb5;color:#12080d;border-color:#ff6bb5;font-weight:700}
 #admin[data-theme=dark] .admin-tab-badge{background:#ff6bb5!important;color:#12080d!important}
-#admin[data-theme=dark] .admin-tab.on .admin-tab-badge{background:#120d11!important;color:#fff!important}
-#admin[data-theme=dark] .admin-card,#admin[data-theme=dark] .admin-signin-card,#admin[data-theme=dark] .dep-row,#admin[data-theme=dark] .defaults-details,#admin[data-theme=dark] .overview-metrics,#admin[data-theme=dark] .admin-next-step{background:#120d11;border:1.5px solid #090608;box-shadow:0 4px 14px rgba(20,14,18,.18)}
-#admin[data-theme=dark] .ob-step,#admin[data-theme=dark] .conn-row{background:#1a1318;border:1.5px solid rgba(255,255,255,.18)}
-#admin[data-theme=dark] .hero-metric{background:#23151e;border-left:4px solid #ff6bb5}
+#admin[data-theme=dark] .admin-tab.on .admin-tab-badge{background:#12080d!important;color:#ff9fd0!important}
+#admin[data-theme=dark] .admin-card,#admin[data-theme=dark] .admin-signin-card,#admin[data-theme=dark] .dep-row,#admin[data-theme=dark] .defaults-details,#admin[data-theme=dark] .overview-metrics,#admin[data-theme=dark] .admin-next-step{background:#161116;border:1.5px solid rgba(255,134,196,.30);box-shadow:0 6px 20px rgba(0,0,0,.55)}
+#admin[data-theme=dark] .ob-step,#admin[data-theme=dark] .conn-row,#admin[data-theme=dark] .ring-card{background:#1f171f;border:1.5px solid rgba(255,255,255,.20)}
+#admin[data-theme=dark] .hero-metric{background:#281523;border-left:4px solid #ff6bb5}
+#admin[data-theme=dark] .range-pill{background:#161116;color:#f3e9ef;border:1.5px solid rgba(255,255,255,.28)}
+#admin[data-theme=dark] .range-pill.on{background:#ff6bb5;color:#12080d;border-color:#ff6bb5}
+
 /* Real SVG Analytics charts, timeframe bar, conversion rings, and service bars */
 .range-bar{display:inline-flex;gap:6px;flex-wrap:wrap}
 .range-pill{min-height:36px!important;padding:0 12px;border-radius:999px;border:1.5px solid rgba(20,14,18,.42);background:#fff;color:#140e12;font-size:12.5px;font-weight:700;cursor:pointer}
