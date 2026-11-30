@@ -1,0 +1,14 @@
+import {readFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+const c = await import('data:text/javascript;base64,'+readFileSync(new URL('../assets/booking-calendar.js',import.meta.url)).toString('base64'));
+const now = Date.parse('2026-11-30T16:00:00Z'), h = {startMin:480,endMin:1080};
+assert.equal(c.phoenixDate('2026-12-01T05:30:00Z'),'2026-11-30');
+assert.equal(c.openSlots('2026-11-29',h,120,[],now).length,0);
+assert.equal(c.openSlots('2026-12-02',{closed:true},120,[],now).length,0);
+const busy = [{starts_at:'2026-12-02T10:00:00-07:00',ends_at:'2026-12-02T12:00:00-07:00'}];
+const slots=c.openSlots('2026-12-02',h,120,busy,now).map(s=>s.time);
+assert(slots.includes('08:00')); assert(slots.includes('12:00')); assert(!slots.includes('09:00')); assert(!slots.includes('17:00'));
+assert(!c.openSlots('2026-12-02',h,135,busy,now).some(s=>s.time==='08:00'));
+assert.equal(c.durationMinutes('2 hr 15 min'),135);
+assert.equal(c.shiftMonth('2026-12',1),'2027-01');
+console.log('PASS: Phoenix midnight, past/closed days, duration, confirmed overlaps, adjacency, add-ons, month rollover');

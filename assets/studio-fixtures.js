@@ -108,8 +108,8 @@ export function seedSampleBookings(handles = {}) {
   const day = 24 * 60 * 60 * 1000;
   const at = (days, hour, minute = 0) => {
     const d = new Date(now + days * day);
-    d.setHours(hour, minute, 0, 0);
-    return d.toISOString();
+    const date = new Intl.DateTimeFormat('en-CA', { timeZone:'America/Phoenix',year:'numeric',month:'2-digit',day:'2-digit' }).format(d);
+    return new Date(`${date}T${String(hour).padStart(2,'0')}:${String(minute).padStart(2,'0')}:00-07:00`).toISOString();
   };
   const ago = hours => new Date(now - hours * 60 * 60 * 1000).toISOString();
   return [
@@ -159,7 +159,7 @@ export function seedSampleBookings(handles = {}) {
       { d: 28, h: 14, name: 'Jasmine Carter', email: 'jasmine.sample@example.com', phone: '(480) 555-0142', svc: 'Retwist + Style',    dep: 20, kind: 'cashapp' },
       { d: 34, h: 16, name: 'Devon Miles',    email: 'devon.sample@example.com',   phone: '(602) 555-0183', svc: 'Loc Reattachments · 6-10 Locs ($8/loc)', dep: 50, kind: 'zelle' },
       { d: 41, h: 11, name: 'Tasha Reed',     email: 'tasha.sample@example.com',   phone: '(480) 555-0199', svc: 'Retwist + Style',    dep: 20, kind: 'cashapp' },
-      { d: 56, h: 14, name: 'Jasmine Carter', email: 'jasmine.sample@example.com', phone: '(480) 555-0142', svc: 'Retwist + Style',    dep: 20, kind: 'cashapp' }
+      { d: 42, h: 14, name: 'Jasmine Carter', email: 'jasmine.sample@example.com', phone: '(480) 555-0142', svc: 'Retwist + Style',    dep: 20, kind: 'cashapp' }
     ].map((x, i) => ({
       id: 'sample-history-' + i, sample: true,
       client_name: x.name, client_email: x.email, client_phone: x.phone,

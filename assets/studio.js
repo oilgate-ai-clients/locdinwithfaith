@@ -8,8 +8,9 @@
 // Round 6 (UX overhaul): builder bar, Test Mode sample data, KLAS-grade onboarding, logo lightbox,
 // logo-driven favicons, slot-aware photo editor, hours picker, services editor, pre-appointment hair photos.
 
-import { seedSampleBookings, sampleProofUrl, sampleHairUrl } from './studio-fixtures.js?v=r14-20261129';
-import { mountStudioDashboard } from './studio-dashboard.js?v=r16-20261129';
+import { seedSampleBookings, sampleProofUrl, sampleHairUrl } from './studio-fixtures.js?v=r17-20261130';
+import { mountStudioDashboard } from './studio-dashboard.js?v=r17-20261130';
+import { phoenixDate, phoenixISO, openSlots, calendarMarkup, shiftMonth, durationMinutes } from './booking-calendar.js?v=r17-20261130';
 
 const MAX_PROOF_BYTES = 10 * 1024 * 1024; // 10 MB
 const MAX_CLIENT_PHOTO_BYTES = 10 * 1024 * 1024;
@@ -100,7 +101,7 @@ const LOOKBOOK_ITEMS = [
   {
     idx: 0,
     slot: 'gallery-1',
-    fallbackSrc: 'assets/retwist-style.webp?v=r6-20261123',
+    fallbackSrc: 'assets/retwist-style.webp?v=r17-20261130',
     title: 'My clients in my hair chair',
     service: 'retwist',
     serviceLabel: 'Retwist + Style — $70',
@@ -112,7 +113,7 @@ const LOOKBOOK_ITEMS = [
   {
     idx: 1,
     slot: 'gallery-2',
-    fallbackSrc: 'assets/hero.webp?v=r6-20261123',
+    fallbackSrc: 'assets/hero.webp?v=r17-20261130',
     title: 'Retwist + Style in progress',
     service: 'retwist',
     serviceLabel: 'Retwist + Style — $70',
@@ -124,7 +125,7 @@ const LOOKBOOK_ITEMS = [
   {
     idx: 2,
     slot: 'gallery-3',
-    fallbackSrc: 'assets/closeup.webp?v=r6-20261123',
+    fallbackSrc: 'assets/closeup.webp?v=r17-20261130',
     title: 'Fresh loc close-up',
     service: 'all3',
     serviceLabel: 'All 3 (Best Value) — $85',
@@ -136,7 +137,7 @@ const LOOKBOOK_ITEMS = [
   {
     idx: 3,
     slot: 'gallery-4',
-    fallbackSrc: 'assets/styling.webp?v=r6-20261123',
+    fallbackSrc: 'assets/styling.webp?v=r17-20261130',
     title: 'Behind the chair session',
     service: 'mobile',
     serviceLabel: 'Studio or Mobile Visit',
@@ -260,7 +261,9 @@ function renderDecisionMode() {
 /* ---------------- Test Mode local store (never touches Supabase) ---------------- */
 const TEST_SETTINGS_KEY = 'faith_test_settings_v1';
 const TEST_IMAGES_KEY = 'faith_test_images_v1';
-const TEST_BOOKINGS_KEY = 'faith_test_bookings_v1';
+const TEST_BOOKINGS_KEY = 'faith_test_bookings_v2';
+let mobileVisit = false, mobileFee = 20, mobileEstimate = 'Estimated travel fee; confirm your address below.';
+let bookingMonth = phoenixDate().slice(0, 7), busyIntervals = [], availabilityReady = false, availabilitySequence = 0;
 const TEST_CLIENT_HAIR_KEY = 'faith_test_client_hair_v1';
 
 function readJSON(key, fallback) {
@@ -617,6 +620,7 @@ function formatDateTime(iso) {
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return String(iso);
     return d.toLocaleString('en-US', {
+      timeZone: 'America/Phoenix',
       weekday: 'short', month: 'short', day: 'numeric',
       hour: 'numeric', minute: '2-digit'
     });
@@ -1171,7 +1175,8 @@ function renderBookingChoices() {
   }
   const mobBtn = $('#book-mobile-btn');
   if (mobBtn) {
-    mobBtn.classList.toggle('on', selectedService === 'mobile');
+    mobBtn.classList.toggle('on', mobileVisit);
+    mobBtn.setAttribute('aria-pressed', String(mobileVisit));
     const mobDep = $('#book-mobile-dep');
     if (mobDep) mobDep.textContent = `${formatMoney(getDepositAmount('mobile'))} deposit · +$20 under 30 min / +$35 over 30 min`;
   }
@@ -1181,7 +1186,7 @@ function renderBookingServiceOptions() {
   const box = $('#booking-service-options');
   if (!box) return;
   const svc = SERVICES[selectedService] || SERVICES.retwist;
-  let html = `<h3>Customize your ${escapeHtml(svc.name)} request</h3>`;
+  let html = `<h3>2. Optional Add-Ons</h3><p>Extras for ${escapeHtml(svc.name)} — select only what you want.</p>`;
 
   if (selectedService === 'retwist') {
     html += `
@@ -1265,7 +1270,7 @@ function renderBookingServiceOptions() {
 
   box.innerHTML = html;
   box.querySelectorAll('input, select').forEach(el => {
-    el.addEventListener('change', updateBookingSummaryStrip);
+    el.addEventListener('change', () => { updateBookingSummaryStrip(); renderClientCalendar(); });
   });
   updateBookingSummaryStrip();
 }
@@ -1278,6 +1283,10 @@ function getPostedWindowForDate(dateStr) {
 }
 
 function validatePreferredDateTime(dateStr, timeStr) {
+  if (!availabilityReady) return { ok: false, message: 'Availability is not loaded. Retry the calendar before requesting.' };
+  if (!openSlots(dateStr, getPostedWindowForDate(dateStr), bookingQuote().duration, busyIntervals).some(s => s.time === timeStr)) {
+    return { ok: false, message: 'Choose an available time slot. The full service must fit within studio hours.' };
+  }
   if (!dateStr) return { ok: false, message: 'Choose your preferred appointment date.' };
   const todayStr = phoenixTodayString();
   if (dateStr < todayStr) {
@@ -1329,6 +1338,7 @@ function buildBookingSelectionDetails() {
     if (/Reattachment/i.test(base)) depositServiceKey = 'reattach';
   }
   if (addons.length) detailLabel += ` + ${addons.join(', ')}`;
+  if (mobileVisit) detailLabel = `Mobile Visit · ${detailLabel} · Travel (+$${mobileFee})`;
 
   return {
     serviceDisplay: detailLabel,
@@ -1346,7 +1356,7 @@ function updateBookingSummaryStrip() {
   const timeVal = $('#book-time')?.value || '';
   let whenPart = 'Pick your preferred date & time';
   if (dateVal && timeVal) {
-    const iso = `${dateVal}T${timeVal}:00`;
+    const iso = phoenixISO(dateVal, timeVal);
     whenPart = formatDateTime(iso) || `${dateVal} ${timeVal}`;
   } else if (dateVal) {
     whenPart = dateVal;
@@ -1354,6 +1364,106 @@ function updateBookingSummaryStrip() {
   if (summaryTitle) summaryTitle.textContent = info.serviceDisplay;
   if (summarySub) summarySub.textContent = `${whenPart} · Status on submit: Pending Faith’s confirmation & deposit`;
   if (summaryDep) summaryDep.textContent = `${formatMoney(info.depositAmount)} deposit`;
+  const quote = bookingQuote();
+  const running = $('#booking-running-total');
+  if (running) running.innerHTML = `<h3>Booking Summary &amp; Running Total</h3><dl><div><dt>${escapeHtml(SERVICES[selectedService]?.name)} · ${quote.baseDuration} min</dt><dd>${quote.from ? 'From ' : ''}${formatMoney(quote.base)}</dd></div>${quote.addons.map(a => `<div><dt>${escapeHtml(a.value)}</dt><dd>+${formatMoney(Number(a.dataset.price))}</dd></div>`).join('')}${mobileVisit ? `<div><dt>Mobile Travel Fee</dt><dd>+${formatMoney(mobileFee)}</dd></div>` : ''}<div class="total"><dt>Estimated Total · ${quote.duration} min</dt><dd id="booking-total">${quote.from ? 'From ' : ''}${formatMoney(quote.total)}</dd></div><div><dt>Deposit Due to Lock Appointment</dt><dd id="booking-deposit">${formatMoney(info.depositAmount)}</dd></div><div><dt>Remaining Balance Due at Appointment</dt><dd id="booking-balance">${quote.from ? 'From ' : ''}${formatMoney(Math.max(0, quote.total - info.depositAmount))}</dd></div></dl>`;
+}
+
+function bookingQuote() {
+  const addons = [...document.querySelectorAll('#booking-service-options input[name="fp_addon"]:checked')];
+  let base = Number(String(SERVICES[selectedService]?.price).match(/\d+(?:\.\d+)?/)?.[0]) || 0;
+  let baseDuration = {retwist:120,all3:135,reattach:240,fullhead:240,treatment:15}[selectedService] || 240;
+  const override = getServiceOverride(selectedService);
+  if (override?.duration && /^\d+(?:\.\d+)?\s*(?:hr|hours?|min)/i.test(override.duration)) {
+    baseDuration = durationMinutes(override.duration, baseDuration);
+  }
+  if (selectedService === 'treatment') {
+    const t = $('#fp-treatment-type')?.value || '';
+    if (/35 min/.test(t)) { base = 55; baseDuration = 35; }
+    if (/45 min/.test(t)) { base = 70; baseDuration = 45; }
+  }
+  if (selectedService === 'reattach') {
+    const tier = $('#fp-loc-tier')?.selectedIndex || 0;
+    base = [10,48,100,150,250][tier];
+  }
+  const extraMinutes = a => /2 hr/.test(a.value) ? 120 : /30 min/.test(a.value) ? 30 : /15 min/.test(a.value) ? 15 : /Wash \+ Style/.test(a.value) ? 45 : /Style/.test(a.value) ? 30 : 15;
+  return {base,baseDuration,addons,from:['reattach','fullhead'].includes(selectedService), duration:baseDuration + addons.reduce((n,a) => n + extraMinutes(a),0), total:base + addons.reduce((n,a) => n + Number(a.dataset.price),0) + (mobileVisit ? mobileFee : 0)};
+}
+
+async function refreshAvailability() {
+  const sequence = ++availabilitySequence;
+  availabilityReady = false;
+  renderClientCalendar();
+  try {
+    let intervals;
+    if (isTestMode()) {
+      loadTestBookings();
+      intervals = testBookings.filter(r => r.status === 'confirmed').map(r => ({starts_at:r.appointment_time, ends_at:new Date(Date.parse(r.appointment_time) + (r.duration_minutes || 240) * 60000).toISOString()}));
+    } else {
+      const client = await ensureSupabaseClient();
+      if (!client) throw Error('Backend unavailable');
+      const {data,error} = await client.rpc('booking_busy_intervals', {p_month:`${bookingMonth}-01`});
+      if (error) throw error;
+      intervals = data || [];
+    }
+    if (sequence !== availabilitySequence) return;
+    busyIntervals = intervals; availabilityReady = true;
+    $('#booking-availability-status').textContent = 'Choose an open date, then a time. All times are Phoenix time.';
+  } catch {
+    if (sequence !== availabilitySequence) return;
+    $('#booking-availability-status').textContent = 'Availability could not load. Please retry; requests are paused until times can be checked.';
+  }
+  if (sequence === availabilitySequence) renderClientCalendar();
+}
+
+function renderClientCalendar() {
+  const root = $('#booking-calendar'); if (!root) return;
+  const day = $('#book-date').value, duration = bookingQuote().duration;
+  root.innerHTML = calendarMarkup(bookingMonth, day, (date, on) => {
+    const win = getPostedWindowForDate(date), past = date < phoenixDate();
+    const disabled = past || win?.closed || !availabilityReady || !openSlots(date, win, duration, busyIntervals).length;
+    return `<button type="button" class="calendar-day ${on ? 'selected' : ''}" data-book-day="${date}" ${disabled ? 'disabled' : ''} aria-label="${date}${past ? ' Past' : win?.closed ? ' Closed' : ''}" aria-pressed="${on}">${Number(date.slice(-2))}</button>`;
+  });
+  const slots = availabilityReady ? openSlots(day, getPostedWindowForDate(day), duration, busyIntervals) : [];
+  if (availabilityReady && !slots.some(s => s.time === $('#book-time').value)) $('#book-time').value = '';
+  $('#booking-time-slots').innerHTML = slots.length ? slots.map(s => `<button type="button" class="time-slot ${s.time === $('#book-time').value ? 'selected' : ''}" data-book-time="${s.time}" aria-pressed="${s.time === $('#book-time').value}">${s.label}</button>`).join('') : '<p>Choose an open date to see available times that fit your full service.</p>';
+  updateBookingSummaryStrip();
+}
+
+function syncVisitType() {
+  $('#book-mobile-btn').classList.toggle('on', mobileVisit);
+  $('#book-mobile-btn').setAttribute('aria-pressed', String(mobileVisit));
+  $('#book-studio-btn').classList.toggle('on', !mobileVisit);
+  $('#book-studio-btn').setAttribute('aria-pressed', String(!mobileVisit));
+  $('#mobile-visit-fields').hidden = !mobileVisit;
+  $('#book-address').required = mobileVisit;
+  $('#book-address').disabled = !mobileVisit;
+  updateBookingSummaryStrip();
+}
+
+async function estimateMobileTravel() {
+  const address = $('#book-address').value.trim(), status = $('#mobile-map-status');
+  if (!address) { $('#book-address').reportValidity(); return; }
+  const button = $('#estimate-travel'); button.disabled = true;
+  status.textContent = 'Finding your address and driving route…';
+  try {
+    const params = new URLSearchParams({SingleLine:address, f:'json', maxLocations:'1', countryCode:'USA', location:'-112.074,33.4484', outFields:'Addr_type'});
+    const result = await fetch(`https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?${params}`, {signal:AbortSignal.timeout(12000)}).then(r => {if (!r.ok) throw Error(); return r.json();});
+    const c = result.candidates?.[0];
+    if (!c || c.score < 85 || !['PointAddress','StreetAddress','Subaddress'].includes(c.attributes?.Addr_type)) throw Error();
+    const {x,y} = c.location;
+    if (Math.abs(x + 112.074) > 1.2 || Math.abs(y - 33.4484) > 1.2) throw Error();
+    const route = await fetch(`https://router.project-osrm.org/route/v1/driving/-112.074,33.4484;${x},${y}?overview=false`, {signal:AbortSignal.timeout(12000)}).then(r => {if (!r.ok) throw Error(); return r.json();});
+    if (!route.routes?.[0] || $('#book-address').value.trim() !== address) throw Error();
+    const minutes = route.routes[0].duration / 60, miles = route.routes[0].distance / 1609.344;
+    mobileFee = minutes < 30 ? 20 : 35;
+    $('#mobile-fee-tier').value = String(mobileFee);
+    mobileEstimate = `${miles.toFixed(1)} driving miles · about ${Math.ceil(minutes)} min · +$${mobileFee}. From Central Phoenix (approximate origin); traffic may vary.`;
+    status.textContent = mobileEstimate;
+    $('#mobile-map').src = `https://www.openstreetmap.org/export/embed.html?bbox=${Math.min(x,-112.074)-.03},${Math.min(y,33.4484)-.03},${Math.max(x,-112.074)+.03},${Math.max(y,33.4484)+.03}&layer=mapnik&marker=${y},${x}`;
+  } catch {
+    status.textContent = 'Map or route unavailable. Select your estimated drive-time tier below; Faith will verify the fee. You can still request with your street address.';
+  } finally { button.disabled = false; updateBookingSummaryStrip(); }
 }
 
 function updateHoursHintUI() {
@@ -1384,7 +1494,8 @@ function updateHoursHintUI() {
 
 async function mountBookingStep2() {
   const svc = SERVICES[selectedService] || SERVICES.retwist;
-  const target = normalizeCalTarget(settings.cal_com_url, settings[svc.slugKey]);
+  // This release uses the first-party availability calendar for every service.
+  const target = null;
   const fpSection = $('#first-party-booking-section');
   const calSection = $('#cal-live-section');
   const proofSection = $('#deposit-proof-step');
@@ -1404,6 +1515,8 @@ async function mountBookingStep2() {
     if (calSection) calSection.hidden = true;
     if (fpSection) fpSection.hidden = false;
     renderBookingServiceOptions();
+    syncVisitType();
+    refreshAvailability();
     const dateInput = $('#book-date');
     if (dateInput) dateInput.min = phoenixTodayString();
     updateHoursHintUI();
@@ -1458,7 +1571,8 @@ function renderBookingScreen() {
     const params = new URLSearchParams(qs);
     const svcParam = params.get('service');
     if (svcParam && SERVICES[svcParam]) {
-      selectedService = svcParam;
+      if (svcParam === 'mobile') mobileVisit = true;
+      else selectedService = svcParam;
     }
     if (params.get('proof') === '1') {
       const form = $('#manual-proof-form');
@@ -1492,6 +1606,8 @@ async function insertBookingRecord(record) {
     client_email: record.client_email,
     client_phone: record.client_phone || '',
     service_name: record.service_name,
+    duration_minutes: record.duration_minutes || 240,
+    estimated_total: record.estimated_total ?? null,
     appointment_time: record.appointment_time || null,
     appointment_label: record.appointment_label || '',
     deposit_amount: record.deposit_amount,
@@ -1599,6 +1715,25 @@ window.FAITH_BOOKING_HOOK = {
   })
 };
 
+function stripePaymentUrl(raw) {
+  try { const u = new URL(raw); return u.protocol === 'https:' && u.hostname === 'buy.stripe.com' && !u.username && !u.password ? u : null; } catch { return null; }
+}
+function renderStripeDeposit(info) {
+  const root = $('#stripe-deposit-option');
+  const url = stripePaymentUrl(settings[`stripe_deposit_${info.depositAmount}_url`]);
+  if (isTestMode()) {
+    root.innerHTML = `<button type="button" id="stripe-preview-open" class="btn btn-primary">Preview Card / Apple Pay Checkout (Test Mode)</button><p>Preview only — no payment will be taken.</p>`;
+    $('#stripe-preview-open').onclick = () => {
+      const dialog = $('#stripe-preview-dialog');
+      dialog.querySelector('[data-demo-amount]').textContent = formatMoney(info.depositAmount);
+      dialog.showModal();
+    };
+  } else if (url) {
+    url.searchParams.set('client_reference_id', info.id);
+    root.innerHTML = `<a class="btn btn-primary" href="${escapeHtml(url.href)}" target="_blank" rel="noopener">Pay Deposit with Card / Apple Pay (Stripe)</a><p>Apple Pay appears on eligible devices. After payment, upload your receipt. Faith verifies payment before confirming your slot.</p>`;
+  } else root.innerHTML = '<p>Card checkout is not connected yet. Use an available payment option below and upload proof.</p>';
+}
+
 function showDepositProofStep(info) {
   const fpSection = $('#first-party-booking-section');
   const calSection = $('#cal-live-section');
@@ -1618,6 +1753,7 @@ function showDepositProofStep(info) {
     `;
   }
   const amt = $('#proof-deposit-amt');
+  renderStripeDeposit(info);
   if (amt) amt.textContent = formatMoney(info.depositAmount);
   const st = $('#proof-upload-status');
   if (st) { st.textContent = ''; st.className = 'proof-status'; }
@@ -1775,7 +1911,8 @@ function wireBookingInteractions() {
     if (bookCta) {
       const k = bookCta.dataset.bookService;
       if (SERVICES[k]) {
-        selectedService = k;
+        if (k === 'mobile') mobileVisit = true;
+        else selectedService = k;
         activeBooking = null;
         if (location.hash.startsWith('#book')) {
           renderBookingChoices();
@@ -1787,6 +1924,7 @@ function wireBookingInteractions() {
     if (pickBtn) {
       const k = pickBtn.dataset.pickService;
       if (SERVICES[k]) {
+        if (k === 'mobile') { mobileVisit = !mobileVisit; syncVisitType(); return; }
         selectedService = k;
         activeBooking = null;
         renderBookingChoices();
@@ -1797,6 +1935,20 @@ function wireBookingInteractions() {
 
   $('#book-date')?.addEventListener('change', updateHoursHintUI);
   $('#book-time')?.addEventListener('change', updateHoursHintUI);
+  $('#book-studio-btn').addEventListener('click', () => { mobileVisit = false; syncVisitType(); });
+  $('#booking-calendar').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b || b.disabled) return;
+    if (b.dataset.month) { bookingMonth = shiftMonth(bookingMonth, Number(b.dataset.month)); refreshAvailability(); }
+    if (b.dataset.bookDay) { $('#book-date').value = b.dataset.bookDay; $('#book-time').value = ''; renderClientCalendar(); updateHoursHintUI(); }
+  });
+  $('#booking-time-slots').addEventListener('click', e => {
+    const b = e.target.closest('[data-book-time]'); if (!b) return;
+    $('#book-time').value = b.dataset.bookTime; renderClientCalendar(); updateHoursHintUI();
+  });
+  $('#retry-availability').addEventListener('click', refreshAvailability);
+  $('#estimate-travel').addEventListener('click', estimateMobileTravel);
+  $('#book-address').addEventListener('input', () => { mobileFee = 20; $('#mobile-fee-tier').value = '20'; mobileEstimate = 'Address changed. Estimate your drive or choose a travel tier.'; $('#mobile-map-status').textContent = mobileEstimate; updateBookingSummaryStrip(); });
+  $('#mobile-fee-tier').addEventListener('change', e => { mobileFee = Number(e.target.value); mobileEstimate = `Client-estimated drive tier · +$${mobileFee}; Faith will verify.`; $('#mobile-map-status').textContent = mobileEstimate; updateBookingSummaryStrip(); });
 
   const reqForm = $('#booking-request-form');
   if (reqForm) {
@@ -1806,6 +1958,8 @@ function wireBookingInteractions() {
       const submitBtn = $('#book-request-submit');
       if (!st) return;
       st.className = 'proof-status';
+      if (mobileVisit && !$('#book-address').value.trim()) { $('#book-address').reportValidity(); st.textContent = 'Enter a street address for your mobile visit.'; return; }
+      await refreshAvailability();
 
       const dateVal = $('#book-date')?.value || '';
       const timeVal = $('#book-time')?.value || '';
@@ -1820,7 +1974,7 @@ function wireBookingInteractions() {
       const name = ($('#book-name')?.value || '').trim();
       const email = ($('#book-email')?.value || '').trim();
       const phone = ($('#book-phone')?.value || '').trim();
-      const notes = ($('#book-notes')?.value || '').trim();
+      const notes = [($('#book-notes')?.value || '').trim(), mobileVisit ? `Mobile address: ${$('#book-address').value.trim()}. ${mobileEstimate}` : ''].filter(Boolean).join('\n');
       const emailOptIn = !!$('#book-email-consent')?.checked;
 
       if (!name || !email || !phone) {
@@ -1830,8 +1984,8 @@ function wireBookingInteractions() {
       }
 
       const sel = buildBookingSelectionDetails();
-      const localIso = new Date(`${dateVal}T${timeVal}:00`).toISOString();
-      const timeLabel = formatDateTime(`${dateVal}T${timeVal}:00`) || `${dateVal} ${timeVal}`;
+      const localIso = new Date(phoenixISO(dateVal, timeVal)).toISOString();
+      const timeLabel = formatDateTime(phoenixISO(dateVal, timeVal)) || `${dateVal} ${timeVal}`;
       const bookingId = (crypto?.randomUUID) ? crypto.randomUUID() : ('r-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10));
 
       if (submitBtn) submitBtn.disabled = true;
@@ -1844,6 +1998,8 @@ function wireBookingInteractions() {
           client_email: email,
           client_phone: phone,
           service_name: sel.serviceDisplay,
+          duration_minutes: bookingQuote().duration,
+          estimated_total: bookingQuote().total,
           appointment_time: localIso,
           appointment_label: timeLabel,
           deposit_amount: sel.depositAmount,
@@ -2636,7 +2792,7 @@ function wireClientAccount() {
 /* ---------------- KLAS-Style Studio Admin ---------------- */
 function setAdminTab(tab) {
   const alias = { decisions: 'setup' };
-  const valid = ['home', 'analytics', 'clients', 'deposits', 'services', 'photos', 'reviews', 'setup', 'settings'];
+  const valid = ['home', 'calendar', 'analytics', 'clients', 'deposits', 'services', 'photos', 'reviews', 'setup', 'settings'];
   const t = alias[tab] || tab;
   currentAdminTab = valid.includes(t) ? t : 'home';
   $$('.admin-tab').forEach(b => b.classList.toggle('on', b.dataset.adminTab === currentAdminTab));
@@ -3612,6 +3768,7 @@ function hydrateAdminSettingsForm() {
   if ($('#set-pay-zelle')) $('#set-pay-zelle').value = settings.pay_zelle || '(480) 806-7675';
   if ($('#set-pay-applepay')) $('#set-pay-applepay').value = settings.pay_applepay || '';
   if ($('#set-pay-other')) $('#set-pay-other').value = settings.pay_other || '';
+  for (const amount of [20, 50]) $('#set-stripe-' + amount).value = settings['stripe_deposit_' + amount + '_url'] || '';
 
   if ($('#set-dep-retwist')) $('#set-dep-retwist').value = settings.deposit_retwist || '20';
   if ($('#set-dep-all3')) $('#set-dep-all3').value = settings.deposit_all3 || '20';
@@ -4433,7 +4590,13 @@ async function ensureAdminBooted() {
       e.preventDefault();
       const st = $('#deposit-settings-status');
       st.textContent = 'Saving pay handles…';
+      for (const amount of [20, 50]) {
+        const value = $('#set-stripe-' + amount).value.trim();
+        if (value && !stripePaymentUrl(value)) { st.textContent = 'Use an HTTPS Stripe Payment Link from buy.stripe.com.'; return; }
+      }
       const rows = [
+        { key: 'stripe_deposit_20_url', value: $('#set-stripe-20').value.trim() },
+        { key: 'stripe_deposit_50_url', value: $('#set-stripe-50').value.trim() },
         { key: 'pay_cashapp', value: $('#set-pay-cashapp').value.trim() },
         { key: 'pay_venmo', value: $('#set-pay-venmo').value.trim() },
         { key: 'pay_zelle', value: $('#set-pay-zelle').value.trim() },
@@ -4921,6 +5084,7 @@ async function loadAdminProfiles() {
 }
 
 dashboard = mountStudioDashboard({ preview: PREVIEW, setTab: setAdminTab,
+  hours: getHoursWindow,
   approve: async row => { const ok = await setDepositStatus(row, true); renderAdminHome(); return ok; },
   proof: openProofScreenshot, hair: openHairPhotos,
   thumbnail: async (row, kind, path) => {

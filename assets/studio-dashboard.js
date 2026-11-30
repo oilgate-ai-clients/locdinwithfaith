@@ -1,4 +1,4 @@
-﻿import { studioOverview } from './studio-overview.js?v=r14-20261129';
+import { studioOverview } from './studio-overview.js?v=r17-20261130';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 const money = n => new Intl.NumberFormat('en-US', { style:'currency', currency:'USD', maximumFractionDigits:0 }).format(n);
@@ -46,6 +46,8 @@ function ringSvg(pct, label, sub) {
   return `<div class="ring-card"><svg viewBox="0 0 84 84" class="ring-svg" aria-label="${esc(label)} ${safe}%"><circle cx="42" cy="42" r="${r}" class="ring-track"/><circle cx="42" cy="42" r="${r}" class="ring-fill" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${(C * (1 - safe / 100)).toFixed(1)}" transform="rotate(-90 42 42)"/><text x="42" y="46" text-anchor="middle" class="ring-num">${safe}%</text></svg><div><b>${esc(label)}</b><small>${esc(sub)}</small></div></div>`;
 }
 
+import { mountAdminCalendar } from './admin-calendar.js?v=r17-20261130';
+
 export function mountStudioDashboard(api) {
   const root = document.querySelector('#admin'), home = root.querySelector('#admin-panel-home'), setup = root.querySelector('#admin-panel-setup');
   const toast = document.querySelector('#dep-toast'); if (toast) root.append(toast);
@@ -62,6 +64,11 @@ export function mountStudioDashboard(api) {
   clientsPanel.innerHTML = `<div class="admin-card"><div class="overview-heading"><div><small>CLIENT RELATIONSHIPS</small><h2>Your clients</h2></div><span id="crm-count"></span></div><div class="crm-tools"><label>Search clients<input type="search" id="crm-search" placeholder="Name, email or phone"></label><label>Show<select id="crm-filter"><option value="all">All clients</option><option value="upcoming">Upcoming appointment</option><option value="pending">Pending deposit</option><option value="hair">Needs hair photo</option><option value="repeat">Repeat clients</option></select></label></div><p id="crm-status" role="status"></p><div class="crm-layout"><div id="crm-list"></div><div id="crm-detail" aria-live="polite"></div></div></div>`;
   const analyticsPanel = document.createElement('div'); analyticsPanel.id = 'admin-panel-analytics'; analyticsPanel.className = 'admin-panel';
   home.after(analyticsPanel, clientsPanel, settings);
+  const calendarPanel = document.createElement('div'); calendarPanel.id = 'admin-panel-calendar'; calendarPanel.className = 'admin-panel';
+  home.after(calendarPanel);
+  homeTab.insertAdjacentHTML('afterend', '<button type="button" class="admin-tab" data-admin-tab="calendar">Calendar</button>');
+  for (const key of ['home','calendar','deposits','clients','services','photos','reviews','analytics','settings']) nav.append(nav.querySelector(`[data-admin-tab="${key}"]`));
+  const calendar = mountAdminCalendar(calendarPanel, api);
   const theme = document.createElement('button'); theme.type = 'button'; theme.id = 'admin-theme'; theme.className = 'btn-admin-ghost';
   const applyTheme = value => { root.dataset.theme = value; theme.textContent = value === 'dark' ? 'Light mode' : 'Dark mode'; theme.setAttribute('aria-pressed', String(value === 'dark')); };
   let saved = 'light'; try { saved = localStorage.getItem('faith_admin_theme') || 'light'; } catch {}
@@ -100,9 +107,14 @@ export function mountStudioDashboard(api) {
     const pendingReviews = state.reviews.filter(r => r.status === 'pending');
     const metric = (l, v, n, h = false) => `<article class="overview-metric ${h ? 'hero-metric' : ''}"><small>${l}</small><strong>${v}</strong><span>${n}</span></article>`;
     const nextFive = [...m.upcoming].sort((a, b) => new Date(a.appointment_time) - new Date(b.appointment_time)).slice(0, 5);
+    const monthFormat = new Intl.DateTimeFormat('en-CA', { timeZone:'America/Phoenix',year:'numeric',month:'2-digit' });
+    const month = monthFormat.format(new Date());
+    const monthly = m.paid.filter(r => r.appointment_time && monthFormat.format(new Date(r.appointment_time)) === month);
+    const pricedMonthly = monthly.map(r => r.estimated_total ?? api.servicePrice(r.service_name)).filter(p => p !== null && Number.isFinite(Number(p)));
+    const monthlyRevenue = pricedMonthly.reduce((n,p) => n + Number(p), 0);
 
     home.innerHTML = `<div class="overview-heading"><div><small>DAILY OPERATIONS</small><h1>Studio Overview</h1><p>${esc(state.status)}</p></div><div class="overview-actions">${button('Open Analytics', 'analytics')}${button('View Clients', 'clients')}</div></div>
-      <div class="overview-metrics" aria-live="polite">${metric('Upcoming bookings', m.upcoming.length, `${m.ready} of ${m.upcoming.length} hair photos received`, true)}${metric('Pending deposits', money(m.outstanding), `${m.pending.length} waiting on approval`)}${metric('Deposits collected', money(m.collected), `${m.paid.length} confirmed bookings`)}${metric('Total clients', m.clients.length, `${m.repeat} repeat · ${m.rating === null ? 'no rating yet' : m.rating.toFixed(1) + ' ★'}`)}</div>
+      <div class="overview-metrics" aria-live="polite">${metric('Upcoming Bookings', m.upcoming.length, `${m.ready} of ${m.upcoming.length} hair photos ready`, true)}${metric('Est. Monthly Revenue', money(monthlyRevenue), `${monthly.length} confirmed · avg ticket ${money(pricedMonthly.length ? monthlyRevenue / pricedMonthly.length : 0)}${monthly.length > pricedMonthly.length ? ' · ' + (monthly.length - pricedMonthly.length) + ' consult totals pending' : ''}`)}${metric('Pending Deposits', money(m.outstanding), `${m.pending.length} awaiting confirmation`)}${metric('Deposits Collected', money(m.collected), `${m.paid.length} paid bookings`)}${metric('Repeat Client Rate', `${m.clients.length ? Math.round(m.repeat / m.clients.length * 100) : 0}%`, `${m.repeat} returning · ${m.clients.length} total clients`)}${metric('Studio Rating', m.rating === null ? '—' : `${m.rating.toFixed(1)} ★`, `${m.ratingCount} published reviews`)}</div>
       <div class="overview-grid"><section class="admin-card"><h2>Upcoming schedule</h2><p>Next confirmed &amp; pending appointments</p>${nextFive.length ? nextFive.map(r => `<article class="queue-row"><div><b>${esc(r.client_name)} · ${esc(r.service_name)}</b><small>${esc(date(r))} · ${r.status === 'pending_deposit' ? 'Pending deposit' : 'Confirmed'} · ${r.hair_photo_paths?.length ? 'Hair photo ready' : 'Needs hair photo'}</small></div><div class="overview-actions">${r.proof_path ? button('Proof', 'proof', r.id) : ''}${r.status === 'pending_deposit' ? button('Mark paid', 'approve', r.id) : ''}</div></article>`).join('') : '<p class="overview-empty">No upcoming appointments yet.</p>'}</section>
       <section class="admin-card"><h2>Action queue</h2><p>Pending deposits &amp; reviews needing your OK</p><div class="deposit-pipeline" aria-label="${m.paid.length} paid and ${m.pending.length} pending"><span style="width:${confirmPct}%"></span></div><div class="pipeline-legend"><b>Paid ${m.paid.length} · ${money(m.collected)}</b><span>Pending ${m.pending.length} · ${money(m.outstanding)}</span></div>${m.pending.map(r => `<article class="queue-row"><div><b>${esc(r.client_name)}</b><small>${money(Number(r.deposit_amount)||0)} deposit · ${esc(date(r))}</small></div><div class="overview-actions">${r.proof_path ? button('View proof', 'proof', r.id) : ''}${button('Mark deposit paid', 'approve', r.id)}</div></article>`).join('') || '<p class="overview-empty">All deposits are up to date.</p>'}<div class="queue-row"><div><b>${pendingReviews.length} pending reviews</b><small>Review before publishing</small></div>${button('Open reviews', 'reviews')}</div><div class="overview-actions" style="margin-top:12px">${button('All deposits', 'deposits')}${button('Full Analytics', 'analytics')}</div></section></div>`;
 
@@ -142,5 +154,5 @@ export function mountStudioDashboard(api) {
       b.closest('.crm-history').querySelector('.reminder-draft')?.remove(); b.closest('.crm-history').append(box);
     }
   });
-  return { render(next) { state = next; renderOverview(); renderClients(); } };
+  return { render(next) { state = next; renderOverview(); renderClients(); calendar.render(next.rows); } };
 }
