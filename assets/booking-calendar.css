@@ -1,7 +1,1328 @@
-.visit-choices{display:flex;gap:12px;align-items:stretch;flex-wrap:wrap;margin:14px 0 20px}.visit-choices>button{flex:1;min-width:220px;margin:0}.visit-choices [aria-pressed="true"]{outline:3px solid var(--pink-deep);outline-offset:3px}
-.calendar-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:20px 0 12px}.calendar-heading h3{margin:0}.calendar-heading button,.time-slot,.calendar-detail button{padding:10px 14px;border:1px solid currentColor;border-radius:8px;background:transparent;color:inherit;cursor:pointer;min-height:44px}
-.calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}.calendar-weekday{text-align:center;font-size:12px;font-weight:700;padding:6px 0}.calendar-day{min-width:0;min-height:46px;padding:9px 3px;border:1px solid var(--pink-deep);border-radius:8px;background:transparent;color:inherit;cursor:pointer;overflow-wrap:anywhere}.calendar-day:disabled{opacity:.32;cursor:not-allowed;border-color:currentColor}.calendar-day.selected,.time-slot.selected{background:var(--pink-deep);color:#fff}.calendar-day:not(:disabled):hover,.time-slot:hover{outline:2px solid var(--pink-deep);outline-offset:1px}.calendar-day:focus-visible,.time-slot:focus-visible{outline:3px solid var(--pink);outline-offset:2px}.time-slots{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 24px}.time-slot{font-variant-numeric:tabular-nums}
-#mobile-visit-fields{padding:20px 0;border-bottom:1px solid var(--pink-deep);margin-bottom:22px}#mobile-map{width:100%;height:280px;border:0;border-radius:10px;margin-top:15px}#mobile-visit-fields p{font-size:13px;margin:12px 0}.booking-running-total{padding:20px;border:1px solid var(--pink-deep);border-radius:12px;margin:20px 0}.booking-running-total h3{margin:0 0 14px}.booking-running-total dl{margin:0}.booking-running-total dl>div{display:flex;justify-content:space-between;gap:16px;padding:8px 0}.booking-running-total dd{margin:0;white-space:nowrap;font-weight:700;font-variant-numeric:tabular-nums}.booking-running-total .total{border-top:1px solid currentColor;font-size:18px;font-weight:700;margin-top:8px}.fp-addons-grid input{accent-color:var(--pink-deep);width:20px;height:20px}.fp-addons-grid label:has(input:checked){outline:2px solid var(--pink-deep);outline-offset:3px}.stripe-setup{padding:16px 0}.stripe-setup ol{padding-left:22px}.stripe-setup li{margin:10px 0}.stripe-setup input{width:100%}.stripe-preview-dialog{max-width:480px;width:calc(100% - 32px);padding:24px;border:0;border-radius:14px;background:var(--cream,#fff5ee);color:var(--dark,#25151c)}.stripe-preview-dialog::backdrop{background:rgb(20 10 16 / .72)}.stripe-preview-dialog p{margin:16px 0}.checkout-demo{padding:20px;border:1px solid var(--pink-deep);border-radius:8px}
-.studio-calendar-layout{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(250px,1fr);gap:24px;margin-top:16px}.studio-calendar-layout .calendar-day{text-align:left;min-height:108px;padding:8px;align-self:stretch}.calendar-day>small{display:block;font-size:9px;line-height:1.3;margin:4px 0}.calendar-booking{display:block;font-size:11px;line-height:1.3;padding:5px 3px;margin-top:4px;border-radius:4px}.calendar-booking.confirmed,.calendar-legend.confirmed,.agenda-booking.confirmed{background:#d6ebdf;color:#163c29}.calendar-booking.pending_deposit,.calendar-legend.pending_deposit,.agenda-booking.pending_deposit{background:#fce3bd;color:#633805}.calendar-legend{display:inline-block;padding:5px 8px;border-radius:5px;font-size:12px}.agenda-booking{display:flex;flex-direction:column;gap:6px;width:100%;text-align:left;border:0;border-radius:8px;margin:10px 0;padding:14px;cursor:pointer}.calendar-detail{padding:16px 0;overflow-wrap:anywhere}.calendar-detail p{margin:12px 0}.calendar-agenda{min-width:0}#admin[data-theme="dark"] .calendar-day{border-color:#965b78}#admin[data-theme="dark"] .calendar-day.selected{background:#8c2858;color:#fff}
-#admin .agenda-booking small{color:inherit}.calendar-booking.completed,.agenda-booking.completed{background:#d6ebdf;color:#163c29}
-@media(max-width:900px){.studio-calendar-layout{grid-template-columns:1fr}.studio-calendar-layout .calendar-day{min-height:80px;padding:5px}.calendar-day>small{font-size:8px}.calendar-booking{font-size:9px}}@media(max-width:500px){.calendar-grid{gap:2px;grid-template-columns:repeat(7,minmax(44px,1fr))}#booking-calendar{overflow-x:auto}.fp-book-card{padding:12px}#admin #admin-panel-calendar .admin-card{padding:10px}.calendar-day{padding:6px 2px}.studio-calendar-layout .calendar-day{min-height:67px}.studio-calendar-layout .calendar-day>small{display:none}.calendar-booking{font-size:0;padding:3px 1px;text-align:center}.calendar-booking::after{font-size:10px;content:'C'}.calendar-booking.pending_deposit::after{content:'P'}.booking-running-total{padding:14px}.booking-running-total dl>div{font-size:13px}.booking-running-total .total{font-size:16px}.visit-choices>button{min-width:100%}}
+/* Loc'd In with Faith — Boutique Obsidian + Rose-Blush Booking Experience & Studio Calendar */
+
+/* ==========================================================================
+   1. Public Booking Screen (#book) — Luxury Dark Obsidian + Rose-Blush Theme
+   ========================================================================== */
+#book {
+  background: var(--night, #0a080a);
+  color: var(--cream, #fff5f9);
+  color-scheme: dark;
+}
+
+#book ::selection {
+  background: rgba(255, 107, 181, 0.35);
+  color: #fff5f9;
+}
+
+#book .book-shell {
+  background:
+    radial-gradient(920px 420px at 14% 0%, rgba(255, 107, 181, 0.11) 0%, transparent 62%),
+    radial-gradient(760px 360px at 88% 12%, rgba(194, 45, 114, 0.10) 0%, transparent 60%),
+    #0a080a;
+  color: #fff5f9;
+  padding: 32px 0 72px;
+  min-height: calc(100vh - 68px);
+}
+
+#book .eyebrow {
+  color: #ff9ece;
+}
+
+#book .book-head {
+  margin-bottom: 24px;
+}
+
+#book .book-head h1 {
+  color: #fff5f9;
+}
+
+#book .book-head h1 em {
+  color: #ff6bb5;
+}
+
+#book .book-shell .lead {
+  color: rgba(255, 245, 249, 0.78);
+}
+
+#book .book-shell h2 {
+  font-family: var(--serif);
+  font-size: clamp(24px, 3.2vw, 30px);
+  font-weight: 600;
+  color: #fff5f9;
+  margin-bottom: 12px;
+}
+
+#book .book-inline-link {
+  color: #ff9ece;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  font-weight: 700;
+}
+
+#book .book-inline-link:hover {
+  color: #ff6bb5;
+}
+
+/* Step progress pills */
+#book .book-steps-bar {
+  margin-bottom: 26px;
+}
+
+#book .book-step-pill {
+  background: #140e12;
+  border: 1px solid rgba(255, 227, 238, 0.16);
+  color: rgba(255, 245, 249, 0.74);
+}
+
+#book .book-step-pill i {
+  background: #241921;
+  color: #fff5f9;
+}
+
+#book .book-step-pill.on {
+  background: #1c1419;
+  color: #fff5f9;
+  border-color: rgba(255, 107, 181, 0.65);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+#book .book-step-pill.on i {
+  background: #ff6bb5;
+  color: #12080d;
+  font-weight: 700;
+}
+
+#book .book-step-pill.done {
+  border-color: rgba(159, 224, 182, 0.35);
+  color: #d9f7e4;
+}
+
+#book .book-step-pill.done i {
+  background: #2a8c56;
+  color: #fff;
+}
+
+/* Step 1: Service Cards */
+#book .book-choice {
+  background: #140e12;
+  border: 1.5px solid rgba(255, 227, 238, 0.15);
+  color: #fff5f9;
+  transition: border-color 0.2s ease, background-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+#book .book-choice:hover {
+  border-color: rgba(255, 134, 196, 0.55);
+  background: #1c1419;
+  transform: translateY(-2px);
+}
+
+#book .book-choice.on {
+  background: linear-gradient(155deg, rgba(255, 107, 181, 0.16) 0%, #1c1419 65%);
+  border-color: #ff6bb5;
+  box-shadow: 0 0 0 1px rgba(255, 107, 181, 0.45), 0 12px 28px rgba(0, 0, 0, 0.42);
+}
+
+#book .book-choice h3 {
+  color: #fff5f9;
+}
+
+#book .book-choice .bc-price {
+  color: #ff9ece;
+}
+
+#book .book-choice p {
+  color: rgba(255, 245, 249, 0.72);
+}
+
+#book .book-choice .bc-meta {
+  color: #f8b8c8;
+}
+
+/* Studio vs Mobile Visit Choices */
+#book .visit-choices {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  margin: 14px 0 18px;
+}
+
+@media (min-width: 720px) {
+  #book .visit-choices {
+    grid-template-columns: 1fr 1.55fr;
+  }
+}
+
+#book .visit-choices > button {
+  min-height: 60px;
+  margin: 0;
+  border-radius: var(--r-md, 14px);
+}
+
+#book #book-studio-btn {
+  background: #140e12;
+  border: 1.5px solid rgba(255, 227, 238, 0.18);
+  color: #fff5f9;
+  padding: 14px 20px;
+  font-weight: 700;
+  transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+#book #book-studio-btn:hover {
+  border-color: rgba(255, 134, 196, 0.55);
+  background: #1c1419;
+}
+
+#book #book-studio-btn[aria-pressed="true"] {
+  background: linear-gradient(155deg, rgba(255, 107, 181, 0.16) 0%, #1c1419 70%);
+  border-color: #ff6bb5;
+  color: #fff5f9;
+  box-shadow: 0 0 0 1px rgba(255, 107, 181, 0.45), 0 8px 22px rgba(0, 0, 0, 0.35);
+}
+
+#book .book-mobile-choice {
+  width: 100%;
+  background: #140e12;
+  border: 1.5px solid rgba(255, 227, 238, 0.18);
+  color: #fff5f9;
+  padding: 14px 18px;
+  transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+#book .book-mobile-choice:hover {
+  border-color: rgba(255, 134, 196, 0.55);
+  background: #1c1419;
+}
+
+#book .book-mobile-choice.on,
+#book .book-mobile-choice[aria-pressed="true"] {
+  background: linear-gradient(155deg, rgba(255, 107, 181, 0.16) 0%, #1c1419 70%);
+  border-color: #ff6bb5;
+  box-shadow: 0 0 0 1px rgba(255, 107, 181, 0.45), 0 8px 22px rgba(0, 0, 0, 0.35);
+}
+
+#book .book-mobile-choice b {
+  color: #fff5f9;
+}
+
+#book .book-mobile-choice span {
+  color: rgba(255, 245, 249, 0.74);
+}
+
+#book .book-mobile-choice .visit-action-hint {
+  font-weight: 700;
+  color: #ff9ece;
+  white-space: nowrap;
+}
+
+/* Policy Banner */
+#book .book-policy-line {
+  background: rgba(255, 107, 181, 0.08);
+  border: 1px solid rgba(255, 134, 196, 0.26);
+  color: rgba(255, 245, 249, 0.88);
+  border-radius: var(--r-md, 14px);
+  padding: 13px 16px;
+}
+
+/* Step 2 Main Card */
+#book .fp-book-card {
+  background: #140e12;
+  border: 1px solid rgba(255, 134, 196, 0.24);
+  border-radius: 22px;
+  padding: 28px;
+  gap: 22px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+}
+
+#book .fp-book-head h2 {
+  color: #fff5f9;
+  margin-bottom: 4px;
+}
+
+#book .fp-book-head p {
+  color: rgba(255, 245, 249, 0.74);
+}
+
+#book .fp-pending-badge {
+  background: rgba(248, 184, 200, 0.12);
+  border: 1px solid rgba(248, 184, 200, 0.35);
+  color: #ffdce8;
+  font-weight: 600;
+}
+
+/* Optional Add-ons Box */
+#book .fp-options-box {
+  background: #1c1419;
+  border: 1px solid rgba(255, 227, 238, 0.12);
+  border-radius: 16px;
+  padding: 18px;
+}
+
+#book .fp-options-box h3 {
+  color: #fff5f9;
+}
+
+#book .fp-options-box > p {
+  color: rgba(255, 245, 249, 0.72);
+  font-size: 13.5px;
+}
+
+#book .fp-check {
+  background: #140e12;
+  border: 1px solid rgba(255, 227, 238, 0.14);
+  color: #fff5f9;
+  border-radius: 12px;
+  padding: 12px 14px;
+  transition: border-color 0.18s ease, background-color 0.18s ease;
+}
+
+#book .fp-check:hover {
+  border-color: rgba(255, 134, 196, 0.45);
+}
+
+#book .fp-check input,
+#book .fp-addons-grid input {
+  accent-color: #ff6bb5;
+  width: 19px;
+  height: 19px;
+}
+
+#book .fp-addons-grid label:has(input:checked) {
+  outline: none;
+  border-color: #ff6bb5;
+  background: rgba(255, 107, 181, 0.14);
+  box-shadow: 0 0 0 1px rgba(255, 107, 181, 0.42);
+}
+
+/* Mobile Visit Fields */
+#book #mobile-visit-fields {
+  padding: 18px;
+  border-radius: 16px;
+  background: #1c1419;
+  border: 1px solid rgba(255, 134, 196, 0.24);
+  border-bottom: 1px solid rgba(255, 134, 196, 0.24);
+  margin-bottom: 6px;
+  display: grid;
+  gap: 12px;
+}
+
+#book #mobile-visit-fields p {
+  font-size: 13px;
+  margin: 0;
+  color: rgba(255, 245, 249, 0.76);
+}
+
+#book #mobile-map {
+  width: 100%;
+  height: 260px;
+  border: 1px solid rgba(255, 227, 238, 0.16);
+  border-radius: 12px;
+  margin-top: 4px;
+  background: #0e0a0d;
+}
+
+/* ==========================================================================
+   2. Boutique Split Date & Time Picker (Cal.com / Acuity Grade)
+   ========================================================================== */
+#book .booking-availability-block {
+  display: grid;
+  gap: 14px;
+}
+
+#book .booking-avail-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+#book .booking-avail-head h3 {
+  font-family: var(--serif);
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.1;
+  color: #fff5f9;
+  margin: 0 0 4px;
+}
+
+#book #booking-availability-status {
+  font-size: 13.5px;
+  color: rgba(255, 245, 249, 0.74);
+  margin: 0;
+}
+
+#book .booking-split-picker {
+  display: grid;
+  grid-template-columns: 1fr;
+  background: #1c1419;
+  border: 1px solid rgba(255, 134, 196, 0.26);
+  border-radius: 20px;
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(255, 245, 249, 0.05), 0 14px 34px rgba(0, 0, 0, 0.38);
+}
+
+@media (min-width: 860px) {
+  #book .booking-split-picker {
+    grid-template-columns: minmax(310px, 376px) minmax(0, 1fr);
+    align-items: stretch;
+  }
+}
+
+#book .booking-cal-pane {
+  padding: 20px 22px 22px;
+  background: #1c1419;
+}
+
+@media (min-width: 860px) {
+  #book .booking-cal-pane {
+    border-right: 1px solid rgba(255, 227, 238, 0.12);
+  }
+}
+
+#book #booking-calendar {
+  max-width: 340px;
+  margin: 0 auto;
+}
+
+#book .calendar-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 0 16px;
+}
+
+#book .calendar-heading h3 {
+  font-family: var(--serif);
+  font-size: 24px;
+  font-weight: 600;
+  color: #fff5f9;
+  letter-spacing: 0.01em;
+  margin: 0;
+}
+
+#book .cal-nav-btn,
+#book .calendar-heading button {
+  width: 38px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 227, 238, 0.22);
+  background: #140e12;
+  color: #fff5f9;
+  display: inline-grid;
+  place-items: center;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background-color 0.18s ease, color 0.18s ease;
+}
+
+#book .calendar-heading button:not(:disabled):hover {
+  border-color: #ff6bb5;
+  background: rgba(255, 107, 181, 0.16);
+  color: #ff9ece;
+}
+
+#book .calendar-heading button:disabled {
+  opacity: 0.28;
+  cursor: not-allowed;
+}
+
+#book .calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  align-items: center;
+}
+
+#book .calendar-weekday {
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(255, 158, 206, 0.85);
+  padding: 4px 0 6px;
+}
+
+#book .calendar-pad {
+  display: block;
+  aspect-ratio: 1 / 1;
+  max-width: 44px;
+}
+
+#book .calendar-day {
+  width: 100%;
+  max-width: 44px;
+  aspect-ratio: 1 / 1;
+  min-height: 40px;
+  margin: 0 auto;
+  padding: 0;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 134, 196, 0.34);
+  background: rgba(255, 245, 249, 0.05);
+  color: #fff5f9;
+  font-size: 13.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.14s ease, box-shadow 0.16s ease;
+}
+
+#book .calendar-day.is-today:not(.selected) {
+  border-color: #ff9ece;
+  box-shadow: inset 0 0 0 1px rgba(255, 158, 206, 0.45);
+}
+
+#book .calendar-day:not(:disabled):hover {
+  outline: none;
+  border-color: #ff6bb5;
+  background: rgba(255, 107, 181, 0.22);
+  transform: translateY(-1px);
+}
+
+#book .calendar-day.selected {
+  background: linear-gradient(145deg, #ff86c4 0%, #ff6bb5 100%);
+  border-color: #ffe3ee;
+  color: #12080d;
+  font-weight: 700;
+  box-shadow: 0 6px 16px rgba(255, 107, 181, 0.34);
+}
+
+#book .calendar-day:disabled {
+  background: transparent;
+  border-color: transparent;
+  color: rgba(255, 245, 249, 0.24);
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+#book .calendar-day:focus-visible,
+#book .time-slot:focus-visible,
+#book .slot-period-pill:focus-visible {
+  outline: 2.5px solid #ff9ece;
+  outline-offset: 2px;
+}
+
+/* Right Pane: Open Start Times */
+#book .booking-slots-pane {
+  padding: 20px 22px 22px;
+  background: rgba(12, 9, 12, 0.56);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  border-top: 1px solid rgba(255, 227, 238, 0.12);
+}
+
+@media (min-width: 860px) {
+  #book .booking-slots-pane {
+    border-top: 0;
+  }
+}
+
+#book .booking-slots-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+#book .booking-slots-head h4 {
+  font-family: var(--serif);
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.1;
+  color: #fff5f9;
+  margin: 0;
+}
+
+#book .booking-slots-head small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: rgba(255, 245, 249, 0.7);
+}
+
+#book .booking-dur-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(255, 107, 181, 0.14);
+  border: 1px solid rgba(255, 134, 196, 0.36);
+  color: #ff9ece;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Morning / Afternoon / Evening Segmented Pills */
+#book .slot-period-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#book .slot-period-pill {
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 227, 238, 0.18);
+  background: #140e12;
+  color: rgba(255, 245, 249, 0.8);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+}
+
+#book .slot-period-pill:hover {
+  border-color: rgba(255, 134, 196, 0.55);
+  color: #fff5f9;
+}
+
+#book .slot-period-pill.on {
+  background: #ff6bb5;
+  border-color: #ff6bb5;
+  color: #12080d;
+  font-weight: 700;
+}
+
+/* Compact Scrollable Grouped Slot Grid */
+#book .time-slots {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 107, 181, 0.48) rgba(255, 245, 249, 0.06);
+}
+
+#book .time-slots::-webkit-scrollbar {
+  width: 6px;
+}
+
+#book .time-slots::-webkit-scrollbar-track {
+  background: rgba(255, 245, 249, 0.05);
+  border-radius: 999px;
+}
+
+#book .time-slots::-webkit-scrollbar-thumb {
+  background: rgba(255, 107, 181, 0.48);
+  border-radius: 999px;
+}
+
+#book .slot-group {
+  display: grid;
+  gap: 8px;
+}
+
+#book .slot-group-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #ff9ece;
+}
+
+#book .slot-group-label small {
+  font-size: 11px;
+  color: rgba(255, 245, 249, 0.55);
+  font-variant-numeric: tabular-nums;
+}
+
+#book .slot-group-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+#book .time-slot {
+  min-height: 42px;
+  padding: 8px 6px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 227, 238, 0.16);
+  background: #140e12;
+  color: #fff5f9;
+  font-size: 13.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.14s ease, box-shadow 0.16s ease;
+}
+
+#book .time-slot:hover {
+  outline: none;
+  border-color: #ff6bb5;
+  background: rgba(255, 107, 181, 0.16);
+  transform: translateY(-1px);
+}
+
+#book .time-slot.selected {
+  background: linear-gradient(145deg, #ff86c4 0%, #ff6bb5 100%);
+  border-color: #ffe3ee;
+  color: #12080d;
+  font-weight: 700;
+  box-shadow: 0 5px 14px rgba(255, 107, 181, 0.32);
+}
+
+#book .slots-empty-state {
+  border: 1px dashed rgba(255, 227, 238, 0.22);
+  border-radius: 14px;
+  padding: 26px 18px;
+  text-align: center;
+  background: rgba(255, 245, 249, 0.02);
+}
+
+#book .slots-empty-state p {
+  font-size: 13.5px;
+  color: rgba(255, 245, 249, 0.72);
+  margin: 0 auto;
+  max-width: 34ch;
+}
+
+/* ==========================================================================
+   3. Form Inputs, Summary Strip, Running Total & Step 3 Dark Obsidian Polish
+   ========================================================================== */
+#book .fp-hours-hint {
+  background: rgba(255, 107, 181, 0.09);
+  border: 1px solid rgba(255, 134, 196, 0.28);
+  color: rgba(255, 245, 249, 0.88);
+}
+
+#book .fp-hours-hint.warn {
+  background: rgba(248, 184, 200, 0.14);
+  border-color: rgba(255, 134, 196, 0.55);
+  color: #ffe3ee;
+}
+
+#book .m-field {
+  color: rgba(255, 245, 249, 0.9);
+}
+
+#book .m-field input,
+#book .m-field select {
+  background: #0e0a0d;
+  border: 1.5px solid rgba(255, 227, 238, 0.22);
+  color: #fff5f9;
+  caret-color: #ff6bb5;
+}
+
+#book .m-field input::placeholder {
+  color: rgba(255, 245, 249, 0.46);
+}
+
+#book .m-field input:focus,
+#book .m-field select:focus {
+  outline: none;
+  border-color: #ff6bb5;
+  box-shadow: 0 0 0 2px rgba(255, 107, 181, 0.28);
+}
+
+#book .fp-consent-box {
+  background: #1c1419;
+  border: 1px solid rgba(255, 227, 238, 0.14);
+}
+
+#book .fp-sms-note {
+  color: rgba(255, 245, 249, 0.72);
+}
+
+#book .fp-summary-bar {
+  background: #1c1419;
+  border: 1px solid rgba(255, 134, 196, 0.26);
+}
+
+#book .fp-summary-dep {
+  color: #ff9ece;
+}
+
+#book .booking-running-total {
+  background: #1c1419;
+  border: 1px solid rgba(255, 134, 196, 0.32);
+  border-radius: 16px;
+  padding: 20px;
+  margin: 4px 0;
+}
+
+#book .booking-running-total h3 {
+  font-family: var(--serif);
+  font-size: 24px;
+  font-weight: 600;
+  color: #fff5f9;
+  margin: 0 0 12px;
+}
+
+#book .booking-running-total dl {
+  margin: 0;
+}
+
+#book .booking-running-total dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  color: rgba(255, 245, 249, 0.86);
+}
+
+#book .booking-running-total dd {
+  margin: 0;
+  white-space: nowrap;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #fff5f9;
+}
+
+#book .booking-running-total .total {
+  border-top: 1px solid rgba(255, 227, 238, 0.22);
+  font-size: 18px;
+  font-weight: 700;
+  margin-top: 8px;
+  padding-top: 12px;
+}
+
+#book .booking-running-total #booking-total,
+#book .booking-running-total #booking-deposit {
+  color: #ff9ece;
+}
+
+#book .btn-dark {
+  background: #241921;
+  color: #fff5f9;
+  border: 1px solid rgba(255, 227, 238, 0.22);
+}
+
+#book .btn-dark:hover {
+  background: #30202c;
+  border-color: rgba(255, 134, 196, 0.55);
+}
+
+/* Step 3: Deposit Proof & Pending Deposit State */
+#book .proof-card {
+  background: #140e12;
+  border: 1.5px solid rgba(255, 107, 181, 0.45);
+  color: #fff5f9;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+}
+
+#book .proof-card h2,
+#book .proof-card h3 {
+  color: #fff5f9;
+}
+
+#book .proof-lead,
+#book .proof-hint-text,
+#book .manual-proof-sub {
+  color: rgba(255, 245, 249, 0.74);
+  font-size: 13.5px;
+}
+
+#book .proof-lead {
+  font-size: 14.5px;
+  margin-top: 6px;
+}
+
+#book .proof-handles-label {
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 8px;
+  color: #fff5f9;
+}
+
+#book .proof-summary {
+  background: #1c1419;
+  border: 1px solid rgba(255, 227, 238, 0.14);
+  color: #fff5f9;
+}
+
+#book .proof-status-pill {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: #ff9ece;
+  font-weight: 700;
+}
+
+#book .proof-amount-pill {
+  background: #1c1419;
+  border: 1px solid rgba(255, 134, 196, 0.35);
+}
+
+#book .pay-handle-item {
+  background: #1c1419;
+  border: 1px solid rgba(255, 227, 238, 0.14);
+}
+
+#book .pay-handle-item small {
+  color: #ff9ece;
+}
+
+#book .pay-handle-item b {
+  color: #fff5f9;
+}
+
+#book .proof-upload-box {
+  background: rgba(255, 107, 181, 0.08);
+  border: 1.5px dashed rgba(255, 107, 181, 0.55);
+}
+
+#book .proof-file-btn {
+  background: #ff6bb5;
+  color: #12080d;
+}
+
+#book .proof-preview-img {
+  border-color: rgba(255, 227, 238, 0.22);
+  background: #0e0a0d;
+}
+
+#book .proof-status {
+  color: #ff9ece;
+}
+
+#book .proof-status.ok {
+  color: #9fe0b6;
+}
+
+#book .proof-status.err {
+  color: #ff8f8f;
+}
+
+#book .hair-step {
+  background: #1c1419;
+  border-color: rgba(255, 227, 238, 0.14);
+}
+
+#book .hair-step-head h3 {
+  color: #fff5f9;
+}
+
+#book .hair-step-head p {
+  color: rgba(255, 245, 249, 0.72);
+}
+
+#book .status-badge.warn {
+  background: rgba(248, 184, 200, 0.14);
+  border-color: rgba(248, 184, 200, 0.4);
+  color: #ffdce8;
+}
+
+#book .status-badge.ok {
+  background: rgba(42, 140, 86, 0.22);
+  color: #9fe0b6;
+}
+
+#book .proof-actions-row {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+#book .proof-book-another-btn {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 227, 238, 0.24);
+  font-weight: 600;
+  font-size: 13px;
+  color: #fff5f9;
+}
+
+#book .proof-book-another-btn:hover {
+  border-color: #ff6bb5;
+}
+
+#book #stripe-deposit-option p {
+  font-size: 13px;
+  color: rgba(255, 245, 249, 0.74);
+  margin-top: 8px;
+}
+
+#book .manual-proof-wrap {
+  border-top-color: rgba(255, 227, 238, 0.16);
+}
+
+#book .manual-proof-toggle {
+  color: #ff9ece;
+}
+
+#book .manual-proof-form {
+  background: #140e12;
+  border: 1px solid rgba(255, 134, 196, 0.24);
+}
+
+#book .manual-proof-title {
+  font-family: var(--serif);
+  font-size: 26px;
+  color: #fff5f9;
+  margin-bottom: 4px;
+}
+
+#book .cal-panel {
+  background: #140e12;
+  border-color: rgba(255, 134, 196, 0.24);
+}
+
+#book .cal-fallback-bar {
+  background: #1c1419;
+  border-top-color: rgba(255, 227, 238, 0.14);
+  color: rgba(255, 245, 249, 0.74);
+}
+
+#book .cal-fallback-bar a {
+  color: #ff9ece;
+}
+
+/* Stripe Checkout Preview Dialog */
+.stripe-setup {
+  padding: 16px 0;
+}
+
+.stripe-setup ol {
+  padding-left: 22px;
+}
+
+.stripe-setup li {
+  margin: 10px 0;
+}
+
+.stripe-setup input {
+  width: 100%;
+}
+
+.stripe-preview-dialog {
+  max-width: 480px;
+  width: calc(100% - 32px);
+  padding: 24px;
+  border: 1px solid rgba(255, 134, 196, 0.35);
+  border-radius: 18px;
+  background: #140e12;
+  color: #fff5f9;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
+}
+
+.stripe-preview-dialog::backdrop {
+  background: rgba(10, 8, 10, 0.78);
+}
+
+.stripe-preview-dialog h2 {
+  font-family: var(--serif);
+  font-size: 28px;
+  margin: 12px 0 0;
+}
+
+.stripe-preview-dialog p {
+  margin: 14px 0;
+  color: rgba(255, 245, 249, 0.82);
+}
+
+.stripe-preview-dialog .btn-dark {
+  background: #241921;
+  color: #fff5f9;
+  border: 1px solid rgba(255, 227, 238, 0.22);
+}
+
+.checkout-demo {
+  padding: 18px;
+  border: 1px solid rgba(255, 134, 196, 0.36);
+  border-radius: 12px;
+  background: #1c1419;
+}
+
+/* ==========================================================================
+   4. Mobile Booking Responsive Refinements (<= 600px / 390px)
+   ========================================================================== */
+@media (max-width: 600px) {
+  #book .book-shell {
+    padding: 20px 0 56px;
+  }
+
+  #book .fp-book-card {
+    padding: 16px;
+    border-radius: 18px;
+    gap: 16px;
+  }
+
+  #book .booking-cal-pane,
+  #book .booking-slots-pane {
+    padding: 16px 14px;
+  }
+
+  #book #booking-calendar {
+    max-width: 100%;
+  }
+
+  #book .calendar-grid {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  #book .calendar-day {
+    max-width: none;
+    min-height: 38px;
+    border-radius: 10px;
+    font-size: 13px;
+  }
+
+  #book .time-slots {
+    max-height: 290px;
+  }
+
+  #book .slot-group-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  #book .time-slot {
+    min-height: 40px;
+    padding: 8px 4px;
+    font-size: 12.5px;
+  }
+
+  #book .booking-running-total {
+    padding: 14px;
+  }
+
+  #book .booking-running-total dl > div {
+    font-size: 13px;
+  }
+
+  #book .booking-running-total .total {
+    font-size: 16px;
+  }
+}
+
+/* ==========================================================================
+   5. Studio Admin Calendar (#admin) — Preserved Light & Dark Modes
+   ========================================================================== */
+#admin .calendar-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 20px 0 12px;
+}
+
+#admin .calendar-heading h3 {
+  margin: 0;
+}
+
+#admin .calendar-heading button,
+#admin .calendar-detail button {
+  padding: 10px 14px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  min-height: 44px;
+}
+
+#admin .calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+}
+
+#admin .calendar-weekday {
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 0;
+}
+
+#admin .calendar-day {
+  min-width: 0;
+  min-height: 108px;
+  padding: 8px;
+  text-align: left;
+  align-self: stretch;
+  border: 1px solid var(--pink-deep);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+#admin .calendar-day:disabled {
+  opacity: 0.32;
+  cursor: not-allowed;
+  border-color: currentColor;
+}
+
+#admin .calendar-day.selected {
+  background: var(--pink-deep);
+  color: #fff;
+}
+
+#admin .calendar-day:not(:disabled):hover {
+  outline: 2px solid var(--pink-deep);
+  outline-offset: 1px;
+}
+
+#admin .calendar-day:focus-visible {
+  outline: 3px solid var(--pink);
+  outline-offset: 2px;
+}
+
+.studio-calendar-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(250px, 1fr);
+  gap: 24px;
+  margin-top: 16px;
+}
+
+.calendar-day > small {
+  display: block;
+  font-size: 9px;
+  line-height: 1.3;
+  margin: 4px 0;
+}
+
+.calendar-booking {
+  display: block;
+  font-size: 11px;
+  line-height: 1.3;
+  padding: 5px 3px;
+  margin-top: 4px;
+  border-radius: 4px;
+}
+
+.calendar-booking.confirmed,
+.calendar-legend.confirmed,
+.agenda-booking.confirmed {
+  background: #d6ebdf;
+  color: #163c29;
+}
+
+.calendar-booking.pending_deposit,
+.calendar-legend.pending_deposit,
+.agenda-booking.pending_deposit {
+  background: #fce3bd;
+  color: #633805;
+}
+
+.calendar-legend {
+  display: inline-block;
+  padding: 5px 8px;
+  border-radius: 5px;
+  font-size: 12px;
+}
+
+.agenda-booking {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-radius: 8px;
+  margin: 10px 0;
+  padding: 14px;
+  cursor: pointer;
+}
+
+.calendar-detail {
+  padding: 16px 0;
+  overflow-wrap: anywhere;
+}
+
+.calendar-detail p {
+  margin: 12px 0;
+}
+
+.calendar-agenda {
+  min-width: 0;
+}
+
+#admin[data-theme="dark"] .calendar-day {
+  border-color: #965b78;
+}
+
+#admin[data-theme="dark"] .calendar-day.selected {
+  background: #8c2858;
+  color: #fff;
+}
+
+#admin .agenda-booking small {
+  color: inherit;
+}
+
+.calendar-booking.completed,
+.agenda-booking.completed {
+  background: #d6ebdf;
+  color: #163c29;
+}
+
+@media (max-width: 900px) {
+  .studio-calendar-layout {
+    grid-template-columns: 1fr;
+  }
+
+  #admin .studio-calendar-layout .calendar-day {
+    min-height: 80px;
+    padding: 5px;
+  }
+
+  .calendar-day > small {
+    font-size: 8px;
+  }
+
+  .calendar-booking {
+    font-size: 9px;
+  }
+}
+
+@media (max-width: 500px) {
+  #admin .calendar-grid {
+    gap: 2px;
+    grid-template-columns: repeat(7, minmax(44px, 1fr));
+  }
+
+  #admin #admin-panel-calendar .admin-card {
+    padding: 10px;
+  }
+
+  #admin .calendar-day {
+    padding: 6px 2px;
+  }
+
+  #admin .studio-calendar-layout .calendar-day {
+    min-height: 67px;
+  }
+
+  #admin .studio-calendar-layout .calendar-day > small {
+    display: none;
+  }
+
+  #admin .calendar-booking {
+    font-size: 0;
+    padding: 3px 1px;
+    text-align: center;
+  }
+
+  #admin .calendar-booking::after {
+    font-size: 10px;
+    content: 'C';
+  }
+
+  #admin .calendar-booking.pending_deposit::after {
+    content: 'P';
+  }
+}

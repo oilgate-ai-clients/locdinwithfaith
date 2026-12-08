@@ -8,9 +8,9 @@
 // Round 6 (UX overhaul): builder bar, Test Mode sample data, KLAS-grade onboarding, logo lightbox,
 // logo-driven favicons, slot-aware photo editor, hours picker, services editor, pre-appointment hair photos.
 
-import { seedSampleBookings, sampleProofUrl, sampleHairUrl } from './studio-fixtures.js?v=r17-20261130';
-import { mountStudioDashboard } from './studio-dashboard.js?v=r17-20261130';
-import { phoenixDate, phoenixISO, openSlots, calendarMarkup, shiftMonth, durationMinutes } from './booking-calendar.js?v=r17-20261130';
+import { seedSampleBookings, sampleProofUrl, sampleHairUrl } from './studio-fixtures.js?v=r18-20261207';
+import { mountStudioDashboard } from './studio-dashboard.js?v=r18-20261207';
+import { phoenixDate, phoenixISO, openSlots, groupSlotsByPeriod, formatSelectedDay, calendarMarkup, shiftMonth, durationMinutes } from './booking-calendar.js?v=r18-20261207';
 
 const MAX_PROOF_BYTES = 10 * 1024 * 1024; // 10 MB
 const MAX_CLIENT_PHOTO_BYTES = 10 * 1024 * 1024;
@@ -101,7 +101,7 @@ const LOOKBOOK_ITEMS = [
   {
     idx: 0,
     slot: 'gallery-1',
-    fallbackSrc: 'assets/retwist-style.webp?v=r17-20261130',
+    fallbackSrc: 'assets/retwist-style.webp?v=r18-20261207',
     title: 'My clients in my hair chair',
     service: 'retwist',
     serviceLabel: 'Retwist + Style — $70',
@@ -113,7 +113,7 @@ const LOOKBOOK_ITEMS = [
   {
     idx: 1,
     slot: 'gallery-2',
-    fallbackSrc: 'assets/hero.webp?v=r17-20261130',
+    fallbackSrc: 'assets/hero.webp?v=r18-20261207',
     title: 'Retwist + Style in progress',
     service: 'retwist',
     serviceLabel: 'Retwist + Style — $70',
@@ -125,7 +125,7 @@ const LOOKBOOK_ITEMS = [
   {
     idx: 2,
     slot: 'gallery-3',
-    fallbackSrc: 'assets/closeup.webp?v=r17-20261130',
+    fallbackSrc: 'assets/closeup.webp?v=r18-20261207',
     title: 'Fresh loc close-up',
     service: 'all3',
     serviceLabel: 'All 3 (Best Value) — $85',
@@ -137,7 +137,7 @@ const LOOKBOOK_ITEMS = [
   {
     idx: 3,
     slot: 'gallery-4',
-    fallbackSrc: 'assets/styling.webp?v=r17-20261130',
+    fallbackSrc: 'assets/styling.webp?v=r18-20261207',
     title: 'Behind the chair session',
     service: 'mobile',
     serviceLabel: 'Studio or Mobile Visit',
@@ -263,7 +263,7 @@ const TEST_SETTINGS_KEY = 'faith_test_settings_v1';
 const TEST_IMAGES_KEY = 'faith_test_images_v1';
 const TEST_BOOKINGS_KEY = 'faith_test_bookings_v2';
 let mobileVisit = false, mobileFee = 20, mobileEstimate = 'Estimated travel fee; confirm your address below.';
-let bookingMonth = phoenixDate().slice(0, 7), busyIntervals = [], availabilityReady = false, availabilitySequence = 0;
+let bookingMonth = phoenixDate().slice(0, 7), busyIntervals = [], availabilityReady = false, availabilitySequence = 0, activeSlotPeriod = 'all';
 const TEST_CLIENT_HAIR_KEY = 'faith_test_client_hair_v1';
 
 function readJSON(key, fallback) {
@@ -1213,7 +1213,7 @@ function renderBookingServiceOptions() {
         </label>
         <div class="m-field">
           <span>Consultation photos</span>
-          <span class="fp-sms-note">Reattachments require photos before your appointment. You can upload them in <a href="#account" style="color:var(--pink-deep);text-decoration:underline;font-weight:700">My Account</a> right after submitting.</span>
+          <span class="fp-sms-note">Reattachments require photos before your appointment. You can upload them in <a href="#account" class="book-inline-link">My Account</a> right after submitting.</span>
         </div>
       </div>
       <div class="fp-addons-grid">
@@ -1225,7 +1225,7 @@ function renderBookingServiceOptions() {
     `;
   } else if (selectedService === 'fullhead') {
     html += `
-      <p class="fp-sms-note">Full-Head Reattachment starts at $250 and includes a Wash. Please upload current hair &amp; loc photos in <a href="#account" style="color:var(--pink-deep);text-decoration:underline;font-weight:700">My Account</a> after requesting your date.</p>
+      <p class="fp-sms-note">Full-Head Reattachment starts at $250 and includes a Wash. Please upload current hair &amp; loc photos in <a href="#account" class="book-inline-link">My Account</a> after requesting your date.</p>
       <div class="fp-addons-grid">
         <label class="fp-check"><input type="checkbox" name="fp_addon" value="Style (+$25)" data-price="25"> <span><b>Add Style</b> · +$25</span></label>
         <label class="fp-check"><input type="checkbox" name="fp_addon" value="Preparation (+$100, +2 hr)" data-price="100"> <span><b>Preparation (+2 hr, if unprepped)</b> · +$100</span></label>
@@ -1416,23 +1416,67 @@ async function refreshAvailability() {
   if (sequence === availabilitySequence) renderClientCalendar();
 }
 
+function formatDurationLabel(minutes) {
+  const mins = Number(minutes) || 0;
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  if (hrs && rem) return `${hrs} hr ${rem} min`;
+  if (hrs) return `${hrs} hr`;
+  return `${mins} min`;
+}
+
 function renderClientCalendar() {
   const root = $('#booking-calendar'); if (!root) return;
   const day = $('#book-date').value, duration = bookingQuote().duration;
+  const todayStr = phoenixDate();
   root.innerHTML = calendarMarkup(bookingMonth, day, (date, on) => {
-    const win = getPostedWindowForDate(date), past = date < phoenixDate();
+    const win = getPostedWindowForDate(date), past = date < todayStr;
     const disabled = past || win?.closed || !availabilityReady || !openSlots(date, win, duration, busyIntervals).length;
-    return `<button type="button" class="calendar-day ${on ? 'selected' : ''}" data-book-day="${date}" ${disabled ? 'disabled' : ''} aria-label="${date}${past ? ' Past' : win?.closed ? ' Closed' : ''}" aria-pressed="${on}">${Number(date.slice(-2))}</button>`;
+    const todayClass = date === todayStr ? ' is-today' : '';
+    return `<button type="button" class="calendar-day${todayClass}${on ? ' selected' : ''}" data-book-day="${date}" ${disabled ? 'disabled' : ''} aria-label="${date}${past ? ' Past' : win?.closed ? ' Closed' : ''}" aria-pressed="${on}">${Number(date.slice(-2))}</button>`;
   });
+  const slotsHeading = $('#booking-slots-heading');
+  const slotsMeta = $('#booking-slots-meta');
+  const slotsDuration = $('#booking-slots-duration');
+  const periodTabs = $('#booking-period-tabs');
+  if (slotsDuration) slotsDuration.textContent = formatDurationLabel(duration);
+
   const slots = availabilityReady ? openSlots(day, getPostedWindowForDate(day), duration, busyIntervals) : [];
   if (availabilityReady && !slots.some(s => s.time === $('#book-time').value)) $('#book-time').value = '';
-  $('#booking-time-slots').innerHTML = slots.length ? slots.map(s => `<button type="button" class="time-slot ${s.time === $('#book-time').value ? 'selected' : ''}" data-book-time="${s.time}" aria-pressed="${s.time === $('#book-time').value}">${s.label}</button>`).join('') : '<p>Choose an open date to see available times that fit your full service.</p>';
+  const selectedTime = $('#book-time').value;
+  const groups = groupSlotsByPeriod(slots);
+  if (activeSlotPeriod !== 'all' && !groups.some(g => g.key === activeSlotPeriod)) activeSlotPeriod = 'all';
+
+  if (slotsHeading) {
+    slotsHeading.textContent = day ? (formatSelectedDay(day) || day) : 'Select a date';
+  }
+  if (slotsMeta) {
+    slotsMeta.textContent = day
+      ? `${slots.length} open ${slots.length === 1 ? 'time' : 'times'} · Phoenix time (MST)`
+      : 'Phoenix time (MST) · Open dates highlighted on left';
+  }
+  if (periodTabs) {
+    if (slots.length) {
+      const tabItems = [{ key: 'all', label: `All (${slots.length})` }, ...groups.map(g => ({ key: g.key, label: `${g.label} (${g.slots.length})` }))];
+      periodTabs.innerHTML = tabItems.map(t => `<button type="button" class="slot-period-pill${activeSlotPeriod === t.key ? ' on' : ''}" data-slot-period="${t.key}" role="tab" aria-selected="${activeSlotPeriod === t.key}">${t.label}</button>`).join('');
+      periodTabs.hidden = false;
+    } else {
+      periodTabs.innerHTML = '';
+      periodTabs.hidden = true;
+    }
+  }
+
+  $('#booking-time-slots').innerHTML = slots.length
+    ? groups.map(g => `<div class="slot-group" data-period-group="${g.key}"${activeSlotPeriod !== 'all' && activeSlotPeriod !== g.key ? ' hidden' : ''}><div class="slot-group-label"><span>${g.label}</span><small>${g.slots.length}</small></div><div class="slot-group-grid">${g.slots.map(s => `<button type="button" class="time-slot${s.time === selectedTime ? ' selected' : ''}" data-book-time="${s.time}" aria-pressed="${s.time === selectedTime}">${s.label}</button>`).join('')}</div></div>`).join('')
+    : `<div class="slots-empty-state"><p>${availabilityReady ? (day ? 'No times remain on this day for your full service length. Try another highlighted date.' : 'Choose an open date on the calendar to view available start times.') : 'Loading open start times…'}</p></div>`;
   updateBookingSummaryStrip();
 }
 
 function syncVisitType() {
   $('#book-mobile-btn').classList.toggle('on', mobileVisit);
   $('#book-mobile-btn').setAttribute('aria-pressed', String(mobileVisit));
+  const mobHint = $('#book-mobile-btn .visit-action-hint');
+  if (mobHint) mobHint.textContent = mobileVisit ? 'Mobile selected ✓' : 'Select mobile →';
   $('#book-studio-btn').classList.toggle('on', !mobileVisit);
   $('#book-studio-btn').setAttribute('aria-pressed', String(!mobileVisit));
   $('#mobile-visit-fields').hidden = !mobileVisit;
@@ -1749,7 +1793,7 @@ function showDepositProofStep(info) {
       <div><b>${escapeHtml(info.service)}</b></div>
       <div>${escapeHtml(info.timeLabel)}</div>
       <div>${escapeHtml(info.name)}${info.email ? ' · ' + escapeHtml(info.email) : ''}${info.phone ? ' · ' + escapeHtml(info.phone) : ''}</div>
-      <div style="margin-top:4px;font-size:12.5px;color:var(--pink-deep);font-weight:700">Status: Pending confirmation &amp; deposit verification</div>
+      <div class="proof-status-pill">Status: Pending confirmation &amp; deposit verification</div>
     `;
   }
   const amt = $('#proof-deposit-amt');
@@ -1939,7 +1983,12 @@ function wireBookingInteractions() {
   $('#booking-calendar').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || b.disabled) return;
     if (b.dataset.month) { bookingMonth = shiftMonth(bookingMonth, Number(b.dataset.month)); refreshAvailability(); }
-    if (b.dataset.bookDay) { $('#book-date').value = b.dataset.bookDay; $('#book-time').value = ''; renderClientCalendar(); updateHoursHintUI(); }
+    if (b.dataset.bookDay) { activeSlotPeriod = 'all'; $('#book-date').value = b.dataset.bookDay; $('#book-time').value = ''; renderClientCalendar(); updateHoursHintUI(); }
+  });
+  $('#booking-period-tabs')?.addEventListener('click', e => {
+    const b = e.target.closest('[data-slot-period]'); if (!b) return;
+    activeSlotPeriod = b.dataset.slotPeriod;
+    renderClientCalendar();
   });
   $('#booking-time-slots').addEventListener('click', e => {
     const b = e.target.closest('[data-book-time]'); if (!b) return;
@@ -5099,6 +5148,9 @@ dashboard = mountStudioDashboard({ preview: PREVIEW, setTab: setAdminTab,
     const base = Number(String(SERVICES[key === 'mobile' ? 'retwist' : key]?.price || '').match(/\d+(?:\.\d+)?/)?.[0]) || 0;
     return base + (name.includes('Wash (+$15') ? 15 : 0) + (key === 'mobile' ? (/over 30/i.test(name) ? 35 : 20) : 0);
   }
+});
+$$('.admin-tab').forEach(btn => {
+  btn.onclick = () => setAdminTab(btn.dataset.adminTab);
 });
 renderDevBar();
 wireBookingInteractions();

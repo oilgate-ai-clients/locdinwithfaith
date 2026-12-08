@@ -1,4 +1,4 @@
-import { studioOverview } from './studio-overview.js?v=r17-20261130';
+import { studioOverview } from './studio-overview.js?v=r18-20261207';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 const money = n => new Intl.NumberFormat('en-US', { style:'currency', currency:'USD', maximumFractionDigits:0 }).format(n);
@@ -46,7 +46,7 @@ function ringSvg(pct, label, sub) {
   return `<div class="ring-card"><svg viewBox="0 0 84 84" class="ring-svg" aria-label="${esc(label)} ${safe}%"><circle cx="42" cy="42" r="${r}" class="ring-track"/><circle cx="42" cy="42" r="${r}" class="ring-fill" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${(C * (1 - safe / 100)).toFixed(1)}" transform="rotate(-90 42 42)"/><text x="42" y="46" text-anchor="middle" class="ring-num">${safe}%</text></svg><div><b>${esc(label)}</b><small>${esc(sub)}</small></div></div>`;
 }
 
-import { mountAdminCalendar } from './admin-calendar.js?v=r17-20261130';
+import { mountAdminCalendar } from './admin-calendar.js?v=r18-20261207';
 
 export function mountStudioDashboard(api) {
   const root = document.querySelector('#admin'), home = root.querySelector('#admin-panel-home'), setup = root.querySelector('#admin-panel-setup');

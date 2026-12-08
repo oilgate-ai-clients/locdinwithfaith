@@ -1,4 +1,4 @@
-import { phoenixDate, dayOfWeek, calendarMarkup, shiftMonth } from './booking-calendar.js?v=r17-20261130';
+import { phoenixDate, dayOfWeek, calendarMarkup, shiftMonth } from './booking-calendar.js?v=r18-20261207';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function mountAdminCalendar(root, api) {
   let month = phoenixDate().slice(0, 7), selected = phoenixDate(), rows = [], detailId = null;
