@@ -1618,13 +1618,21 @@ button.gal-card-btn { width: 100%; text-align: left; cursor: pointer; padding: 0
 .devbar-hide { width: 32px; height: 32px; border-radius: var(--r-pill); color: var(--muted); font-size: 18px; flex: none; }
 .devbar-hide:hover { color: var(--cream); background: var(--overlay-tint-light); }
 .devbar-pill {
-  position: fixed; top: 8px; right: 8px; z-index: 400; min-height: 30px; padding: 0 12px;
-  border-radius: var(--r-pill); background: rgba(10, 8, 10, .92); border: 1px solid var(--pink-border);
+  position: fixed; bottom: 14px; right: 14px; top: auto; z-index: 400; min-height: 30px; padding: 0 12px;
+  border-radius: var(--r-pill); background: rgba(10, 8, 10, .82); border: 1px solid var(--pink-border);
   color: var(--pink-chrome); font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase;
+  opacity: .72; backdrop-filter: blur(8px); transition: opacity .15s ease;
 }
-body.has-devbar { padding-top: 44px; }
-body.has-devbar .site-h { top: 44px; }
-body.has-devbar .mnav { inset: 112px 0 0 0; }
+.devbar-pill:hover { opacity: 1; }
+body.has-devbar { padding-top: var(--builder-height, 44px); }
+body.has-devbar .site-h { top: var(--builder-height, 44px); }
+body.has-devbar .mnav { inset: calc(var(--builder-height, 44px) + 68px) 0 0 0; }
+body.clean-preview #decision-mode-banner,
+body.clean-preview .dep-test-bar,
+body.clean-preview #admin-sample-signin,
+body.clean-preview #client-sample-btn,
+body.clean-preview .sample-pill,
+body.clean-preview .devbar-test { display: none !important; }
 @media (max-width: 720px) {
   .devbar { gap: 6px; padding: 0 6px; }
   .devbar-label b { display: none; }

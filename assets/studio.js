@@ -4998,7 +4998,7 @@ function renderDevBar() {
       <button type="button" data-dev-view="mobile" class="devbar-mobile-btn"><span class="lg">Mobile Preview (390px)</span><span class="sm">390px</span></button>
     </div>
     <button type="button" class="devbar-reset" id="devbar-reset-btn" title="Reset sample bookings and local test changes">Reset test data</button>
-    <button type="button" class="devbar-hide" aria-label="Hide builder bar" title="Hide builder bar">×</button>
+    <button type="button" class="devbar-hide" aria-label="Hide test mode UI" title="Hide builder bar and test mode UI">×</button>
   `;
   document.body.prepend(bar);
   new ResizeObserver(() => document.body.style.setProperty('--builder-height', bar.getBoundingClientRect().height + 'px')).observe(bar);
@@ -5014,10 +5014,14 @@ function renderDevBar() {
     bar.hidden = c;
     pill.hidden = !c;
     document.body.classList.toggle('has-devbar', !c);
-    try { sessionStorage.setItem('faith_devbar_collapsed', c ? '1' : ''); } catch { /* ignore */ }
+    document.body.classList.toggle('clean-preview', c);
+    if (c) document.body.style.setProperty('--builder-height', '0px');
+    else document.body.style.setProperty('--builder-height', Math.ceil(bar.getBoundingClientRect().height || 44) + 'px');
+    try { localStorage.setItem('faith_devbar_collapsed', c ? '1' : ''); } catch { /* ignore */ }
+    try { renderAdminOverview?.(); } catch { /* ignore */ }
   };
-  let collapsed = false;
-  try { collapsed = sessionStorage.getItem('faith_devbar_collapsed') === '1'; } catch { collapsed = false; }
+  let collapsed = /[?&]clean=1/.test(location.search);
+  if (!collapsed) { try { collapsed = localStorage.getItem('faith_devbar_collapsed') === '1'; } catch { collapsed = false; } }
   setCollapsed(collapsed);
   bar.querySelector('.devbar-hide').onclick = () => setCollapsed(true);
   const rst = bar.querySelector('#devbar-reset-btn'); if (rst) rst.onclick = () => { const b = $('#reset-test-decisions'); if (b) b.click(); };
