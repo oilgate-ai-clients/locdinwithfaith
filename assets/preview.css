@@ -26,12 +26,42 @@
 .site-h .logo {
   flex: 1 1 auto;
   min-width: 0;
-  max-width: calc(100% - 148px);
+  max-width: calc(100% - 182px);
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
 }
 @media (min-width: 980px) {
-  .site-h .logo { flex: 0 0 auto; max-width: none; }
+  .site-h .logo { flex: 0 0 auto; max-width: none; overflow: visible; }
+}
+.site-h .snav {
+  gap: 2px;
+  align-items: center;
+}
+.site-h .snav a {
+  position: relative;
+  padding: 9px 11px;
+  white-space: nowrap;
+  transition: color .18s ease;
+}
+.site-h .snav a::after {
+  content: "";
+  position: absolute;
+  left: 11px;
+  right: 11px;
+  bottom: 6px;
+  height: 2px;
+  border-radius: var(--r-pill);
+  background: var(--pink);
+  box-shadow: 0 0 10px var(--pink-glow);
+  opacity: 0;
+  transform: scaleX(.5);
+  transition: opacity .18s ease, transform .18s ease;
+}
+.site-h .snav a.on::after,
+.site-h .snav a[aria-current="page"]::after {
+  opacity: 1;
+  transform: scaleX(1);
 }
 .site-h .hbtns {
   display: flex;
@@ -54,6 +84,38 @@
   justify-content: center;
 }
 .site-h .btn-nav:hover { background: var(--pink-bright); }
+.site-h .account-btn {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  border-radius: var(--r-pill);
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid var(--pink-border);
+  background: var(--overlay-tint-light);
+  color: var(--cream);
+  transition: background-color .18s ease, border-color .18s ease, color .18s ease;
+}
+.site-h .account-btn::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: var(--r-pill);
+}
+.site-h .account-btn svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+.site-h .account-btn:hover,
+.site-h .account-btn.on,
+.site-h .account-btn[aria-current="page"],
+.site-h .account-btn.is-signed-in {
+  background: var(--pink-tint-bg);
+  border-color: var(--pink);
+  color: var(--pink-chrome);
+}
 .site-h .menu-btn {
   width: 44px;
   height: 44px;
@@ -64,7 +126,8 @@
 }
 @media (max-width: 420px) {
   .site-h .wrap { padding-inline: 12px; }
-  .site-h .btn-nav { padding: 0 12px; font-size: 13px; }
+  .site-h .hbtns { gap: 6px; }
+  .site-h .btn-nav { padding: 0 11px; font-size: 12.5px; }
 }
 .mnav { inset: 68px 0 0 0; padding: 24px 20px; }
 .mnav a.mnav-sub { font-family: var(--sans); font-size: 16px; color: var(--pink-chrome); padding: 14px 0; }

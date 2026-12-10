@@ -2557,6 +2557,15 @@ async function refreshClientAccountView() {
       ? `Signed in as ${session.user.email || 'client'} · Session saved`
       : (sampleView ? 'Sample client account · preview only' : 'Free email sign-in · Session stays signed in');
   }
+  const headerAccountBtn = $('#header-account-btn');
+  if (headerAccountBtn) {
+    headerAccountBtn.classList.toggle('is-signed-in', signedIn);
+    const label = signedIn
+      ? `Client Account (${session.user.email || 'signed in'})`
+      : 'Client Account';
+    headerAccountBtn.setAttribute('aria-label', label);
+    headerAccountBtn.title = label;
+  }
 
   if (authCallbackError && authCallbackError.target === 'account') {
     const st = $('#client-auth-status');
