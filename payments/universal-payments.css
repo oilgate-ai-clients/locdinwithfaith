@@ -1,216 +1,48 @@
-/* Oilgate Universal Online Payments — Loc'd In with Faith Theme */
-.up-faith-shell {
-  display: grid;
-  gap: 14px;
-  padding: 20px;
-  border-radius: var(--r-md, 14px);
-  background: var(--char, #1D151B);
-  border: 1px solid var(--pink-border, rgba(255, 134, 196, .44));
-  color: var(--cream, #FFF5F9);
+/* Keep review anchored below the completed form, clear of the sticky header. */
+#book #deposit-proof-step {
+  margin: 20px auto 0;
+  max-width: 660px;
+  grid-template-columns: minmax(0, 1fr);
+  scroll-margin-top: 94px;
+  overflow-wrap: anywhere;
 }
-
-.up-panel-head {
+#book #deposit-proof-step .proof-lead { margin: 0; line-height: 1.45; }
+#book .checkout-heading-row, #book .checkout-total {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 10px 14px;
+  gap: 12px;
 }
-
-.up-faith-title {
-  margin: 0;
-  font-family: var(--serif, Georgia, serif);
-  font-size: clamp(20px, 2.8vw, 24px);
-  font-weight: 700;
-  color: var(--cream, #FFF5F9);
-}
-
-.up-faith-sub {
-  margin: 4px 0 0;
-  font-size: 13.5px;
-  line-height: 1.5;
-  color: var(--muted, rgba(255, 245, 249, .78));
-}
-
-.up-mode-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 5px 12px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  border: 1px solid var(--line2, rgba(255, 227, 238, .3));
-  white-space: nowrap;
-}
-
-.up-mode-pill.is-warn {
-  background: rgba(255, 107, 181, .16);
-  border-color: var(--pink-border, rgba(255, 134, 196, .44));
-  color: var(--pink-chrome, #FF9ECE);
-}
-
-.up-mode-pill.is-live {
-  background: var(--success-bg, rgba(42, 140, 86, .16));
-  border-color: var(--success, #2A8C56);
-  color: var(--success-text, #9FE0B6);
-}
-
-.up-method-grid {
+#book .checkout-heading-row h2 { margin: 0; }
+#checkout-heading:focus { outline: none; }
+#edit-request { color: var(--pink-chrome); min-width: 44px; min-height: 44px; font-size: 15px; }
+#book .checkout-total { font-weight: 600; }
+#book .checkout-total b { color: var(--pink-chrome); font-size: 20px; }
+#book [data-reviewing] #book-request-submit,
+#book [data-reviewing] #book-request-submit + a { visibility: hidden; }
+#universal-deposit-checkout:empty, .up-form-msg:empty { display: none; }
+.up-faith-shell { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.up-marks {
   display: flex;
+  justify-content: center;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 7px 10px;
+  padding: 10px;
+  border-radius: 12px;
+  background: white;
 }
-
-.up-method-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-width: 68px;
-  min-height: 44px;
-  padding: 6px 12px;
-  border-radius: 10px;
-  background: #FFFFFF;
-  border: 2px solid rgba(255, 245, 249, .24);
-  color: #140E12;
-  cursor: pointer;
-  transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
+.up-mark { width: auto; height: 28px; max-width: 100%; object-fit: contain; }
+.up-mark[alt="Cash App Pay"] { height: 21px; }
+.up-submit-btn { width: 100%; min-height: 50px; text-align: center; white-space: normal; }
+.up-submit-btn:disabled { cursor: wait; opacity: .75; }
+.up-form-msg { color: var(--cream); font-size: 15px; line-height: 1.45; }
+#book .up-submit-btn:focus-visible, #book #edit-request:focus-visible {
+  outline: 2px solid var(--cream);
+  outline-offset: 4px;
 }
-
-.up-method-btn:hover {
-  border-color: var(--pink-bright, #FF86C4);
-  transform: translateY(-1px);
+@media (max-width: 480px) {
+  #book .checkout-heading-row h2 { font-size: 27px; }
+  .up-marks { gap: 6px 12px; padding-inline: 14px; }
+  .up-mark { height: 26px; }
 }
-
-.up-method-btn:focus-visible {
-  outline: 2px solid var(--pink, #FF6BB5);
-  outline-offset: 2px;
-}
-
-.up-method-btn.is-active,
-.up-method-btn[aria-pressed="true"] {
-  border-color: var(--pink, #FF6BB5);
-  box-shadow: 0 0 0 3px rgba(255, 107, 181, .35);
-}
-
-.up-method-btn svg {
-  height: 22px;
-  width: auto;
-  display: block;
-}
-
-.up-method-card-marks {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.up-method-card-marks svg {
-  height: 16px;
-  width: auto;
-}
-
-.up-method-card-label {
-  font-family: var(--sans, system-ui, sans-serif);
-  font-size: 13px;
-  font-weight: 700;
-  color: #140E12;
-}
-
-.up-method-hint {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--ink, #130E12);
-  border: 1px solid var(--line, rgba(255, 227, 238, .16));
-  font-size: 13px;
-  line-height: 1.45;
-  color: var(--cream, #FFF5F9);
-}
-
-.up-express-wrap[hidden],
-.up-payment-element[hidden],
-.up-paypal-slot[hidden] {
-  display: none !important;
-}
-
-.up-express-wrap.is-highlighted,
-.up-paypal-slot.is-highlighted,
-.up-payment-element.is-highlighted {
-  padding: 12px;
-  border-radius: 10px;
-  border: 1.5px solid var(--pink, #FF6BB5);
-  background: var(--ink, #130E12);
-}
-
-.up-preview-box {
-  padding: 16px;
-  border-radius: 10px;
-  background: var(--ink, #130E12);
-  border: 1px solid var(--line2, rgba(255, 227, 238, .3));
-  display: grid;
-  gap: 10px;
-}
-
-.up-preview-title {
-  margin: 0;
-  font-size: 14.5px;
-  font-weight: 700;
-  color: var(--cream, #FFF5F9);
-}
-
-.up-preview-copy {
-  margin: 0;
-  font-size: 13.5px;
-  line-height: 1.5;
-  color: var(--muted, rgba(255, 245, 249, .78));
-}
-
-.up-submit-btn {
-  width: 100%;
-  min-height: 46px;
-  justify-content: center;
-}
-
-.up-summary-note {
-  margin: 8px 0 0;
-  font-size: 12.5px;
-  color: var(--muted, rgba(255, 245, 249, .78));
-}
-
-.up-form-msg {
-  margin: 0;
-  font-size: 13.5px;
-  font-weight: 600;
-}
-
-.up-form-msg.is-error {
-  color: var(--danger-light, #FF8F8F);
-}
-
-.up-form-msg.is-success {
-  color: var(--success-text, #9FE0B6);
-}
-
-.up-policy-bullets {
-  margin: 0;
-  padding-left: 18px;
-  display: grid;
-  gap: 5px;
-  font-size: 12.5px;
-  line-height: 1.45;
-  color: var(--muted, rgba(255, 245, 249, .78));
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .up-method-btn {
-    transition: none;
-  }
-}
-
-/* Compact checkout density (2026-12-16) */
-.up-faith-shell { gap: 10px; padding: 16px; }
-.up-method-grid { gap: 6px; }
-@media (max-width: 600px) { .up-faith-shell { padding: 14px; } }

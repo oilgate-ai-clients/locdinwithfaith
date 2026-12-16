@@ -88,8 +88,8 @@ export function validatePaymentsConfig(config = {}, { depositAmount = 20 } = {})
     ? String(config.stripePaymentLink50 || '').trim()
     : String(config.stripePaymentLink20 || '').trim();
 
-  const hasElements = isValidStripePublishableKey(pk) && isValidHttpsEndpoint(endpoint);
-  const hasPaymentLink = isValidStripePaymentLink(paymentLink);
+  const hasElements = pk.startsWith('pk_live_') && isValidStripePublishableKey(pk) && isValidHttpsEndpoint(endpoint);
+  const hasPaymentLink = isValidStripePaymentLink(paymentLink) && !new URL(paymentLink).pathname.startsWith('/test_');
   const paypalClientId = String(config.paypalVenmo?.clientId || '').trim();
 
   let checkoutMode = 'setup_required';
@@ -150,8 +150,8 @@ export function buildPaymentElementOptions({ clientName = '', clientEmail = '', 
       }
     },
     wallets: {
-      applePay: 'auto',
-      googlePay: 'auto'
+      applePay: 'never',
+      googlePay: 'never'
     }
   };
 }
@@ -169,7 +169,7 @@ export function buildExpressCheckoutOptions({ wallets = {} } = {}) {
     paymentMethods: {
       applePay: wallets.applePay === false ? 'never' : 'auto',
       googlePay: wallets.googlePay === false ? 'never' : 'auto',
-      link: 'auto'
+      link: 'never'
     }
   };
 }

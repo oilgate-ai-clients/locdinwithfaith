@@ -1948,3 +1948,44 @@ body.pe-onpage main img[data-slot] { outline: 2px dashed var(--pink); outline-of
 
 /* Respect the hidden attribute everywhere (class display rules must never re-show hidden UI). */
 [hidden] { display: none !important; }
+
+/* Studio details share a row even on narrow phones. */
+.foot { padding: 22px 0 14px; }
+.foot .studio-contact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: 8px 16px;
+  color: var(--text);
+  font-size: 14px;
+}
+.foot h5 { margin: 0 0 6px; color: var(--pink-chrome); }
+.foot address { font-style: normal; line-height: 1.45; max-width: 21ch; text-wrap: balance; }
+.foot li { font-size: 13px; line-height: 1.45; text-wrap: pretty; }
+.foot li + li { margin-top: 3px; }
+.foot .studio-instagram {
+  grid-column: 1 / -1;
+  width: fit-content;
+  gap: 8px;
+  min-height: 44px;
+  font-weight: 600;
+}
+.studio-instagram img { filter: invert(1); }
+.foot .small {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 16px;
+  margin-top: 6px;
+  padding-top: 8px;
+  line-height: 1.4;
+  font-size: 12px;
+}
+.foot .small span { margin-right: auto; }
+.foot .small .admin-foot-link { opacity: 1; }
+@media (min-width: 760px) {
+  .foot .studio-contact { grid-template-columns: 1fr 1.3fr auto; align-items: start; }
+  .foot .studio-instagram { grid-column: auto; }
+  .foot li, .foot .studio-contact { font-size: 15px; }
+}
+#book #book-studio-btn { flex-direction: column; gap: 4px; white-space: normal; }
+#book-studio-btn span { font-weight: 500; line-height: 1.4; font-size: 13px; }

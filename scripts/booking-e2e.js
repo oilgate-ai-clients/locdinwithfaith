@@ -12,18 +12,18 @@ async page => {
   const ready = () => page.waitForFunction(() => document.documentElement.dataset.faithReady === 'true');
   // Visible-or-not, every Sign out control must live inside an Account Circle menu; no session/dev copy anywhere.
   const sweep = () => page.evaluate(() => ({
-    robotic: /session saved|session stays signed in|og-id live/i.test(document.body.textContent),
+    robotic: /session saved|session stays signed in|og-id live|signed in as|stripe onboarding pending|design concept/i.test(document.body.textContent),
     strayOut: [...document.querySelectorAll('button, a, [role="button"], [role="menuitem"]')]
-      .filter(el => /sign\s*out/i.test(el.textContent) && !el.closest('[id$="-acct-menu"]')).map(el => el.id || el.textContent.trim())
+      .filter(el => /^sign\s*(in|out)$/i.test(el.textContent.trim()) && !el.closest('[id$="-acct-menu"]')).map(el => el.id || el.textContent.trim())
   }));
 
-  // Full-site sweep: no robotic session copy, no standalone Sign out outside the Account Circle menus.
+  // Full-site sweep: no robotic session copy, no standalone account actions outside the Account Circle menus.
   for (const hash of ['#home', '#services', '#book', '#account', '#admin']) {
     await page.goto(origin + '/' + hash);
     await ready();
     const s = await sweep();
     check(!s.robotic, `${hash}: no robotic session copy`);
-    check(s.strayOut.length === 0, `${hash}: no standalone Sign out (${s.strayOut.join(', ')})`);
+    check(s.strayOut.length === 0, `${hash}: no standalone account actions (${s.strayOut.join(', ')})`);
     check(await overflow() <= 0, `${hash}: 0px horizontal overflow`);
   }
   check(await page.locator('#mnav a').evaluateAll(as => as.every(a => !/sign\s*(in|out)/i.test(a.textContent))), '#mnav: navigation links only, no Sign in / Sign out');
@@ -45,7 +45,7 @@ async page => {
     await page.locator('#menubtn').click();
     check(await page.locator('#mnav').isVisible(), '#mnav: mobile drawer opens');
     const s = await sweep();
-    check(s.strayOut.length === 0 && !s.robotic, '#mnav open: no standalone Sign out, no robotic copy');
+    check(s.strayOut.length === 0 && !s.robotic, '#mnav open: no standalone account actions, no robotic copy');
     await page.locator('#menubtn').click();
   }
   await page.goto(origin + '/#home');
@@ -82,7 +82,7 @@ async page => {
   // Booking: real service totals, mobile option, real availability (Supabase RPC read only).
   await page.goto(origin + '/#book');
   await page.waitForFunction(() => document.documentElement.dataset.faithReady === 'true');
-  check((await page.locator('#book-studio-btn').innerText()).trim() === 'Home Studio · Central Phoenix', 'book: verified location label');
+  check((await page.locator('#book-studio-btn').innerText()).includes('17 West Vernon Avenue, Phoenix, AZ 85003'), 'book: verified location label');
   await page.locator('[data-pick-service="retwist"]').click();
   check(await page.locator('#booking-total').innerText() === '$70', 'book: Retwist base total $70');
   await page.locator('input[name="fp_addon"][data-price="15"]').check();

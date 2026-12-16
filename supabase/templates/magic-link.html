@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Your sign-in link · Loc'd In with Faith</title></head>
+<body style="margin:0;background:#FDF6F9;color:#181014;font:16px/1.5 Arial,sans-serif">
+  <div style="max-width:480px;margin:auto;padding:24px">
+    <div style="background:#130E12;color:#FF9ECE;padding:22px;border-radius:14px 14px 0 0;font: bold 26px Georgia,serif">Loc'd In with Faith</div>
+    <div style="padding:22px;background:white;border-radius:0 0 14px 14px">
+      <h1 style="margin:0;font: bold 24px Georgia,serif">Welcome back</h1>
+      <p>Use this link to sign in to your account.</p>
+      <p><a href="{{ .ConfirmationURL }}" style="display:inline-block;background:#FF6BB5;color:#12080D;padding:12px 20px;border-radius:24px;text-decoration:none;font-weight:bold">Sign in</a></p>
+      <p>Using a code instead? Enter this on the sign-in page.</p>
+      <p style="font-size:26px;font-weight:bold;letter-spacing:4px;color:#9E1457">{{ .Token }}</p>
+      <p style="color:#5C4953;font-size:14px">Keep this link and code private. If you didn’t request them, you can ignore this email.</p>
+    </div>
+    <p style="font-size:13px;color:#5C4953">Loc'd In with Faith<br>17 West Vernon Avenue, Phoenix, AZ 85003</p>
+  </div>
+</body>
+</html>

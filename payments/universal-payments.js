@@ -1,8 +1,8 @@
 /**
  * Oilgate Universal Online Payments — Loc'd In with Faith Adapter
  *
- * Mounts interactive payment method selection (Card, Apple Pay, Google Pay,
- * Cash App Pay, Venmo, PayPal) + Stripe Payment Element / Payment Link / Test Preview
+ * Mounts payment marks (Card, Apple Pay, Google Pay,
+ * Cash App Pay, Venmo, PayPal) + Stripe Payment Element / Payment Link / request-only checkout
  * with zero manual payment screenshot proofs.
  */
 
@@ -15,38 +15,11 @@ import {
   buildPaymentElementOptions,
   buildExpressCheckoutOptions,
   isValidStripePaymentLink
-} from './payments-core.js?v=r23-20261216';
+} from './payments-core.js?v=r24-20261216';
 
 let stripeScriptPromise = null;
 let paypalScriptPromise = null;
 let cachedBaseConfig = null;
-
-const METHOD_META = Object.freeze({
-  card: {
-    label: 'Card',
-    hint: 'Pay securely with debit or credit card (Visa, Mastercard, Amex, Discover) via Stripe.'
-  },
-  'apple-pay': {
-    label: 'Apple Pay',
-    hint: 'Express one-tap Apple Pay checkout on Safari / iOS / macOS via Stripe.'
-  },
-  'google-pay': {
-    label: 'Google Pay',
-    hint: 'Express one-tap Google Pay checkout on supported browsers & Android via Stripe.'
-  },
-  cashapp: {
-    label: 'Cash App',
-    hint: 'Cash App Pay powered directly through Stripe — instant confirmation, no screenshot needed.'
-  },
-  venmo: {
-    label: 'Venmo',
-    hint: 'Pay deposit directly with Venmo — verified automatically at checkout.'
-  },
-  paypal: {
-    label: 'PayPal',
-    hint: 'Pay deposit directly with PayPal — verified automatically at checkout.'
-  }
-});
 
 function esc(str) {
   return String(str ?? '')
@@ -62,20 +35,26 @@ function loadExternalScript(src, cacheKey) {
   if (cacheKey === 'paypal' && paypalScriptPromise) return paypalScriptPromise;
 
   const p = new Promise((resolve, reject) => {
-    const existing = document.querySelector(`script[src="${src}"]`);
-    if (existing) {
-      if (cacheKey === 'stripe' && window.Stripe) return resolve(window.Stripe);
-      if (cacheKey === 'paypal' && window.paypal) return resolve(window.paypal);
-      existing.addEventListener('load', () => resolve(cacheKey === 'stripe' ? window.Stripe : window.paypal), { once: true });
-      existing.addEventListener('error', () => reject(new Error(`Unable to load ${src}`)), { once: true });
-      return;
-    }
-    const s = document.createElement('script');
-    s.src = src;
-    s.async = true;
-    s.onload = () => resolve(cacheKey === 'stripe' ? window.Stripe : window.paypal);
-    s.onerror = () => reject(new Error(`Unable to load ${src}`));
-    document.head.appendChild(s);
+    const current = () => cacheKey === 'stripe' ? window.Stripe : window.paypal;
+    if (current()) return resolve(current());
+    const script = document.createElement('script');
+    const fail = () => {
+      clearTimeout(timer);
+      script.remove();
+      if (cacheKey === 'stripe') stripeScriptPromise = null;
+      else paypalScriptPromise = null;
+      reject(new Error('Payment service unavailable.'));
+    };
+    const timer = setTimeout(fail, 15000);
+    script.src = src;
+    script.async = true;
+    script.onload = () => {
+      clearTimeout(timer);
+      if (current()) resolve(current());
+      else fail();
+    };
+    script.onerror = fail;
+    document.head.appendChild(script);
   });
 
   if (cacheKey === 'stripe') stripeScriptPromise = p;
@@ -86,7 +65,7 @@ function loadExternalScript(src, cacheKey) {
 async function loadBaseConfig() {
   if (cachedBaseConfig) return cachedBaseConfig;
   try {
-    const res = await fetch('payments/payments-config.json?v=r23-20261216', { cache: 'no-store' });
+    const res = await fetch(new URL('./payments-config.json', import.meta.url), { cache: 'no-store', signal: AbortSignal.timeout(6000) });
     if (res.ok) {
       cachedBaseConfig = await res.json();
       return cachedBaseConfig;
@@ -107,64 +86,34 @@ async function loadBaseConfig() {
   return cachedBaseConfig;
 }
 
-function methodButtonsMarkup(wallets = {}) {
-  const buttons = [];
-  if (wallets.cards !== false) {
-    buttons.push(`
-      <button type="button" class="up-method-btn is-active" data-method="card" aria-pressed="true" aria-label="Pay with Card">
-        <span class="up-method-card-marks" aria-hidden="true">
-          <svg viewBox="0 0 36 22"><rect width="36" height="22" rx="4" fill="#1A1F71"/><text x="18" y="14.5" text-anchor="middle" fill="#FFF" font-family="Arial,sans-serif" font-size="9" font-weight="800" font-style="italic">VISA</text></svg>
-          <svg viewBox="0 0 32 22"><rect width="32" height="22" rx="4" fill="#252026"/><circle cx="13" cy="11" r="6" fill="#EB001B"/><circle cx="19" cy="11" r="6" fill="#F79E1B" opacity=".9"/></svg>
-        </span>
-        <span class="up-method-card-label">Card</span>
-      </button>
-    `);
-  }
-  if (wallets.applePay !== false) {
-    buttons.push(`
-      <button type="button" class="up-method-btn" data-method="apple-pay" aria-pressed="false" aria-label="Apple Pay">
-        <svg viewBox="0 0 68 24" aria-hidden="true"><rect width="68" height="24" rx="5" fill="#0A080A"/><text x="34" y="15.5" text-anchor="middle" fill="#FFFFFF" font-family="-apple-system,BlinkMacSystemFont,sans-serif" font-size="11" font-weight="700"> Pay</text></svg>
-      </button>
-    `);
-  }
-  if (wallets.googlePay !== false) {
-    buttons.push(`
-      <button type="button" class="up-method-btn" data-method="google-pay" aria-pressed="false" aria-label="Google Pay">
-        <svg viewBox="0 0 68 24" aria-hidden="true"><rect width="68" height="24" rx="5" fill="#FFFFFF"/><text x="23" y="15.5" text-anchor="middle" fill="#4285F4" font-family="Arial,sans-serif" font-size="11.5" font-weight="800">G</text><text x="44" y="15.5" text-anchor="middle" fill="#1F2937" font-family="Arial,sans-serif" font-size="11" font-weight="700">Pay</text></svg>
-      </button>
-    `);
-  }
-  if (wallets.cashAppPay !== false) {
-    buttons.push(`
-      <button type="button" class="up-method-btn" data-method="cashapp" aria-pressed="false" aria-label="Cash App Pay">
-        <svg viewBox="0 0 88 26" aria-hidden="true"><rect width="88" height="26" rx="5" fill="#00D632"/><text x="15" y="17.5" text-anchor="middle" fill="#06280E" font-family="Arial,sans-serif" font-size="13" font-weight="900">$</text><text x="53" y="17" text-anchor="middle" fill="#06280E" font-family="Arial,sans-serif" font-size="10.5" font-weight="800">Cash App</text></svg>
-      </button>
-    `);
-  }
-  if (wallets.venmo !== false) {
-    buttons.push(`
-      <button type="button" class="up-method-btn" data-method="venmo" aria-pressed="false" aria-label="Venmo">
-        <svg viewBox="0 0 72 24" aria-hidden="true"><rect width="72" height="24" rx="5" fill="#008CFF"/><text x="36" y="16" text-anchor="middle" fill="#FFFFFF" font-family="Arial,sans-serif" font-size="11.5" font-weight="800" font-style="italic">venmo</text></svg>
-      </button>
-    `);
-  }
-  if (wallets.paypal !== false) {
-    buttons.push(`
-      <button type="button" class="up-method-btn" data-method="paypal" aria-pressed="false" aria-label="PayPal">
-        <svg viewBox="0 0 76 24" aria-hidden="true"><rect width="76" height="24" rx="5" fill="#FFC439"/><text x="38" y="15.5" text-anchor="middle" fill="#003087" font-family="Arial,sans-serif" font-size="11" font-weight="800" font-style="italic">PayPal</text></svg>
-      </button>
-    `);
-  }
-  return buttons.join('');
+function paymentMarks(wallets = {}) {
+  const methods = [
+    ['cards', 'visa', 'Visa'],
+    ['cards', 'mastercard', 'Mastercard'],
+    ['cards', 'amex', 'American Express'],
+    ['applePay', 'apple-pay', 'Apple Pay'],
+    ['googlePay', 'google-pay', 'Google Pay'],
+    ['cashAppPay', 'cash-app-pay', 'Cash App Pay'],
+    ['paypal', 'paypal', 'PayPal'],
+    ['venmo', 'venmo', 'Venmo']
+  ];
+  return methods.filter(([key]) => wallets[key] !== false).map(([, file, label]) => {
+    const src = new URL('./brands/' + file + '.svg', import.meta.url);
+    return `<img class="up-mark" src="${src}" alt="${label}" width="40" height="26">`;
+  }).join('');
 }
 
 export async function mountFaithUniversalPayments({
   root,
   booking = {},
-  settings = {}
+  settings = {},
+  submitRequest,
+  isCurrent,
+  setStatus
 } = {}) {
   if (!root) return null;
   const base = await loadBaseConfig();
+  if (!isCurrent()) return;
 
   let savedWallets = {};
   try {
@@ -191,53 +140,17 @@ export async function mountFaithUniversalPayments({
   const depositDollars = Math.round(quote.depositCents / 100);
   const validation = validatePaymentsConfig(resolvedConfig, { depositAmount: depositDollars });
 
-  const modeBadge = validation.checkoutMode === 'setup_required'
-    ? '<span class="up-mode-pill is-warn">Stripe Onboarding Pending</span>'
-    : '<span class="up-mode-pill is-live">Universal Checkout Live</span>';
-
   root.innerHTML = `
-    <div class="up-faith-shell" data-up-mode="${esc(validation.checkoutMode)}">
-      <div class="up-panel-head">
-        <div>
-          <h3 class="up-faith-title">Oilgate Universal Deposit Checkout</h3>
-          <p class="up-faith-sub">Choose your preferred payment method — Card, Apple Pay, Google Pay, Cash App Pay, Venmo, or PayPal.</p>
-        </div>
-        ${modeBadge}
-      </div>
-
-      <div class="up-method-grid" role="group" aria-label="Universal payment methods">
-        ${methodButtonsMarkup(resolvedConfig.wallets)}
-      </div>
-      <p class="up-method-hint" data-up-hint role="status">${esc(METHOD_META.card.hint)}</p>
-
-      <div class="up-express-wrap" data-up-express-wrap hidden>
-        <div data-up-express-slot></div>
-      </div>
-
+    <div class="up-faith-shell">
+      <div class="up-marks" role="group" aria-label="Payment methods">${paymentMarks(resolvedConfig.wallets)}</div>
+      <div class="up-express-wrap" data-up-express-wrap hidden><div data-up-express-slot></div></div>
       <div class="up-payment-element" data-up-payment-element hidden></div>
+      <div class="up-paypal-slot" data-up-paypal-slot hidden><div id="up-faith-paypal-btn"></div></div>
+      <div data-up-action-area></div>
+      <p class="up-form-msg" data-up-msg role="status"></p>
+    </div>`;
 
-      <div class="up-paypal-slot" data-up-paypal-slot hidden>
-        <div id="up-faith-paypal-btn"></div>
-      </div>
-
-      <div class="up-action-area" data-up-action-area></div>
-      <p class="up-form-msg" data-up-msg role="status" aria-live="polite"></p>
-
-      <ul class="up-policy-bullets">
-        <li><b>${esc(formatCurrency(quote.depositCents))}</b> deposit goes directly toward your service total.</li>
-        <li>Deposits are automatically verified through Stripe / online checkout — no manual payment screenshots required.</li>
-        <li>Refundable with 24+ hours notice per Faith’s studio policy.</li>
-      </ul>
-    </div>
-  `;
-
-  const state = {
-    selectedMethod: 'card',
-    stripeInstance: null,
-    elements: null
-  };
-
-  const hintEl = root.querySelector('[data-up-hint]');
+  const state = {};
   const msgEl = root.querySelector('[data-up-msg]');
   const actionArea = root.querySelector('[data-up-action-area]');
   const expressWrap = root.querySelector('[data-up-express-wrap]');
@@ -245,28 +158,62 @@ export async function mountFaithUniversalPayments({
   const paymentElMount = root.querySelector('[data-up-payment-element]');
   const paypalSlot = root.querySelector('[data-up-paypal-slot]');
 
-  function selectMethod(method) {
-    state.selectedMethod = method;
-    root.querySelectorAll('.up-method-btn').forEach(btn => {
-      const active = btn.dataset.method === method;
-      btn.classList.toggle('is-active', active);
-      btn.setAttribute('aria-pressed', String(active));
-    });
-    if (hintEl) {
-      hintEl.textContent = METHOD_META[method]?.hint || METHOD_META.card.hint;
-    }
-    if (validation.readyForElements) {
-      const isExpress = method === 'apple-pay' || method === 'google-pay';
-      const isPayPalFamily = method === 'paypal' || method === 'venmo';
-      expressWrap.classList.toggle('is-highlighted', isExpress);
-      paypalSlot.classList.toggle('is-highlighted', isPayPalFamily);
-      paymentElMount.classList.toggle('is-highlighted', method === 'card' || method === 'cashapp');
+  // Keep the booking ID stable across retries. A failed save must never open payment.
+  const requestOnly = validation.checkoutMode === 'setup_required';
+  async function save() {
+    msgEl.textContent = '';
+    actionArea.innerHTML = '<button type="button" class="btn btn-primary up-submit-btn" disabled>Sending request…</button>';
+    try {
+      await submitRequest();
+      return true;
+    } catch {
+      if (!isCurrent()) return false;
+      msgEl.textContent = 'We couldn’t save your request. Check your time and try again.';
+      showSubmit();
+      actionArea.querySelector('button').focus({ preventScroll: true });
+      return false;
     }
   }
 
-  root.querySelectorAll('.up-method-btn').forEach(btn => {
-    btn.addEventListener('click', () => selectMethod(btn.dataset.method || 'card'));
-  });
+  function showSubmit() {
+    actionArea.innerHTML = '<button type="button" class="btn btn-primary up-submit-btn" data-up-request>Submit appointment request</button>';
+    const submit = actionArea.querySelector('button');
+    submit.onclick = async () => {
+      if (submit.disabled || !isCurrent()) return;
+      submit.disabled = true;
+      if (!await save() || !isCurrent()) return;
+      if (requestOnly) {
+        setStatus('No payment was taken. Faith will confirm your time after the deposit.');
+        root.innerHTML = '<a class="btn btn-primary up-submit-btn" href="sms:+14808067675">Text Faith about my deposit</a>';
+      } else {
+        await mountFaithUniversalPayments({ root, booking, settings, submitRequest, isCurrent, setStatus });
+      }
+    };
+  }
+
+  if (requestOnly) {
+    setStatus('No payment is taken when you submit this request.');
+    showSubmit();
+    return;
+  }
+
+  // Payment links and intents require a persisted booking reference.
+  if (!booking.savedToDb && !await save()) return;
+  if (!isCurrent()) return;
+
+  function paymentUnavailable() {
+    if (!isCurrent()) return;
+    paymentElMount.hidden = true;
+    expressWrap.hidden = true;
+    msgEl.textContent = 'Your request is saved. Please retry payment or contact Faith about your deposit.';
+    actionArea.innerHTML = '<button type="button" class="btn btn-primary up-submit-btn">Retry payment</button>';
+    const retry = actionArea.querySelector('button');
+    retry.onclick = () => {
+      if (retry.disabled || !isCurrent()) return;
+      retry.disabled = true;
+      mountFaithUniversalPayments({ root, booking, settings, submitRequest, isCurrent, setStatus });
+    };
+  }
 
   if (validation.checkoutMode === 'stripe_payment_link' && isValidStripePaymentLink(validation.paymentLinkUrl)) {
     const u = new URL(validation.paymentLinkUrl);
@@ -274,22 +221,23 @@ export async function mountFaithUniversalPayments({
     if (booking.email) u.searchParams.set('prefilled_email', booking.email);
     actionArea.innerHTML = `
       <a class="btn btn-primary up-submit-btn" href="${esc(u.href)}" target="_blank" rel="noopener">
-        Pay ${esc(formatCurrency(quote.depositCents))} Deposit with Stripe Checkout ↗
+        Pay ${esc(formatCurrency(quote.depositCents))} deposit with Stripe ↗
       </a>
-      <p class="up-summary-note">Supports Card, Apple Pay, Google Pay &amp; Cash App Pay on Stripe’s secure checkout. Your slot stays reserved while Faith confirms.</p>
     `;
     return { state, validation, quote };
   }
 
   if (validation.checkoutMode === 'stripe_elements') {
-    actionArea.innerHTML = `<button type="button" class="btn btn-primary up-submit-btn" data-up-pay-submit>Pay ${esc(formatCurrency(quote.depositCents))} Deposit Now</button>`;
+    actionArea.innerHTML = `<button type="button" class="btn btn-primary up-submit-btn" data-up-pay-submit>Pay ${esc(formatCurrency(quote.depositCents))} deposit</button>`;
     const payBtn = actionArea.querySelector('[data-up-pay-submit]');
+    payBtn.disabled = true;
     try {
-      msgEl.textContent = 'Connecting secure Stripe checkout…';
+      msgEl.textContent = 'Preparing payment options…';
       const payload = buildDepositPaymentIntentPayload({ booking });
       const piRes = await fetch(resolvedConfig.paymentIntentEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(15000),
         body: JSON.stringify(payload)
       });
       const piData = await piRes.json();
@@ -303,16 +251,19 @@ export async function mountFaithUniversalPayments({
         appearance: buildStripeAppearance()
       });
 
-      expressWrap.hidden = false;
+      if (!isCurrent()) return;
       paymentElMount.hidden = false;
 
       const expressEl = state.elements.create('expressCheckout', buildExpressCheckoutOptions({ wallets: resolvedConfig.wallets }));
+      expressEl.on('ready', ({ availablePaymentMethods }) => {
+        expressWrap.hidden = !availablePaymentMethods;
+      });
       expressEl.mount(expressSlot);
       expressEl.on('confirm', async () => {
         const { error } = await state.stripeInstance.confirmPayment({
           elements: state.elements,
           confirmParams: { return_url: resolvedConfig.returnUrl || window.location.href.split('#')[0] + '#book' }
-        });
+        }).catch(() => ({ error: { message: 'Check your wallet details and try again.' } }));
         if (error) {
           msgEl.className = 'up-form-msg is-error';
           msgEl.textContent = error.message || 'Check your wallet details and try again.';
@@ -324,8 +275,9 @@ export async function mountFaithUniversalPayments({
         clientEmail: booking.email,
         clientPhone: booking.phone
       }));
+      paymentElement.on('ready', () => { payBtn.disabled = false; msgEl.textContent = ''; });
+      paymentElement.on('loaderror', paymentUnavailable);
       paymentElement.mount(paymentElMount);
-      msgEl.textContent = '';
 
       payBtn.onclick = async () => {
         payBtn.disabled = true;
@@ -340,13 +292,14 @@ export async function mountFaithUniversalPayments({
             msgEl.className = 'up-form-msg is-error';
             msgEl.textContent = error.message || 'Check your payment details and try again.';
           }
+        } catch {
+          msgEl.textContent = 'Check your payment details and try again.';
         } finally {
           payBtn.disabled = false;
         }
       };
-    } catch (err) {
-      msgEl.className = 'up-form-msg is-error';
-      msgEl.textContent = err?.message || 'Stripe checkout could not load right now.';
+    } catch {
+      paymentUnavailable();
     }
 
     if (validation.readyForPayPal) {
@@ -355,7 +308,7 @@ export async function mountFaithUniversalPayments({
           `https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(resolvedConfig.paypalVenmo.clientId)}&currency=USD&enable-funding=venmo`,
           'paypal'
         );
-        if (paypal?.Buttons) {
+        if (isCurrent() && paypal?.Buttons) {
           paypalSlot.hidden = false;
           paypal.Buttons({
             createOrder: (_data, actions) => actions.order.create({
@@ -376,13 +329,4 @@ export async function mountFaithUniversalPayments({
     return { state, validation, quote };
   }
 
-  // Setup required mode (live site before Faith connects Stripe in Settings)
-  actionArea.innerHTML = `
-    <div class="up-preview-box">
-      <p class="up-preview-title">Online Stripe Checkout — Onboarding Pending</p>
-      <p class="up-preview-copy">Your appointment request is saved as <b>Pending confirmation &amp; deposit</b>. Online card, Apple Pay, Google Pay, and Cash App Pay checkout activates as soon as Faith finishes Stripe onboarding in Studio Settings.</p>
-      <a href="#admin?tab=settings" class="btn btn-dark btn-sm">Studio Owner? Connect Stripe in Settings →</a>
-    </div>
-  `;
-  return { state, validation, quote };
 }

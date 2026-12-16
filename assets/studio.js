@@ -7,8 +7,8 @@
 
 import { mountStudioDashboard } from './studio-dashboard.js?v=r23-20261216';
 import { phoenixDate, phoenixISO, openSlots, groupSlotsByPeriod, formatSelectedDay, calendarMarkup, shiftMonth, durationMinutes } from './booking-calendar.js?v=r23-20261216';
-import { mountFaithUniversalPayments } from '../payments/universal-payments.js?v=r23-20261216';
-import { isValidStripePublishableKey, isValidStripePaymentLink, isValidHttpsEndpoint } from '../payments/payments-core.js?v=r23-20261216';
+import { mountFaithUniversalPayments } from '../payments/universal-payments.js?v=r24-20261216';
+import { isValidStripePublishableKey, isValidStripePaymentLink, isValidHttpsEndpoint } from '../payments/payments-core.js?v=r24-20261216';
 
 const MAX_CLIENT_PHOTO_BYTES = 10 * 1024 * 1024;
 const AUTH_STORAGE_KEY = 'faith-studio-auth';
@@ -177,7 +177,7 @@ const READONLY_DEFAULTS = [
   { title: 'Hero & About verse', value: 'Keep Isaiah 43:1 (“I have called thee by thy name; thou art mine.”)' },
   { title: 'Admin & client sign-in', value: 'Unified OG-ID (id.oilgateai.com) + email sign-in link backup' },
   { title: 'Universal Payments', value: 'Stripe + Card, Apple Pay, Google Pay, Cash App Pay, Venmo & PayPal (no manual deposit proofs)' },
-  { title: 'Studio address privacy', value: 'Public site shows “Central Phoenix” only; exact address sent after confirmation' },
+  { title: 'Studio address', value: '17 West Vernon Avenue, Phoenix, AZ 85003' },
   { title: 'Cancellation policy', value: 'Deposits refundable with 24+ hours notice; late cancel/no-show forfeits deposit' },
   { title: 'Mobile visits & travel fees', value: 'Available as its own booking type (+$20 under 30 min / +$35 over 30 min)' },
   { title: 'Treatments & add-ons', value: 'Hot oil $30, Facial/scalp massage $55, Deep conditioning $70, Wash +$15, Detox +$20' },
@@ -1393,12 +1393,13 @@ async function mountBookingStep2() {
   const bSet = getBookingSettings();
 
   if (activeBooking) {
-    if (fpSection) fpSection.hidden = true;
+    lockBookingFields(true);
     if (proofSection) proofSection.hidden = false;
     updateBookingStepPills(3);
     return;
   }
 
+  lockBookingFields(false);
   if (proofSection) proofSection.hidden = true;
   updateBookingStepPills(2);
   if (fpSection) fpSection.hidden = false;
@@ -1477,7 +1478,7 @@ async function insertBookingRecord(record) {
   }
 
   let res = await client.from('bookings').insert(payload);
-  if (res.error && round5SchemaReady) {
+  if (res.error && round5SchemaReady && ['PGRST204', '42703'].includes(res.error.code)) {
     const fallbackPayload = { ...payload };
     delete fallbackPayload.user_id;
     delete fallbackPayload.email_updates_opt_in;
@@ -1512,39 +1513,75 @@ window.FAITH_BOOKING_HOOK = {
   })
 };
 
-function showDepositProofStep(info) {
-  const fpSection = $('#first-party-booking-section');
-  const proofSection = $('#deposit-proof-step');
-  if (fpSection) fpSection.hidden = true;
-  if (proofSection) proofSection.hidden = false;
+function lockBookingFields(locked) {
+  for (const el of $$('#first-party-booking-section, #book-choices, #book .visit-choices')) {
+    el.inert = locked;
+    el.toggleAttribute('data-reviewing', locked);
+  }
+}
+
+function showDepositProofStep(info, record) {
+  const proof = $('#deposit-proof-step');
+  const heading = $('#checkout-heading');
+  const edit = $('#edit-request');
+  const status = $('#request-summary-status');
+  const root = $('#universal-deposit-checkout');
+  const isCurrent = () => activeBooking === info;
+  lockBookingFields(true);
+  proof.hidden = false;
   updateBookingStepPills(3);
 
-  const sum = $('#proof-booking-summary');
-  if (sum) {
-    sum.innerHTML = `
-      <div><b>${escapeHtml(info.service)}</b></div>
-      <div>${escapeHtml(info.timeLabel)}</div>
-      <div>${escapeHtml(info.name)}${info.email ? ' · ' + escapeHtml(info.email) : ''}${info.phone ? ' · ' + escapeHtml(info.phone) : ''}</div>
-      <div class="proof-status-pill">Status: Pending confirmation &amp; deposit</div>
-    `;
-  }
-  const amt = $('#proof-deposit-amt');
-  if (amt) amt.textContent = formatMoney(info.depositAmount);
+  heading.textContent = 'Review your request';
+  status.textContent = 'Your deposit goes toward your service total.';
+  edit.hidden = false;
+  edit.disabled = false;
+  $('#hair-photo-step').hidden = true;
+  proof.querySelector('.proof-actions-row').hidden = true;
+  $('#proof-booking-summary').innerHTML = `
+    <div><b>${escapeHtml(info.service)}</b></div>
+    <div>${escapeHtml(info.timeLabel)}</div>
+    <div>${escapeHtml(info.name)} · ${escapeHtml(info.email)} · ${escapeHtml(info.phone)}</div>
+  `;
+  $('#proof-deposit-amt').textContent = formatMoney(info.depositAmount);
+  root.textContent = 'Loading checkout…';
 
-  const checkoutMount = $('#universal-deposit-checkout');
-  if (checkoutMount) {
-    mountFaithUniversalPayments({
-      root: checkoutMount,
-      booking: {
-        ...info,
-        estimatedTotal: bookingQuote()?.total
-      },
-      settings
-    });
+  edit.onclick = () => {
+    if (edit.disabled) return;
+    activeBooking = null;
+    lockBookingFields(false);
+    proof.hidden = true;
+    updateBookingStepPills(2);
+    $('#book-request-submit').focus({ preventScroll: true });
+    $('#book-request-submit').scrollIntoView({ block: 'center', behavior: 'instant' });
+  };
+
+  async function submitRequest() {
+    if (info.savedToDb) return;
+    edit.disabled = true;
+    try {
+      await insertBookingRecord(record);
+    } catch (error) {
+      edit.disabled = false;
+      throw error;
+    }
+    info.savedToDb = true;
+    if (!isCurrent()) return;
+    edit.hidden = true;
+    heading.textContent = 'Request sent';
+    status.textContent = 'Faith will confirm your appointment after payment.';
+    proof.querySelector('.proof-actions-row').hidden = false;
+    renderHairStep(info);
+    heading.focus({ preventScroll: true });
+    if (session?.user?.id) loadClientBookings();
   }
 
-  renderHairStep(info);
-  proofSection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  // Keep the form in flow so the browser cannot clamp scrollY back to the top.
+  heading.focus({ preventScroll: true });
+  proof.scrollIntoView({ behavior: 'instant', block: 'start' });
+  mountFaithUniversalPayments({
+    root, booking: info, settings, submitRequest, isCurrent,
+    setStatus: message => { if (isCurrent()) status.textContent = message; }
+  });
 }
 
 /* ---------------- Pre-appointment hair photos (booking step 3 + My Account) ---------------- */
@@ -1706,10 +1743,12 @@ function wireBookingInteractions() {
       e.preventDefault();
       const st = $('#book-request-status');
       const submitBtn = $('#book-request-submit');
-      if (!st) return;
+      if (!st || submitBtn.disabled || activeBooking) return;
       st.className = 'proof-status';
       if (mobileVisit && !$('#book-address').value.trim()) { $('#book-address').reportValidity(); st.textContent = 'Enter a street address for your mobile visit.'; return; }
-      await refreshAvailability();
+      submitBtn.disabled = true;
+      try { await refreshAvailability(); } finally { submitBtn.disabled = false; }
+      if (activeBooking) return;
 
       const dateVal = $('#book-date')?.value || '';
       const timeVal = $('#book-time')?.value || '';
@@ -1738,48 +1777,20 @@ function wireBookingInteractions() {
       const timeLabel = formatDateTime(phoenixISO(dateVal, timeVal)) || `${dateVal} ${timeVal}`;
       const bookingId = (crypto?.randomUUID) ? crypto.randomUUID() : ('r-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10));
 
-      if (submitBtn) submitBtn.disabled = true;
-      st.textContent = 'Saving your appointment request…';
-
-      try {
-        await insertBookingRecord({
-          id: bookingId,
-          client_name: name,
-          client_email: email,
-          client_phone: phone,
-          service_name: sel.serviceDisplay,
-          duration_minutes: bookingQuote().duration,
-          estimated_total: bookingQuote().total,
-          appointment_time: localIso,
-          appointment_label: timeLabel,
-          deposit_amount: sel.depositAmount,
-          source: 'site_request',
-          notes,
-          email_updates_opt_in: emailOptIn
-        });
-
-        activeBooking = {
-          id: bookingId,
-          name,
-          email,
-          phone,
-          service: sel.serviceDisplay,
-          timeIso: localIso,
-          timeLabel,
-          depositAmount: sel.depositAmount,
-          source: 'site_request',
-          savedToDb: true
-        };
-
-        st.textContent = '';
-        showDepositProofStep(activeBooking);
-        if (session?.user?.id) loadClientBookings();
-      } catch (err) {
-        st.textContent = 'Could not submit request: ' + (err.message || 'Please try again.');
-        st.classList.add('err');
-      } finally {
-        if (submitBtn) submitBtn.disabled = false;
-      }
+      const quote = bookingQuote();
+      activeBooking = {
+        id: bookingId, name, email, phone, service: sel.serviceDisplay,
+        timeIso: localIso, timeLabel, depositAmount: sel.depositAmount,
+        estimatedTotal: quote.total, savedToDb: false
+      };
+      st.textContent = '';
+      showDepositProofStep(activeBooking, {
+        id: bookingId, client_name: name, client_email: email, client_phone: phone,
+        service_name: sel.serviceDisplay, duration_minutes: quote.duration,
+        estimated_total: quote.total, appointment_time: localIso,
+        appointment_label: timeLabel, deposit_amount: sel.depositAmount,
+        source: 'site_request', notes, email_updates_opt_in: emailOptIn
+      });
     };
   }
 
@@ -1789,6 +1800,7 @@ function wireBookingInteractions() {
     resetBtn.onclick = () => {
       activeBooking = null;
       renderBookingScreen();
+      $('#book-choices').scrollIntoView({ block: 'center', behavior: 'instant' });
     };
   }
 }
@@ -2254,7 +2266,7 @@ function wireClientAccount() {
         throw error;
       }
       st.textContent = smsOpt
-        ? 'Saved! Your SMS opt-in preference is recorded (no texts are sent while automated SMS is off).'
+        ? 'Your reminder preferences are saved.'
         : 'Profile & notification preferences saved!';
       st.classList.add('ok');
     } catch (err) {
@@ -3730,7 +3742,7 @@ async function refreshAdminView() {
   const activeEmail = activeAuth.user?.email || '';
   if (signedEmail) signedEmail.textContent = session ? (activeEmail || 'Signed in') : `${activeEmail || 'OG-ID'} (OG-ID)`;
   if (userBar) userBar.hidden = false;
-  if ($('#admin-acct-label')) $('#admin-acct-label').textContent = 'Signed in as';
+  if ($('#admin-acct-label')) $('#admin-acct-label').textContent = 'Studio account';
   $('#admin-acct-btn')?.classList.add('is-signed-in');
 
   // Verify studio admin privilege via is_studio_admin() (Supabase session) or OG-ID user + admin_email_allowed() (fail closed)
@@ -4321,7 +4333,7 @@ function refreshSiteAccountMenu() {
   btn.setAttribute('aria-label', signedIn ? `Account menu (${email || 'signed in'})` : 'Account menu');
   btn.title = signedIn ? (email || 'Account') : 'Account';
   const label = $('#site-acct-label'), who = $('#site-acct-email'), acct = $('#site-acct-account');
-  if (label) label.textContent = signedIn ? 'Signed in as' : 'Not signed in';
+  if (label) label.textContent = signedIn ? 'My account' : 'Guest';
   if (who) who.textContent = signedIn ? (email || 'Signed in') : '';
   if (acct) acct.textContent = signedIn ? 'My Locs & Bookings' : 'Sign in';
   const isAdmin = signedIn && isAdminVerified;
@@ -4387,6 +4399,10 @@ async function syncRouteState() {
   syncAccountMenu();
   if (hash.startsWith('#book')) {
     renderBookingScreen();
+    if (activeBooking) {
+      $('#checkout-heading').focus({ preventScroll: true });
+      $('#deposit-proof-step').scrollIntoView({ behavior: 'instant', block: 'start' });
+    }
   }
   if (hash.startsWith('#account')) {
     wireClientAccount();

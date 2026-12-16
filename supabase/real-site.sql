@@ -11,15 +11,11 @@
 --      https://locdinwithfaith.oilgateai.com/#admin
 --      https://locdinwithfaith.oilgateai.com/admin/
 -- 3. Providers -> Phone: leave OFF (Email only).
--- 4. Email Templates -> Magic Link (Email OTP):
---      Subject: Your Loc'd In with Faith studio sign-in code
---      Body:
---        <h2>Sign in to Loc'd In with Faith Studio Admin</h2>
---        <p>Use this 6-digit code to sign in:</p>
---        <p style="font-size:28px;font-weight:700;letter-spacing:4px">{{ .Token }}</p>
---        <p>Or click the button below:</p>
---        <p><a href="{{ .ConfirmationURL }}">Open Studio Admin</a></p>
---        <p style="color:#666;font-size:12px">Loc'd In with Faith · Central Phoenix, AZ</p>
+-- 4. Authentication > Email Templates (shared by clients and studio staff)
+--    Magic Link: "Your sign-in link for Loc'd In with Faith" / templates/magic-link.html
+--    Confirm signup: "Confirm your email for Loc'd In with Faith" / templates/confirmation.html
+--    Sender display name: Loc'd In with Faith. Verify the sending domain with the studio.
+--    The SQL migration does not publish hosted Auth templates or send booking emails.
 
 -- 1. Update public-readable site_settings keys (Cal.com link, pay handles, deposit amounts, active logo)
 drop policy if exists "public read settings" on public.site_settings;
