@@ -1,4 +1,4 @@
-// Shared, deterministic calculations for the live studio and isolated Test Mode.
+// Shared, deterministic calculations for the live studio (real Supabase booking rows).
 export function studioOverview(rows, profiles = [], reviews = [], now = Date.now()) {
   const active = rows.filter(r => r.status !== 'cancelled');
   const upcoming = active.filter(r => new Date(r.appointment_time).getTime() > now);

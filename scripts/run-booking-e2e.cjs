@@ -7,7 +7,7 @@ catch { ({chromium} = require(path.join(process.env.APPDATA,'npm/node_modules/@p
   const browser = await chromium.launch({channel:'chrome',headless:true});
   try {
     for (const width of [1440,390]) {
-      const context = await browser.newContext({viewport:{width,height:width===1440?1000:844},timezoneId:'America/New_York'});
+      const context = await browser.newContext({viewport:{width,height:width===1440?900:844},timezoneId:'America/New_York'});
       const page = await context.newPage();
       page.setDefaultTimeout(20000);
       await page.goto((process.argv[2] || 'http://127.0.0.1:8817')+'/#book',{waitUntil:'domcontentloaded'});

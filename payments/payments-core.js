@@ -81,7 +81,7 @@ export function buildDepositPaymentIntentPayload({ booking = {}, clientName = ''
   };
 }
 
-export function validatePaymentsConfig(config = {}, { testMode = false, depositAmount = 20 } = {}) {
+export function validatePaymentsConfig(config = {}, { depositAmount = 20 } = {}) {
   const pk = String(config.stripePublishableKey || '').trim();
   const endpoint = String(config.paymentIntentEndpoint || '').trim();
   const paymentLink = depositAmount >= 50
@@ -93,9 +93,7 @@ export function validatePaymentsConfig(config = {}, { testMode = false, depositA
   const paypalClientId = String(config.paypalVenmo?.clientId || '').trim();
 
   let checkoutMode = 'setup_required';
-  if (testMode) {
-    checkoutMode = 'test_preview';
-  } else if (hasElements) {
+  if (hasElements) {
     checkoutMode = 'stripe_elements';
   } else if (hasPaymentLink) {
     checkoutMode = 'stripe_payment_link';
@@ -103,9 +101,9 @@ export function validatePaymentsConfig(config = {}, { testMode = false, depositA
 
   return {
     checkoutMode,
-    readyForElements: !testMode && hasElements,
-    readyForPaymentLink: !testMode && hasPaymentLink,
-    readyForPayPal: !testMode && Boolean(paypalClientId && config.paypalVenmo?.enabled),
+    readyForElements: hasElements,
+    readyForPaymentLink: hasPaymentLink,
+    readyForPayPal: Boolean(paypalClientId && config.paypalVenmo?.enabled),
     paymentLinkUrl: hasPaymentLink ? paymentLink : '',
     isLiveKey: pk.startsWith('pk_live_')
   };

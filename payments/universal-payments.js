@@ -15,7 +15,7 @@ import {
   buildPaymentElementOptions,
   buildExpressCheckoutOptions,
   isValidStripePaymentLink
-} from './payments-core.js?v=r21-20261216';
+} from './payments-core.js?v=r22-20261216';
 
 let stripeScriptPromise = null;
 let paypalScriptPromise = null;
@@ -86,7 +86,7 @@ function loadExternalScript(src, cacheKey) {
 async function loadBaseConfig() {
   if (cachedBaseConfig) return cachedBaseConfig;
   try {
-    const res = await fetch('payments/payments-config.json?v=r21-20261216', { cache: 'no-store' });
+    const res = await fetch('payments/payments-config.json?v=r22-20261216', { cache: 'no-store' });
     if (res.ok) {
       cachedBaseConfig = await res.json();
       return cachedBaseConfig;
@@ -161,9 +161,7 @@ function methodButtonsMarkup(wallets = {}) {
 export async function mountFaithUniversalPayments({
   root,
   booking = {},
-  settings = {},
-  testMode = false,
-  onPreviewOpen = null
+  settings = {}
 } = {}) {
   if (!root) return null;
   const base = await loadBaseConfig();
@@ -191,13 +189,11 @@ export async function mountFaithUniversalPayments({
 
   const quote = calculateDepositQuote(booking);
   const depositDollars = Math.round(quote.depositCents / 100);
-  const validation = validatePaymentsConfig(resolvedConfig, { testMode, depositAmount: depositDollars });
+  const validation = validatePaymentsConfig(resolvedConfig, { depositAmount: depositDollars });
 
-  const modeBadge = validation.checkoutMode === 'test_preview'
-    ? '<span class="up-mode-pill is-test">Test Mode Preview</span>'
-    : (validation.checkoutMode === 'setup_required'
-      ? '<span class="up-mode-pill is-warn">Stripe Onboarding Pending</span>'
-      : '<span class="up-mode-pill is-live">Universal Checkout Live</span>');
+  const modeBadge = validation.checkoutMode === 'setup_required'
+    ? '<span class="up-mode-pill is-warn">Stripe Onboarding Pending</span>'
+    : '<span class="up-mode-pill is-live">Universal Checkout Live</span>';
 
   root.innerHTML = `
     <div class="up-faith-shell" data-up-mode="${esc(validation.checkoutMode)}">
@@ -271,23 +267,6 @@ export async function mountFaithUniversalPayments({
   root.querySelectorAll('.up-method-btn').forEach(btn => {
     btn.addEventListener('click', () => selectMethod(btn.dataset.method || 'card'));
   });
-
-  if (validation.checkoutMode === 'test_preview') {
-    actionArea.innerHTML = `
-      <div class="up-preview-box">
-        <p class="up-preview-title">Interactive Checkout Preview (Test Mode)</p>
-        <p class="up-preview-copy">Selected deposit: <b>${esc(formatCurrency(quote.depositCents))}</b> for ${esc(quote.serviceName)}. No real payment is taken in Test Mode.</p>
-        <button type="button" id="stripe-preview-open" class="btn btn-primary">Preview Universal Deposit Checkout (${esc(formatCurrency(quote.depositCents))})</button>
-      </div>
-    `;
-    const btn = actionArea.querySelector('#stripe-preview-open');
-    if (btn) {
-      btn.onclick = () => {
-        if (typeof onPreviewOpen === 'function') onPreviewOpen(quote, state.selectedMethod);
-      };
-    }
-    return { state, validation, quote };
-  }
 
   if (validation.checkoutMode === 'stripe_payment_link' && isValidStripePaymentLink(validation.paymentLinkUrl)) {
     const u = new URL(validation.paymentLinkUrl);

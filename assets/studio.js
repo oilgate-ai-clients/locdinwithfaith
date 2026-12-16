@@ -3,13 +3,12 @@
 //   - 100% Self-Contained First-Party Booking + Oilgate Universal Payments + Private Hair Photos
 //   - Unified OG-ID Admin Login + Supabase Auth Callbacks
 //   - Owner-scoped Customer Account (#account): appointments, profile, notification consent, hair photos
-//   - Verified reviews + Studio Admin (Overview, Calendar, Deposits, Clients, Services, Photos, Reviews, Analytics, Settings)
+//   - Verified reviews + Studio Admin (Overview, Calendar, Clients, Services, Photos, Reviews, Analytics, Settings)
 
-import { seedSampleBookings, sampleHairUrl } from './studio-fixtures.js?v=r21-20261216';
-import { mountStudioDashboard } from './studio-dashboard.js?v=r21-20261216';
-import { phoenixDate, phoenixISO, openSlots, groupSlotsByPeriod, formatSelectedDay, calendarMarkup, shiftMonth, durationMinutes } from './booking-calendar.js?v=r21-20261216';
-import { mountFaithUniversalPayments } from '../payments/universal-payments.js?v=r21-20261216';
-import { isValidStripePublishableKey, isValidStripePaymentLink, isValidHttpsEndpoint } from '../payments/payments-core.js?v=r21-20261216';
+import { mountStudioDashboard } from './studio-dashboard.js?v=r22-20261216';
+import { phoenixDate, phoenixISO, openSlots, groupSlotsByPeriod, formatSelectedDay, calendarMarkup, shiftMonth, durationMinutes } from './booking-calendar.js?v=r22-20261216';
+import { mountFaithUniversalPayments } from '../payments/universal-payments.js?v=r22-20261216';
+import { isValidStripePublishableKey, isValidStripePaymentLink, isValidHttpsEndpoint } from '../payments/payments-core.js?v=r22-20261216';
 
 const MAX_CLIENT_PHOTO_BYTES = 10 * 1024 * 1024;
 const AUTH_STORAGE_KEY = 'faith-studio-auth';
@@ -205,9 +204,6 @@ for (let i = 1; i <= 4; i++) LABELS['about-' + i] = 'About · strip ' + i;
 
 const cfg = window.FAITH_BACKEND || {};
 const live = /^https:\/\/[a-z0-9]+\.supabase\.co$/.test(cfg.url || '') && !!cfg.key;
-// One handoff switch: showDevBar (legacy showAdminTab still honored). false = no builder bar, no Test Mode, no sample admin.
-const PREVIEW = cfg.showDevBar === true || cfg.showAdminTab === true;
-const IN_DEVFRAME = new URLSearchParams(location.search).get('devframe') === '1';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const anonHeaders = { apikey: cfg.key, Authorization: 'Bearer ' + cfg.key };
@@ -226,75 +222,13 @@ document.querySelectorAll('img[data-slot]').forEach(img => {
 let currentImages = {};
 let settings = {};
 let decisionAnswers = {};
-const TEST_DECISIONS_KEY = 'faith_studio_test_decisions_v1';
-let decisionLiveSave = false; // Deliberate opt-in for this page only; reload returns to Test Mode.
 let decisionLoadVersion = 0;
 
-function isDecisionTestMode() {
-  return PREVIEW && !decisionLiveSave;
-}
-const isTestMode = isDecisionTestMode;
-
-function renderDecisionMode() {
-  const test = isTestMode();
-  const sample = adminSampleMode && !session && !ogIdSession?.user;
-  if ($('#decision-mode-banner')) $('#decision-mode-banner').hidden = !PREVIEW;
-  if ($('#decision-mode-message')) {
-    $('#decision-mode-message').textContent = sample
-      ? 'Sample preview — you are not signed in. Sample clients, bookings and every change you try stay in this browser only.'
-      : test
-        ? 'Test Mode — sample bookings are shown and every change stays in this browser. Turn on live saving to update the real site.'
-        : 'Live Mode — saves now update the live site clients see. Sample bookings are hidden.';
-  }
-  const liveBox = $('#decision-save-live');
-  if (liveBox) {
-    liveBox.checked = PREVIEW && decisionLiveSave;
-    liveBox.disabled = !isAdminVerified;
-  }
-  if ($('#decision-live-note')) $('#decision-live-note').textContent = isAdminVerified ? '' : 'Sign in as studio admin to save live.';
-  if ($('#reset-test-decisions')) $('#reset-test-decisions').hidden = !test;
-  if ($('#admin-sample-signin')) $('#admin-sample-signin').hidden = !sample;
-  if ($('#save-dec-logo')) $('#save-dec-logo').textContent = test ? 'Save test logo' : 'Save & publish logo';
-  document.body.classList.toggle('faith-test-mode', test);
-  $$('.devbar-test').forEach(el => { el.textContent = test ? 'Test Mode' : 'Live Mode'; el.classList.toggle('live', !test); });
-}
-
-/* ---------------- Test Mode local store (never touches Supabase) ---------------- */
-const TEST_SETTINGS_KEY = 'faith_test_settings_v1';
-const TEST_IMAGES_KEY = 'faith_test_images_v1';
-const TEST_BOOKINGS_KEY = 'faith_test_bookings_v2';
 let mobileVisit = false, mobileFee = 20, mobileEstimate = 'Estimated travel fee; confirm your address below.';
 let bookingMonth = phoenixDate().slice(0, 7), busyIntervals = [], availabilityReady = false, availabilitySequence = 0, activeSlotPeriod = 'all';
-const TEST_CLIENT_HAIR_KEY = 'faith_test_client_hair_v1';
 
-function readJSON(key, fallback) {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return fallback;
-    const val = JSON.parse(raw);
-    return val ?? fallback;
-  } catch { return fallback; }
-}
-function writeJSON(key, val) {
-  try { localStorage.setItem(key, JSON.stringify(val)); return true; } catch { return false; }
-}
-
-function applyTestOverlay() {
-  if (!isTestMode()) return;
-  const s = readJSON(TEST_SETTINGS_KEY, {});
-  if (s && typeof s === 'object') Object.assign(settings, s);
-  const imgs = readJSON(TEST_IMAGES_KEY, {});
-  if (imgs && typeof imgs === 'object') Object.assign(currentImages, imgs);
-}
-
-// Saves settings rows: Test Mode → this browser; Live Mode → Supabase site_settings (studio admin only).
+// Saves settings rows to Supabase site_settings (studio admin only).
 async function saveSettingsRows(rows) {
-  if (isTestMode()) {
-    const cur = readJSON(TEST_SETTINGS_KEY, {});
-    rows.forEach(r => { cur[r.key] = r.value; settings[r.key] = r.value; });
-    if (!writeJSON(TEST_SETTINGS_KEY, cur)) return { ok: false, test: true, msg: 'Browser storage is unavailable.' };
-    return { ok: true, test: true };
-  }
   if (ogIdSession && !session) {
     return { ok: false, test: false, msg: 'Signed in with OG-ID preview. Open Legacy Email / Password Sign-In once on this device to authorize live database writes.' };
   }
@@ -307,7 +241,7 @@ async function saveSettingsRows(rows) {
 
 function savedMsg(res, liveText) {
   if (!res.ok) return 'Not saved: ' + (res.msg || 'try again.');
-  return res.test ? 'Saved in this browser (Test Mode).' : liveText;
+  return liveText;
 }
 let bookingsList = [];
 let reviewsListAdmin = [];
@@ -316,7 +250,6 @@ let clientProfilesAdmin = [];
 let overviewLoadState = 'Loading studio records…';
 let dashboard;
 let publicReviews = [...VERIFIED_IMPORTED_REVIEWS];
-let depositFilter = 'all';
 let reviewAdminFilter = 'all';
 let selectedService = 'retwist';
 let selectedLogoId = localStorage.getItem('faith_logo_preview') || 'faith-studio-signature';
@@ -336,11 +269,6 @@ let authCallbackError = null; // { target, message }
 let adminCooldownTimer = null;
 let clientCooldownTimer = null;
 // Round 6 state
-let adminSampleMode = false;     // Builder preview of Studio Admin without sign-in (sample data only)
-let adminWantsSignIn = false;    // User chose "Sign in" from the sample preview
-let clientSampleMode = false;    // Builder preview of a sample client account
-let testBookings = [];           // Test Mode sample bookings (localStorage)
-let lastUndo = null;             // { id, prev } for sample deposit Undo toast
 let round6Ready = false;         // round6-ux.sql applied (hair photos, services_json public read)
 
 /* ---------------- Helpers ---------------- */
@@ -676,14 +604,6 @@ async function ensureSupabaseClient() {
   sb = createClient(cfg.url, cfg.key, {
     global: {
       fetch: (input, init = {}) => {
-        const url = new URL(typeof input === 'string' ? input : input.url);
-        const method = (init.method || input.method || 'GET').toUpperCase();
-        const readRpc = /\/rpc\/(is_studio_admin|admin_email_allowed)$/.test(url.pathname);
-        if (isTestMode() && url.origin === cfg.url && !['GET', 'HEAD', 'OPTIONS'].includes(method) &&
-            !url.pathname.startsWith('/auth/') && !readRpc) {
-          return Promise.resolve(new Response(JSON.stringify({ message: 'Test Mode protects live data. Turn on live saving to make this change.' }),
-            { status: 409, headers: { 'Content-Type': 'application/json' } }));
-        }
         return fetch(input, init);
       }
     },
@@ -828,7 +748,6 @@ function applyRound6Settings() {
 
 async function loadPublic() {
   if (!live) {
-    applyTestOverlay();
     applyRound6Settings();
     applySlots();
     applyLogoAndPayHandles();
@@ -851,7 +770,6 @@ async function loadPublic() {
   } catch (e) {
     console.warn('Public settings load warning:', e.message || e);
   }
-  applyTestOverlay();
   await loadPublicReviews();
   applyRound6Settings();
   applySlots();
@@ -1334,17 +1252,11 @@ async function refreshAvailability() {
   availabilityReady = false;
   renderClientCalendar();
   try {
-    let intervals;
-    if (isTestMode()) {
-      loadTestBookings();
-      intervals = testBookings.filter(r => r.status === 'confirmed').map(r => ({starts_at:r.appointment_time, ends_at:new Date(Date.parse(r.appointment_time) + (r.duration_minutes || 240) * 60000).toISOString()}));
-    } else {
-      const client = await ensureSupabaseClient();
-      if (!client) throw Error('Backend unavailable');
-      const {data,error} = await client.rpc('booking_busy_intervals', {p_month:`${bookingMonth}-01`});
-      if (error) throw error;
-      intervals = data || [];
-    }
+    const client = await ensureSupabaseClient();
+    if (!client) throw Error('Backend unavailable');
+    const {data,error} = await client.rpc('booking_busy_intervals', {p_month:`${bookingMonth}-01`});
+    if (error) throw error;
+    const intervals = data || [];
     if (sequence !== availabilitySequence) return;
     busyIntervals = intervals; availabilityReady = true;
     $('#booking-availability-status').textContent = 'Choose an open date, then a time. All times are Phoenix time.';
@@ -1539,13 +1451,6 @@ function renderBookingScreen() {
 }
 
 async function insertBookingRecord(record) {
-  if (isTestMode()) {
-    loadTestBookings();
-    testBookings.unshift({ ...record, sample: true, status: 'pending_deposit',
-      created_at: new Date().toISOString(), hair_photo_paths: [] });
-    if (!writeJSON(TEST_BOOKINGS_KEY, testBookings)) throw Error('Browser storage is full. Reset test data and try again.');
-    return;
-  }
   const client = await ensureSupabaseClient();
   if (!client) throw Error('Booking backend is temporarily unavailable.');
 
@@ -1634,16 +1539,7 @@ function showDepositProofStep(info) {
         ...info,
         estimatedTotal: bookingQuote()?.total
       },
-      settings,
-      testMode: isTestMode(),
-      onPreviewOpen: quote => {
-        const dialog = $('#stripe-preview-dialog');
-        if (!dialog) return;
-        const amtEl = dialog.querySelector('[data-demo-amount]');
-        if (amtEl) amtEl.textContent = formatMoney(Math.round((quote?.depositCents || 2000) / 100));
-        if (typeof dialog.showModal === 'function') dialog.showModal();
-        else dialog.setAttribute('open', 'open');
-      }
+      settings
     });
   }
 
@@ -1686,18 +1582,6 @@ function hairStatus(row) {
 async function uploadHairPhoto(bookingId, file) {
   if (!isImageFile(file)) throw Error('Images only (JPG, PNG, WEBP, or HEIC).');
   if (file.size > MAX_CLIENT_PHOTO_BYTES) throw Error('Each photo must be under 10 MB.');
-  if (isTestMode()) {
-    loadTestBookings();
-    const row = testBookings.find(b => b.id === bookingId);
-    if (!row) throw Error('Sample booking not found. Reset test data and try again.');
-    if (row.hair_photo_paths.length >= 6) throw Error('Up to six photos per booking.');
-    const url = await fileToDataUrl(file);
-    if (!url) throw Error('That image could not be opened. Try JPG, PNG or WEBP.');
-    row.hair_photo_paths.push(url);
-    row.hair_photo_received_at = new Date().toISOString();
-    if (!writeJSON(TEST_BOOKINGS_KEY, testBookings)) throw Error('Browser storage is full.');
-    return url;
-  }
   const client = await ensureSupabaseClient();
   if (!client) throw Error('Photo uploads are temporarily unavailable.');
   const path = `${bookingId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeFileExt(file.name)}`;
@@ -1754,7 +1638,7 @@ function wireHairStep() {
     st.textContent = `Sending ${files.length} photo${files.length === 1 ? '' : 's'} privately to Faith…`;
     try {
       for (const f of files) await uploadHairPhoto(activeBooking.id, f);
-      st.textContent = isTestMode() ? 'Hair photo received (Test Mode, this browser only).' : 'Hair photo received! Faith will see it with your booking.';
+      st.textContent = 'Hair photo received! Faith will see it with your booking.';
       st.classList.add('ok');
       if (badge) { badge.textContent = 'Received ✓'; badge.className = 'status-badge ok'; }
     } catch (err) {
@@ -2021,18 +1905,6 @@ function renderClientBookings(rows = [], note = '') {
         if (!files.length) return;
         msg.className = 'proof-status';
         if (row.localOnly) { msg.textContent = 'This booking is still syncing — try again in a minute.'; return; }
-        if (row.sample) {
-          try {
-            for (const f of files) await uploadHairPhoto(row.id, f);
-            msg.textContent = 'Saved in this browser (sample account).';
-            msg.classList.add('ok');
-            refreshClientAccountView();
-          } catch (err) {
-            msg.textContent = 'Could not save: ' + err.message;
-            msg.classList.add('err');
-          }
-          return;
-        }
         msg.textContent = 'Uploading privately…';
         try {
           for (const f of files) await uploadHairPhoto(row.id, f);
@@ -2058,7 +1930,7 @@ function renderClientBookings(rows = [], note = '') {
     const actions = document.createElement('div');
     actions.className = 'client-appt-actions';
 
-    if (!isConfirmed && !row.sample) {
+    if (!isConfirmed) {
       const payLink = document.createElement('a');
       payLink.href = '#book';
       payLink.className = 'btn btn-dark btn-sm';
@@ -2066,7 +1938,7 @@ function renderClientBookings(rows = [], note = '') {
       actions.append(payLink);
     }
 
-    if (round5SchemaReady && row.id && !row.localOnly && !row.sample) {
+    if (round5SchemaReady && row.id && !row.localOnly) {
       const chgBtn = document.createElement('button');
       chgBtn.type = 'button';
       chgBtn.className = 'btn-line-sm';
@@ -2118,10 +1990,6 @@ function renderClientBookings(rows = [], note = '') {
 }
 
 async function loadClientBookings() {
-  if (clientSampleMode && !session?.user?.id) {
-    renderClientBookings(getSampleClientRows(), 'Sample client account — preview only. Nothing here is saved to the live site.');
-    return;
-  }
   if (!sb || !session?.user?.id) {
     renderClientBookings([]);
     return;
@@ -2219,17 +2087,13 @@ async function refreshClientAccountView() {
   }
 
   const signedIn = !!session?.user;
-  const sampleView = !signedIn && PREVIEW && clientSampleMode;
-  if (outBox) outBox.hidden = signedIn || sampleView;
-  if (inBox) inBox.hidden = !(signedIn || sampleView);
-  if (signOutBtn) signOutBtn.hidden = !(signedIn || sampleView);
-  if (signOutBtn) signOutBtn.textContent = sampleView ? 'Exit sample account' : 'Sign out';
-  if ($('#client-sample-btn')) $('#client-sample-btn').hidden = !PREVIEW;
-  document.body.classList.toggle('client-sample-view', sampleView);
+  if (outBox) outBox.hidden = signedIn;
+  if (inBox) inBox.hidden = !signedIn;
+  if (signOutBtn) signOutBtn.hidden = !signedIn;
   if (badge) {
     badge.textContent = signedIn
       ? `Signed in as ${session.user.email || 'client'} · Session saved`
-      : (sampleView ? 'Sample client account · preview only' : 'Free email sign-in · Session stays signed in');
+      : 'Free email sign-in · Session stays signed in';
   }
   const headerAccountBtn = $('#header-account-btn');
   if (headerAccountBtn) {
@@ -2249,9 +2113,6 @@ async function refreshClientAccountView() {
 
   if (signedIn) {
     await Promise.all([loadClientProfile(), loadClientBookings(), loadClientPhotos()]);
-  } else if (sampleView) {
-    renderClientPhotos([], 'Sample account: consultation photos you add here stay in this browser.');
-    await loadClientBookings();
   } else {
     renderClientPhotos([]);
     renderClientBookings([]);
@@ -2375,21 +2236,10 @@ function wireClientAccount() {
   });
 
   $('#client-signout')?.addEventListener('click', async () => {
-    if (clientSampleMode && !session?.user) {
-      clientSampleMode = false;
-      await refreshClientAccountView();
-      return;
-    }
     const client = await ensureSupabaseClient();
     await client?.auth.signOut();
     session = null;
     await refreshGlobalAuth();
-  });
-
-  $('#client-sample-btn')?.addEventListener('click', async () => {
-    if (!PREVIEW) return;
-    clientSampleMode = true;
-    await refreshClientAccountView();
   });
 
   $('#client-profile-form')?.addEventListener('submit', async e => {
@@ -2523,13 +2373,13 @@ function wireClientAccount() {
 
 /* ---------------- KLAS-Style Studio Admin ---------------- */
 function setAdminTab(tab) {
-  const alias = { decisions: 'settings', setup: 'settings' };
-  const valid = ['home', 'calendar', 'analytics', 'clients', 'deposits', 'services', 'photos', 'reviews', 'settings'];
+  const alias = { decisions: 'settings', setup: 'settings', deposits: 'home' };
+  const valid = ['home', 'calendar', 'analytics', 'clients', 'services', 'photos', 'reviews', 'settings'];
   const t = alias[tab] || tab;
   currentAdminTab = valid.includes(t) ? t : 'home';
   $$('.admin-tab').forEach(b => b.classList.toggle('on', b.dataset.adminTab === currentAdminTab));
   $$('.admin-panel').forEach(p => p.classList.toggle('on', p.id === 'admin-panel-' + currentAdminTab));
-  syncDevBar();
+  syncAccountMenu();
 }
 
 function jumpToAdmin(tab, anchorId) {
@@ -2615,9 +2465,9 @@ function renderOnboarding() {
 }
 
 function renderAdminHome() {
-  dashboard?.render({ rows: getAllDepositRows(), profiles: isTestMode() ? [] : clientProfilesAdmin,
-    reviews: [...(isTestMode() ? sampleAdminReviews() : reviewsListAdmin), ...VERIFIED_IMPORTED_REVIEWS.filter(r => !(isTestMode() ? [] : reviewsListAdmin).some(a => a.source_ref === r.source_ref))],
-    sample: isTestMode(), status: isTestMode() ? 'Sample studio · Test Mode · changes stay on this device' : overviewLoadState });
+  dashboard?.render({ rows: getAllDepositRows(), profiles: clientProfilesAdmin,
+    reviews: [...reviewsListAdmin, ...VERIFIED_IMPORTED_REVIEWS.filter(r => !reviewsListAdmin.some(a => a.source_ref === r.source_ref))],
+    status: overviewLoadState });
   const bSet = getBookingSettings();
   const customPhotoCount = Object.keys(currentImages).length;
   const hasPhotos = customPhotoCount > 0;
@@ -2626,7 +2476,7 @@ function renderAdminHome() {
   const allRows = getAllDepositRows();
   const pendingCount = allRows.filter(b => b.status === 'pending_deposit').length;
   const hairNeeded = allRows.filter(b => b.status !== 'cancelled' && hairStatus(b) === 'needed' && isUpcoming(b)).length;
-  const pendingReviewsCount = (isTestMode() ? sampleAdminReviews() : reviewsListAdmin).filter(r => r.status === 'pending').length;
+  const pendingReviewsCount = reviewsListAdmin.filter(r => r.status === 'pending').length;
 
   renderOnboarding();
 
@@ -2639,12 +2489,12 @@ function renderAdminHome() {
       nextBtn.onclick = () => setAdminTab('settings');
     } else if (pendingCount > 0) {
       nextText.textContent = `Review ${pendingCount} ${pendingCount === 1 ? 'booking' : 'bookings'} waiting on deposit confirmation.`;
-      nextBtn.textContent = 'Open Deposits';
-      nextBtn.onclick = () => setAdminTab('deposits');
+      nextBtn.textContent = 'Open Overview';
+      nextBtn.onclick = () => setAdminTab('home');
     } else if (hairNeeded > 0) {
       nextText.textContent = `${hairNeeded} upcoming ${hairNeeded === 1 ? 'client still needs' : 'clients still need'} to send a hair photo.`;
       nextBtn.textContent = 'See who';
-      nextBtn.onclick = () => setAdminTab('deposits');
+      nextBtn.onclick = () => setAdminTab('clients');
     } else if (pendingReviewsCount > 0) {
       nextText.textContent = `Moderate ${pendingReviewsCount} new client ${pendingReviewsCount === 1 ? 'review' : 'reviews'} waiting for approval.`;
       nextBtn.textContent = 'Open Reviews';
@@ -2687,7 +2537,7 @@ function renderAdminHome() {
   const authEl = $('#conn-auth-status');
   if (authEl) {
     authEl.className = 'status-pill ' + (isAdminVerified ? 'ok' : 'muted');
-    authEl.textContent = isAdminVerified ? (ogIdSession ? 'OG-ID live' : 'Working') : 'Sample preview';
+    authEl.textContent = isAdminVerified ? (ogIdSession ? 'OG-ID live' : 'Working') : 'Sign in required';
   }
 
   const payEl = $('#conn-payments-status');
@@ -2711,11 +2561,6 @@ function renderAdminHome() {
       : 'Hair-photo storage is not switched on yet. Clients can still share photos in My Account.';
   }
 
-  const pBadge = $('#admin-pending-badge');
-  if (pBadge) {
-    pBadge.textContent = String(pendingCount);
-    pBadge.hidden = pendingCount === 0;
-  }
   const rBadge = $('#admin-reviews-badge');
   if (rBadge) {
     rBadge.textContent = String(pendingReviewsCount);
@@ -2729,7 +2574,7 @@ function renderAdminHome() {
   }
 }
 
-/* ---------------- Admin Deposits & Client Consultation Photos ---------------- */
+/* ---------------- Admin Bookings & Client Consultation Photos ---------------- */
 async function allAdminRecords(table) {
   const rows = [];
   for (let start = 0; ; start += 500) {
@@ -2740,10 +2585,7 @@ async function allAdminRecords(table) {
   }
 }
 async function loadAdminBookings() {
-  const list = $('#admin-deposits-list');
-  const st = $('#admin-deposits-status');
   if (!sb || !session || !isAdminVerified) return;
-  if (st) st.textContent = 'Loading bookings…';
   try {
     const data = await allAdminRecords('bookings');
     bookingsList = data || [];
@@ -2754,19 +2596,10 @@ async function loadAdminBookings() {
       const tb = b.appointment_time ? new Date(b.appointment_time).getTime() : new Date(b.created_at).getTime();
       return a.status === 'pending_deposit' ? ta - tb : tb - ta;
     });
-    if (st) {
-      const pend = bookingsList.filter(b => b.status === 'pending_deposit').length;
-      st.textContent = bookingsList.length
-        ? `${pend} pending deposit · ${bookingsList.length - pend} confirmed`
-        : 'No bookings yet.';
-    }
-    renderDepositsList();
     renderAdminHome();
   } catch (err) {
     bookingsList = [];
-    overviewLoadState = 'Bookings unavailable. Refresh Deposits to retry; totals may be incomplete.';
-    if (st) st.textContent = 'Booking storage is not available yet.';
-    if (list) list.innerHTML = '<p>Client bookings and deposits will appear here when online booking storage is ready.</p>';
+    overviewLoadState = 'Bookings unavailable right now. Reload Studio Admin to retry; totals may be incomplete.';
     renderAdminHome();
   }
 }
@@ -2806,102 +2639,24 @@ async function loadAdminClientPhotos() {
   }
 }
 
-/* ---------------- Test Mode sample bookings ---------------- */
-function loadTestBookings() {
-  const saved = readJSON(TEST_BOOKINGS_KEY, null);
-  if (Array.isArray(saved) && saved.length) { testBookings = saved; return; }
-  testBookings = seedSampleBookings();
-  writeJSON(TEST_BOOKINGS_KEY, testBookings);
-}
-function saveTestBookings() { writeJSON(TEST_BOOKINGS_KEY, testBookings); }
-function resetTestBookings() {
-  try { localStorage.removeItem(TEST_BOOKINGS_KEY); } catch { /* ignore */ }
-  lastUndo = null;
-  loadTestBookings();
-}
 function getAllDepositRows() {
-  const real = isAdminVerified && !isTestMode() ? bookingsList : [];
-  const sample = isTestMode() ? testBookings : [];
-  return [...sample, ...real];
+  return isAdminVerified ? bookingsList : [];
 }
 function isUpcoming(row) {
   if (!row.appointment_time) return false;
   const t = new Date(row.appointment_time).getTime();
   return Number.isFinite(t) && t > Date.now() - 6 * 60 * 60 * 1000;
 }
-function sortDepositRows(rows) {
-  return rows.sort((a, b) => {
-    if (a.status !== b.status) return a.status === 'pending_deposit' ? -1 : 1;
-    const ta = a.appointment_time ? new Date(a.appointment_time).getTime() : new Date(a.created_at).getTime();
-    const tb = b.appointment_time ? new Date(b.appointment_time).getTime() : new Date(b.created_at).getTime();
-    return a.status === 'pending_deposit' ? ta - tb : tb - ta;
-  });
-}
-
-function showDepToast(text, undoFn) {
-  const t = $('#dep-toast');
-  if (!t) return;
-  t.innerHTML = `<span>${escapeHtml(text)}</span>`;
-  if (undoFn) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'btn-admin-ghost';
-    b.textContent = 'Undo';
-    b.onclick = () => { undoFn(); t.hidden = true; };
-    t.append(b);
-  }
-  t.hidden = false;
-  clearTimeout(showDepToast._t);
-  showDepToast._t = setTimeout(() => { t.hidden = true; }, 7000);
-}
-
-function reminderMailto(row) {
-  const first = String(row.client_name || '').split(' ')[0] || 'there';
-  const when = row.appointment_time ? formatDateTime(row.appointment_time) : 'your upcoming appointment';
-  const subject = `Quick photo before your ${row.service_name ? row.service_name.split(' · ')[0] : 'appointment'} 🎀`;
-  const body = `Hi ${first}!\n\nBefore ${when}, could you send me a quick photo of how your hair looks right now? ` +
-    `It helps me plan your time and products.\n\nYou can upload it in My Account: ${location.origin}/#account\n\nThank you!\nFaith · Loc'd In with Faith`;
-  return `mailto:${encodeURIComponent(row.client_email || '')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-}
 
 async function setDepositStatus(row, confirm) {
   const patch = confirm
-    ? { status: 'confirmed', confirmed_by: row.sample ? 'You (test)' : (session?.user?.email || 'admin'), confirmed_at: new Date().toISOString() }
+    ? { status: 'confirmed', confirmed_by: session?.user?.email || 'admin', confirmed_at: new Date().toISOString() }
     : { status: 'pending_deposit', confirmed_by: null, confirmed_at: null };
-  if (row.sample) {
-    const i = testBookings.findIndex(b => b.id === row.id);
-    if (i === -1) return false;
-    const prev = { status: testBookings[i].status, confirmed_by: testBookings[i].confirmed_by, confirmed_at: testBookings[i].confirmed_at };
-    testBookings[i] = { ...testBookings[i], ...patch };
-    saveTestBookings();
-    renderDepositsList();
-    renderAdminHome();
-    showDepToast(confirm ? `${row.client_name} moved to Confirmed.` : `${row.client_name} moved back to Pending.`, () => {
-      testBookings[i] = { ...testBookings[i], ...prev };
-      saveTestBookings();
-      renderDepositsList();
-      renderAdminHome();
-    });
-    return true;
-  }
   if (!sb || !session || !isAdminVerified) return false;
   const { error } = await sb.from('bookings').update(patch).eq('id', row.id);
   if (error) { alert('Could not update booking: ' + error.message); return false; }
   await loadAdminBookings();
   return true;
-}
-
-async function markHairReminded(row) {
-  const stamp = new Date().toISOString();
-  if (row.sample) {
-    const i = testBookings.findIndex(b => b.id === row.id);
-    if (i !== -1) { testBookings[i].hair_photo_reminded_at = stamp; saveTestBookings(); }
-    renderDepositsList();
-    return;
-  }
-  if (!sb || !session || !isAdminVerified) return;
-  const { error } = await sb.from('bookings').update({ hair_photo_reminded_at: stamp }).eq('id', row.id);
-  if (!error) await loadAdminBookings();
 }
 
 async function openHairPhotos(row) {
@@ -2920,7 +2675,6 @@ async function openHairPhotos(row) {
   const urls = [];
   for (const p of paths) {
     if (String(p).startsWith('data:image/')) { urls.push(p); continue; }
-    if (row.sample || String(p).startsWith('sample:')) { urls.push(sampleHairUrl(p)); continue; }
     if (!sb) continue;
     const { data } = await sb.storage.from('hair-photos').createSignedUrl(p, 300);
     if (data?.signedUrl) urls.push(data.signedUrl);
@@ -2928,7 +2682,7 @@ async function openHairPhotos(row) {
   if (!urls.length) { st.textContent = 'Could not load the hair photo.'; return; }
   const show = u => { img.src = u; img.hidden = false; };
   show(urls[0]);
-  st.textContent = `${row.client_name || row.client_email} · ${row.service_name} · ${urls.length} photo${urls.length === 1 ? '' : 's'}${row.sample ? ' · SAMPLE' : ''}`;
+  st.textContent = `${row.client_name || row.client_email} · ${row.service_name} · ${urls.length} photo${urls.length === 1 ? '' : 's'}`;
   if (gallery && urls.length > 1) {
     gallery.replaceChildren(...urls.map(u => {
       const b = document.createElement('button');
@@ -2940,133 +2694,8 @@ async function openHairPhotos(row) {
   }
 }
 
-function renderDepositsList() {
-  const list = $('#admin-deposits-list');
-  if (!list) return;
-  const testBar = $('#dep-test-bar');
-  if (testBar) testBar.hidden = !isTestMode();
-  const rows = sortDepositRows(getAllDepositRows().filter(b => depositFilter === 'all' ? true : b.status === depositFilter));
-  const st = $('#admin-deposits-status');
-  if (st && (isTestMode() || !isAdminVerified)) {
-    const all = getAllDepositRows();
-    const pend = all.filter(b => b.status === 'pending_deposit').length;
-    st.textContent = `${pend} pending deposit · ${all.length - pend} confirmed`;
-  }
-  if (!rows.length) {
-    list.innerHTML = `<p style="color:var(--muted)">No ${depositFilter === 'all' ? '' : depositFilter.replace('_', ' ') + ' '}bookings yet.</p>`;
-    return;
-  }
-  list.replaceChildren(...rows.map(row => {
-    const isConfirmed = row.status === 'confirmed';
-    const card = document.createElement('article');
-    card.className = 'dep-row ' + (isConfirmed ? 'confirmed' : 'pending') + (row.sample ? ' sample' : '');
-
-    const whenText = row.appointment_time
-      ? formatDateTime(row.appointment_time)
-      : (row.appointment_label || 'Appointment request');
-
-    const methodMap = {
-      apple_pay: 'Apple Pay',
-      google_pay: 'Google Pay',
-      cashapp_pay: 'Cash App Pay',
-      card: 'Card (Stripe)',
-      venmo: 'Venmo',
-      paypal: 'PayPal'
-    };
-    const sourceLabel = row.payment_method
-      ? `Universal Checkout (${methodMap[row.payment_method] || row.payment_method})`
-      : 'Site request';
-
-    card.innerHTML = `
-      <div class="dep-row-top">
-        <div class="dep-row-who">
-          <b>${escapeHtml(row.client_name || row.client_email)}${row.sample ? ' <span class="sample-pill">SAMPLE</span>' : ''}</b>
-          <span>${escapeHtml(row.client_email)}${row.client_phone ? ' · ' + escapeHtml(row.client_phone) : ''}</span>
-        </div>
-        <span class="status-pill ${isConfirmed ? 'ok' : 'warn'}">${isConfirmed ? 'Confirmed' : 'Pending deposit'}</span>
-      </div>
-      <div class="dep-row-meta">
-        <span><b>Service:</b> ${escapeHtml(row.service_name)}</span>
-        <span><b>Time:</b> ${escapeHtml(whenText)}</span>
-        <span><b>Deposit:</b> ${formatMoney(row.deposit_amount)}</span>
-        <span><b>Source:</b> ${escapeHtml(sourceLabel)}</span>
-      </div>
-      ${row.notes ? `<div class="dep-row-meta"><span><b>Client notes:</b> ${escapeHtml(row.notes)}</span></div>` : ''}
-      ${row.client_change_request ? `<div class="dep-row-meta"><span style="color:var(--pink-chrome)"><b>Reschedule/cancel note:</b> ${escapeHtml(row.client_change_request)}</span></div>` : ''}
-    `;
-
-    // Hair photo status (pre-appointment)
-    const hs = hairStatus(row);
-    if (hs) {
-      const hair = document.createElement('div');
-      hair.className = 'dep-hair ' + hs;
-      if (hs === 'received') {
-        hair.innerHTML = `<span class="status-pill ok">Hair photo received</span>`;
-        const vb = document.createElement('button');
-        vb.type = 'button';
-        vb.className = 'btn-admin-ghost';
-        vb.textContent = `View hair photo${row.hair_photo_paths.length > 1 ? 's (' + row.hair_photo_paths.length + ')' : ''}`;
-        vb.onclick = () => openHairPhotos(row);
-        hair.append(vb);
-      } else {
-        hair.innerHTML = `<span class="status-pill warn">Hair photo reminder needed</span>`;
-        if (row.hair_photo_reminded_at) {
-          const note = document.createElement('span');
-          note.className = 'dep-hair-note';
-          note.textContent = `Reminded ${formatDateTime(row.hair_photo_reminded_at)}`;
-          hair.append(note);
-        }
-        if (row.client_email && row.email_updates_opt_in === true && !row.sample) {
-          const mail = document.createElement('a');
-          mail.className = 'btn-admin-ghost';
-          mail.href = reminderMailto(row);
-          mail.textContent = 'Email reminder (draft)';
-          mail.title = 'Opens a ready-to-send email in your mail app. Nothing is sent automatically.';
-          hair.append(mail);
-        } else {
-          const note = document.createElement('span');
-          note.className = 'dep-hair-note';
-          note.textContent = 'Client did not opt in to email — they see the reminder in My Account.';
-          hair.append(note);
-        }
-        const mk = document.createElement('button');
-        mk.type = 'button';
-        mk.className = 'btn-admin-ghost';
-        mk.textContent = 'Mark reminded';
-        mk.onclick = () => markHairReminded(row);
-        hair.append(mk);
-      }
-      card.append(hair);
-    }
-
-    if (isConfirmed && (row.confirmed_by || row.confirmed_at)) {
-      const audit = document.createElement('div');
-      audit.className = 'dep-audit';
-      audit.textContent = `Marked paid by ${row.confirmed_by || 'admin'}${row.confirmed_at ? ' · ' + formatDateTime(row.confirmed_at) : ''}`;
-      card.append(audit);
-    }
-
-    const actions = document.createElement('div');
-    actions.className = 'dep-row-actions';
-
-    const toggleBtn = document.createElement('button');
-    toggleBtn.type = 'button';
-    toggleBtn.className = isConfirmed ? 'btn-admin-ghost' : 'btn-admin-primary';
-    toggleBtn.textContent = isConfirmed ? 'Undo' : 'Mark deposit paid';
-    toggleBtn.onclick = async () => {
-      toggleBtn.disabled = true;
-      const ok = await setDepositStatus(row, !isConfirmed);
-      if (!ok) toggleBtn.disabled = false;
-    };
-    actions.append(toggleBtn);
-    card.append(actions);
-    return card;
-  }));
-}
-
 /* ---------------- Admin Reviews Moderation ---------------- */
 async function loadAdminReviews() {
-  if (isTestMode()) { renderAdminReviewsList(); renderAdminHome(); return; }
   const list = $('#admin-reviews-list');
   const st = $('#admin-reviews-status');
   if (!sb || !session || !isAdminVerified || !list) return;
@@ -3091,23 +2720,9 @@ async function loadAdminReviews() {
   }
 }
 
-function sampleAdminReviews() {
-  return readJSON('faith_test_admin_reviews_v1', [{ id: 'sample-review-1', source: 'sample', status: 'pending', author_name: 'Jasmine Carter (SAMPLE)', rating: 5, comment: 'SAMPLE review for testing moderation only.', service_name: 'Retwist + Style', created_at: new Date().toISOString() }]);
-}
 function renderAdminReviewsList() {
   const list = $('#admin-reviews-list');
   if (!list) return;
-  if (isTestMode()) {
-    const reviews = sampleAdminReviews();
-    list.innerHTML = reviews.filter(r => reviewAdminFilter === 'all' || r.status === reviewAdminFilter).map(r => `<article class="dep-row"><b>${escapeHtml(r.author_name)}</b><p>${escapeHtml(r.comment)}</p><p>${escapeHtml(r.status)} · Test Mode only</p><button type="button" class="btn-admin-primary" data-sample-review="${escapeHtml(r.id)}">${r.status === 'pending' ? 'Approve sample review' : 'Return to pending'}</button></article>`).join('') || '<p>No matching sample reviews.</p>';
-    list.querySelectorAll('[data-sample-review]').forEach(b => b.onclick = () => {
-      const r = reviews.find(r => r.id === b.dataset.sampleReview);
-      r.status = r.status === 'pending' ? 'approved' : 'pending';
-      writeJSON('faith_test_admin_reviews_v1', reviews); renderAdminReviewsList(); renderAdminHome();
-    });
-    if ($('#admin-reviews-status')) $('#admin-reviews-status').textContent = 'Sample moderation · nothing is published to the live site.';
-    return;
-  }
   const rows = reviewsListAdmin.filter(r => reviewAdminFilter === 'all' ? true : r.status === reviewAdminFilter);
   if (!rows.length) {
     list.innerHTML = `<p style="color:var(--muted)">No ${reviewAdminFilter === 'all' ? '' : reviewAdminFilter + ' '}reviews.</p>`;
@@ -3277,12 +2892,8 @@ async function saveLogoChoice(logoObj, statusSel = '#dec-logo-status') {
   if (!ok) return false;
   const res = await saveSettingsRows([{ key: 'active_logo', value: logoObj.id }]);
   if (!res.ok) { if (st) st.textContent = 'Logo not published: ' + res.msg; return false; }
-  if (res.test) {
-    if (st) st.textContent = `“${logoObj.name}” selected · tab icon + phone icon updated (Test Mode, this browser).`;
-  } else {
-    if (st) st.textContent = `Published “${logoObj.name}” — the live site, browser-tab icon and phone icon now use it.`;
-    uploadBrandIcons(logoObj.id);
-  }
+  if (st) st.textContent = `Published “${logoObj.name}” — the live site, browser-tab icon and phone icon now use it.`;
+  uploadBrandIcons(logoObj.id);
   applyLogoAndPayHandles();
   renderAdminHome();
   return true;
@@ -3346,11 +2957,9 @@ function renderReadonlyDefaults() {
 }
 
 function hydrateDecisionForms() {
-  renderDecisionMode();
   selectedLogoId = settings.active_logo || localStorage.getItem('faith_logo_preview') || 'faith-studio-signature';
   $$('#admin-panel-settings input[type="radio"]').forEach(input => { input.checked = input.defaultChecked; });
   const logoAns = decisionAnswers.brand_logo || {};
-  if (logoAns.logo_id && isTestMode()) selectedLogoId = logoAns.logo_id;
   if ($('#dec-logo-note')) $('#dec-logo-note').value = logoAns.logo_note || '';
   if ($('#dec-logo-status')) $('#dec-logo-status').textContent = logoAns.logo_name ? `Saved: ${logoAns.logo_name}` : '';
   renderLogoPicker();
@@ -3370,23 +2979,6 @@ function hydrateDecisionForms() {
 
 async function saveDecisionRow(questionKey, payload, statusSelector) {
   const st = $(statusSelector);
-  if (isDecisionTestMode()) {
-    const next = { ...decisionAnswers, [questionKey]: payload };
-    try {
-      localStorage.setItem(TEST_DECISIONS_KEY, JSON.stringify(next));
-    } catch {
-      if (st) st.textContent = 'Test decision not saved: browser storage is unavailable.';
-      return false;
-    }
-    decisionAnswers = next;
-    if (st) st.textContent = 'Saved in this browser (test only).';
-    if ($('#admin-decisions-progress')) {
-      const prog = getDecisionsProgress();
-      $('#admin-decisions-progress').textContent = `${prog.done} / ${prog.total} answered`;
-    }
-    renderAdminHome();
-    return true;
-  }
   if (!sb || !session || !isAdminVerified) return false;
   const version = decisionLoadVersion;
   if (st) st.textContent = 'Saving…';
@@ -3400,7 +2992,7 @@ async function saveDecisionRow(questionKey, payload, statusSelector) {
     if (st) st.textContent = 'Not saved: ' + error.message;
     return false;
   }
-  if (version !== decisionLoadVersion || isDecisionTestMode()) return true;
+  if (version !== decisionLoadVersion) return true;
   decisionAnswers[questionKey] = payload;
   if (st) st.textContent = 'Saved!';
   const prog = getDecisionsProgress();
@@ -3411,24 +3003,15 @@ async function saveDecisionRow(questionKey, payload, statusSelector) {
 
 async function loadAdminDecisions() {
   const version = ++decisionLoadVersion;
-  if (isDecisionTestMode()) {
-    try {
-      const saved = JSON.parse(localStorage.getItem(TEST_DECISIONS_KEY) || '{}');
-      decisionAnswers = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
-    } catch { decisionAnswers = {}; }
-    hydrateDecisionForms();
-    renderAdminHome();
-    return;
-  }
   if (!sb || !session || !isAdminVerified) return;
   try {
     const { data, error } = await sb.from('decision_answers').select('question_key,answer');
-    if (version !== decisionLoadVersion || isDecisionTestMode()) return;
+    if (version !== decisionLoadVersion) return;
     if (error) throw error;
     decisionAnswers = {};
     (data || []).forEach(r => { decisionAnswers[r.question_key] = r.answer || {}; });
   } catch {
-    if (version !== decisionLoadVersion || isDecisionTestMode()) return;
+    if (version !== decisionLoadVersion) return;
     decisionAnswers = {};
   }
   hydrateDecisionForms();
@@ -3851,9 +3434,7 @@ function openPhotoEditor(slot, anchorEl) {
       lib.append(b);
     });
   }
-  $('#pe-status').textContent = isTestMode()
-    ? 'Test Mode: saving updates this browser only.'
-    : (canEditPhotosLive() ? 'Saving updates the live site right away.' : 'Sign in as studio admin to save live.');
+  $('#pe-status').textContent = canEditPhotosLive() ? 'Saving updates the live site right away.' : 'Sign in as studio admin to save live.';
   $('#pe-reset').hidden = !currentImages[slot];
   peLoad(currentImages[slot] || defaults[slot].src);
 
@@ -3933,15 +3514,7 @@ async function savePhotoEditor() {
   const st = $('#pe-status');
   const slot = pe.target;
   if (!pe.img || !slot) return;
-  if (isTestMode()) {
-    const c = renderCrop(900);
-    let url = '';
-    try { url = c.toDataURL('image/webp', 0.82); } catch { st.textContent = 'This photo can’t be edited in the browser (it comes from another site). Upload it instead.'; return; }
-    const imgs = readJSON(TEST_IMAGES_KEY, {});
-    imgs[slot] = url;
-    if (!writeJSON(TEST_IMAGES_KEY, imgs)) { st.textContent = 'Browser storage is full. Restore a few photos first.'; return; }
-    currentImages[slot] = url;
-  } else {
+  {
     if (!canEditPhotosLive()) { st.textContent = 'Sign in as studio admin to save live.'; return; }
     st.textContent = 'Saving photo to the live site…';
     const c = renderCrop(1400);
@@ -3960,20 +3533,13 @@ async function savePhotoEditor() {
   renderSlots();
   renderAdminHome();
   $('#photo-editor').close();
-  showPeToast(`${LABELS[slot] || slot} updated${isTestMode() ? ' (Test Mode)' : ''}.`);
+  showPeToast(`${LABELS[slot] || slot} updated.`);
 }
 
 async function resetPhotoSlot() {
   const slot = pe.target;
   const st = $('#pe-status');
-  if (isTestMode()) {
-    const imgs = readJSON(TEST_IMAGES_KEY, {});
-    delete imgs[slot];
-    writeJSON(TEST_IMAGES_KEY, imgs);
-    delete currentImages[slot];
-    // Reload live image (if any) under the test overlay
-    await loadPublic();
-  } else {
+  {
     if (!canEditPhotosLive()) { st.textContent = 'Sign in as studio admin to restore live photos.'; return; }
     st.textContent = 'Restoring original photo…';
     const { error } = await sb.from('site_images').delete().eq('slot', slot);
@@ -4038,7 +3604,7 @@ function wirePhotoEditor() {
 // "Edit photos right on the site": every photo gets a labeled badge; tap opens the editor where you tapped.
 let photoEditOnPage = false;
 function setPhotoEditOnPage(on) {
-  photoEditOnPage = !!on && (PREVIEW || isAdminVerified);
+  photoEditOnPage = !!on && isAdminVerified;
   try { sessionStorage.setItem('faith_pe_onpage', photoEditOnPage ? '1' : ''); } catch { /* ignore */ }
   document.body.classList.toggle('pe-onpage', photoEditOnPage);
   $$('.pe-badge').forEach(b => b.remove());
@@ -4069,9 +3635,6 @@ function wirePhotoEditOnPage() {
   }, true);
   $('#pe-onpage-done')?.addEventListener('click', () => { setPhotoEditOnPage(false); location.hash = '#admin?tab=photos'; });
   $('#pe-onpage-start')?.addEventListener('click', () => { setPhotoEditOnPage(true); location.hash = '#home'; });
-  let saved = '';
-  try { saved = sessionStorage.getItem('faith_pe_onpage') || ''; } catch { saved = ''; }
-  if (saved === '1' && PREVIEW) setPhotoEditOnPage(true);
 }
 
 /* ---------------- Admin Auth & Wiring ---------------- */
@@ -4170,10 +3733,7 @@ async function refreshAdminView() {
     const st = $('#signin-status');
     if (st) st.textContent = authCallbackError.message;
     authCallbackError = null;
-    adminWantsSignIn = true;
   }
-
-  if ($('#admin-back-to-sample')) $('#admin-back-to-sample').hidden = !PREVIEW;
 
   if (!ogIdSession) ogIdSession = loadOgIdSession();
   const activeAuth = session || ogIdSession;
@@ -4181,27 +3741,20 @@ async function refreshAdminView() {
   if (!activeAuth) {
     isAdminVerified = false;
     if (userBar) userBar.hidden = true;
+    if (signedEmail) signedEmail.textContent = '';
+    if ($('#admin-acct-label')) $('#admin-acct-label').textContent = 'Not signed in';
+    $('#admin-acct-btn')?.classList.remove('is-signed-in');
     if (notAdminBox) notAdminBox.hidden = true;
-    if (PREVIEW && !adminWantsSignIn) {
-      // One-click builder preview: full Studio Admin with sample data, nothing touches Supabase.
-      adminSampleMode = true;
-      if (gate) gate.hidden = true;
-      if (app) app.hidden = false;
-      renderAdminPanels();
-      await loadAdminDecisions();
-      return;
-    }
-    adminSampleMode = false;
     if (gate) gate.hidden = false;
     if (app) app.hidden = true;
-    renderDecisionMode();
     return;
   }
 
-  adminSampleMode = false;
   const activeEmail = activeAuth.user?.email || '';
   if (signedEmail) signedEmail.textContent = session ? (activeEmail || 'Signed in') : `${activeEmail || 'OG-ID'} (OG-ID)`;
   if (userBar) userBar.hidden = false;
+  if ($('#admin-acct-label')) $('#admin-acct-label').textContent = 'Signed in as';
+  $('#admin-acct-btn')?.classList.add('is-signed-in');
 
   // Verify studio admin privilege via is_studio_admin() (Supabase session) or OG-ID user + admin_email_allowed() (fail closed)
   let allowed = false;
@@ -4230,12 +3783,11 @@ async function refreshAdminView() {
     try {
       const check = await sb.from('site_settings').select('key,value');
       if (!check.error && Array.isArray(check.data)) {
-        if (!isTestMode()) settings = {};
+        settings = {};
         check.data.forEach(r => { settings[r.key] = r.value; });
         realSiteSchemaReady = settings.real_site_schema_ready === 'true';
         round5SchemaReady = settings.round5_repair_schema_ready === 'true';
-        applyTestOverlay();
-        applyRound6Settings();
+            applyRound6Settings();
       }
     } catch { /* keep public settings loaded earlier */ }
   }
@@ -4258,15 +3810,11 @@ async function refreshAdminView() {
 }
 
 function renderAdminPanels() {
-  if (isTestMode()) loadTestBookings();
-  renderDecisionMode();
   renderSlots();
   hydrateAdminSettingsForm();
   renderServicesEditor();
-  renderDepositsList();
   renderAdminHome();
-  if (isTestMode()) renderAdminReviewsList();
-  if (!isAdminVerified && !isTestMode()) {
+  if (!isAdminVerified) {
     const rl = $('#admin-reviews-list');
     if (rl) rl.innerHTML = '<p style="color:var(--muted)">Sign in as studio admin to moderate real client reviews. Your two verified reviews stay live on the site.</p>';
     const cp = $('#admin-client-photos-list');
@@ -4281,28 +3829,7 @@ async function ensureAdminBooted() {
   wirePhotoEditor();
   wireLogoLightbox();
   renderReadonlyDefaults();
-  renderDecisionMode();
-  if ($('#decision-save-live')) $('#decision-save-live').onchange = async e => {
-    if (!isAdminVerified) { e.target.checked = false; return; }
-    decisionLiveSave = e.target.checked;
-    decisionAnswers = {};
-    await loadPublic();
-    await refreshAdminView();
-  };
-  if ($('#reset-test-decisions')) $('#reset-test-decisions').onclick = async () => {
-    if (!isTestMode()) return;
-    [TEST_DECISIONS_KEY, TEST_SETTINGS_KEY, TEST_IMAGES_KEY, TEST_BOOKINGS_KEY, TEST_CLIENT_HAIR_KEY, 'faith_logo_preview', 'faith_test_admin_reviews_v1']
-      .forEach(k => { try { localStorage.removeItem(k); } catch { /* ignore */ } });
-    ++decisionLoadVersion;
-    decisionAnswers = {};
-    if ($('#hours-picker')) $('#hours-picker').dataset.touched = '';
-    hoursDraft = null;
-    await loadPublic();
-    await refreshAdminView();
-    $('#decision-mode-message').textContent = 'Test data reset — sample bookings restored and every test change cleared from this browser.';
-  };
-  $('#admin-sample-signin')?.addEventListener('click', () => { adminWantsSignIn = true; refreshAdminView(); });
-  $('#admin-back-to-sample')?.addEventListener('click', () => { adminWantsSignIn = false; refreshAdminView(); });
+  wireAccountMenu();
 
   $$('[data-admin-auth-mode]').forEach(btn => {
     btn.onclick = () => setAdminAuthMode(btn.dataset.adminAuthMode || 'link');
@@ -4313,23 +3840,6 @@ async function ensureAdminBooted() {
   });
   $$('[data-jump-tab]').forEach(btn => {
     btn.onclick = () => jumpToAdmin(btn.dataset.jumpTab, btn.dataset.jumpAnchor);
-  });
-
-  $$('.dep-filter-btn:not(.rev-filter-btn)').forEach(btn => {
-    btn.onclick = () => {
-      depositFilter = btn.dataset.depFilter || 'all';
-      $$('.dep-filter-btn:not(.rev-filter-btn)').forEach(b => b.classList.toggle('on', b === btn));
-      renderDepositsList();
-    };
-  });
-  if ($('#refresh-deposits')) {
-    $('#refresh-deposits').onclick = () => { loadAdminBookings(); loadAdminClientPhotos(); renderDepositsList(); };
-  }
-  $('#reset-test-bookings')?.addEventListener('click', () => {
-    resetTestBookings();
-    renderDepositsList();
-    renderAdminHome();
-    showDepToast('Sample bookings reset to the starting set.');
   });
 
   $$('.rev-filter-btn').forEach(btn => {
@@ -4473,11 +3983,6 @@ async function ensureAdminBooted() {
   $('#services-restore')?.addEventListener('click', async () => {
     const res = await saveSettingsRows([{ key: 'services_json', value: '' }]);
     if (res.ok) {
-      if (res.test) {
-        const cur = readJSON(TEST_SETTINGS_KEY, {});
-        delete cur.services_json;
-        writeJSON(TEST_SETTINGS_KEY, cur);
-      }
       delete settings.services_json;
       applyServiceOverrides();
       await loadPublic();
@@ -4778,7 +4283,7 @@ async function processAuthCallbackOnBoot() {
   } catch { session = null; }
 }
 
-/* ---------------- Sample client account + hair reminders (My Account) ---------------- */
+/* ---------------- Client hair reminders (My Account) ---------------- */
 function fileToDataUrl(file, maxW = 700) {
   return new Promise(resolve => {
     try {
@@ -4799,11 +4304,6 @@ function fileToDataUrl(file, maxW = 700) {
   });
 }
 
-function getSampleClientRows() {
-  loadTestBookings();
-  return [testBookings[1], testBookings[0]].filter(Boolean);
-}
-
 function renderClientHairReminder(rows) {
   const box = $('#client-hair-reminder');
   if (!box) return;
@@ -4821,141 +4321,43 @@ function renderClientHairReminder(rows) {
     <span>Your ${escapeHtml(String(target.service_name || 'appointment').split(' · ')[0])} on ${escapeHtml(formatDateTime(target.appointment_time))} still needs a “how my hair looks now” photo. Upload it on that booking below — it goes privately to Faith.</span>`;
 }
 
-/* ---------------- Builder bar (Charlotte-style view switcher) ---------------- */
+/* ---------------- Admin Account Circle (Public / Admin switch, Setup, Decisions, Sign out) ---------------- */
 let lastPublicHash = '#home';
-function currentDevView() {
-  const h = location.hash || '#home';
-  return h.startsWith('#admin') ? 'admin' : 'public';
-}
-function renderDevBar() {
-  if (!PREVIEW || IN_DEVFRAME || $('#devbar')) return;
-  const bar = document.createElement('div');
-  bar.id = 'devbar';
-  bar.className = 'devbar';
-  bar.setAttribute('role', 'toolbar');
-  bar.setAttribute('aria-label', 'Builder view switcher');
-  bar.innerHTML = `
-    <span class="devbar-label"><b>Builder</b><span class="devbar-test">Test Mode</span></span>
-    <div class="devbar-seg" role="group" aria-label="Switch view">
-      <button type="button" data-dev-view="public"><span class="lg">Public / Client View</span><span class="sm">Public</span></button>
-      <button type="button" data-dev-view="admin"><span class="lg">Studio Admin</span><span class="sm">Admin</span></button>
-      <button type="button" data-dev-view="setup">Setup &amp; Decisions</button>
-      <button type="button" data-dev-view="mobile" class="devbar-mobile-btn"><span class="lg">Mobile Preview (390px)</span><span class="sm">390px</span></button>
-    </div>
-    <button type="button" class="devbar-reset" id="devbar-reset-btn" title="Reset sample bookings and local test changes">Reset test data</button>
-    <button type="button" class="devbar-hide" aria-label="Hide test mode UI" title="Hide builder bar and test mode UI">×</button>
-  `;
-  document.body.prepend(bar);
-  new ResizeObserver(() => document.body.style.setProperty('--builder-height', bar.getBoundingClientRect().height + 'px')).observe(bar);
-  const pill = document.createElement('button');
-  pill.type = 'button';
-  pill.id = 'devbar-pill';
-  pill.className = 'devbar-pill';
-  pill.textContent = 'Builder';
-  pill.hidden = true;
-  document.body.append(pill);
-
-  const setCollapsed = c => {
-    bar.hidden = c;
-    pill.hidden = !c;
-    document.body.classList.toggle('has-devbar', !c);
-    document.body.classList.toggle('clean-preview', c);
-    if (c) document.body.style.setProperty('--builder-height', '0px');
-    else document.body.style.setProperty('--builder-height', Math.ceil(bar.getBoundingClientRect().height || 44) + 'px');
-    try { localStorage.setItem('faith_devbar_collapsed', c ? '1' : ''); } catch { /* ignore */ }
-    try { renderAdminOverview?.(); } catch { /* ignore */ }
-  };
-  let collapsed = /[?&]clean=1/.test(location.search);
-  if (!collapsed) { try { collapsed = localStorage.getItem('faith_devbar_collapsed') === '1'; } catch { collapsed = false; } }
-  setCollapsed(collapsed);
-  bar.querySelector('.devbar-hide').onclick = () => setCollapsed(true);
-  const rst = bar.querySelector('#devbar-reset-btn'); if (rst) rst.onclick = () => { const b = $('#reset-test-decisions'); if (b) b.click(); };
-  pill.onclick = () => setCollapsed(false);
-
-  bar.querySelectorAll('[data-dev-view]').forEach(b => {
-    b.onclick = () => {
-      const v = b.dataset.devView;
-      if (v === 'public') location.hash = lastPublicHash || '#home';
-      else if (v === 'admin' || v === 'setup') { adminWantsSignIn = false; location.hash = v === 'setup' ? '#admin?tab=settings' : '#admin?tab=home'; setAdminTab(v === 'setup' ? 'settings' : 'home'); }
-      else openMobilePreview();
-    };
-  });
-  syncDevBar();
-  renderDecisionMode();
-}
-function syncDevBar() {
+function syncAccountMenu() {
   const h = location.hash || '#home';
   if (!h.startsWith('#admin') && !/access_token=|error_code=/.test(h)) lastPublicHash = h;
-  const v = currentDevView() === 'admin' && currentAdminTab === 'settings' ? 'setup' : currentDevView();
-  $$('#devbar [data-dev-view]').forEach(b => b.classList.toggle('on', b.dataset.devView === v));
+  const view = h.startsWith('#admin') ? (currentAdminTab === 'settings' ? 'setup' : 'admin') : 'public';
+  $$('#admin-acct-menu [data-acct-view]').forEach(b => b.setAttribute('aria-current', String(b.dataset.acctView === view)));
 }
-
-function openMobilePreview() {
-  let ov = $('#devframe-overlay');
-  const startHash = location.hash || '#home';
-  if (!ov) {
-    ov = document.createElement('div');
-    ov.id = 'devframe-overlay';
-    ov.className = 'devframe-overlay';
-    ov.setAttribute('role', 'dialog');
-    ov.setAttribute('aria-modal', 'true');
-    ov.setAttribute('aria-label', 'Mobile preview at 390 pixels wide');
-    ov.innerHTML = `
-      <div class="devframe-top">
-        <b>Mobile preview · 390 × 844</b>
-        <div class="devbar-seg" role="group" aria-label="Preview view">
-          <button type="button" data-frame-view="#home">Public</button>
-          <button type="button" data-frame-view="#book">Booking</button>
-          <button type="button" data-frame-view="#account">My Account</button>
-          <button type="button" data-frame-view="#admin">Studio Admin</button>
-        </div>
-        <button type="button" class="devframe-close">Close</button>
-      </div>
-      <div class="devframe-stage"><div class="devframe-phone"><iframe title="Mobile preview of the site at 390px" width="390" height="844"></iframe></div></div>
-    `;
-    document.body.append(ov);
-    const frame = ov.querySelector('iframe');
-    ov.querySelectorAll('[data-frame-view]').forEach(b => {
-      b.onclick = () => {
-        ov.querySelectorAll('[data-frame-view]').forEach(x => x.classList.toggle('on', x === b));
-        frame.src = `${location.pathname}?devframe=1${b.dataset.frameView}`;
-      };
-    });
-    ov.querySelector('.devframe-close').onclick = () => { ov.hidden = true; document.body.classList.remove('devframe-open'); syncDevBar(); };
-    ov.addEventListener('keydown', e => { if (e.key === 'Escape') ov.querySelector('.devframe-close').click(); });
-    const fit = () => {
-      const phone = ov.querySelector('.devframe-phone');
-      const avail = window.innerHeight - 96;
-      const s = Math.min(1, avail / 860, (window.innerWidth - 24) / 406);
-      phone.style.transform = `scale(${s.toFixed(3)})`;
-      phone.parentElement.style.height = `${Math.round(860 * s)}px`;
-    };
-    window.addEventListener('resize', fit);
-    ov._fit = fit;
-  }
-  const frame = ov.querySelector('iframe');
-  const base = startHash.startsWith('#admin') ? '#admin' : startHash.split('?')[0];
-  frame.src = `${location.pathname}?devframe=1${base}`;
-  ov.querySelectorAll('[data-frame-view]').forEach(x => x.classList.toggle('on', x.dataset.frameView === base));
-  ov.hidden = false;
-  document.body.classList.add('devframe-open');
-  ov._fit();
-  ov.querySelector('.devframe-close').focus();
-  $$('#devbar [data-dev-view]').forEach(b => b.classList.toggle('on', b.dataset.devView === 'mobile'));
+function setAccountMenuOpen(open) {
+  const btn = $('#admin-acct-btn'), menu = $('#admin-acct-menu');
+  if (!btn || !menu) return;
+  menu.hidden = !open;
+  btn.setAttribute('aria-expanded', String(open));
 }
-
-// Keep other open tabs (public + admin) in step with Test Mode logo/settings changes.
-window.addEventListener('storage', e => {
-  if (!PREVIEW || !isTestMode()) return;
-  if ([TEST_SETTINGS_KEY, TEST_IMAGES_KEY, 'faith_logo_preview'].includes(e.key)) {
-    loadPublic().then(() => { if (location.hash.startsWith('#admin')) refreshAdminView(); });
-  }
-});
+function wireAccountMenu() {
+  const btn = $('#admin-acct-btn'), menu = $('#admin-acct-menu');
+  if (!btn || !menu || btn.dataset.wired) return;
+  btn.dataset.wired = '1';
+  btn.addEventListener('click', e => { e.stopPropagation(); setAccountMenuOpen(menu.hidden); });
+  document.addEventListener('click', e => { if (!menu.hidden && !e.target.closest('.admin-acct')) setAccountMenuOpen(false); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !menu.hidden) { setAccountMenuOpen(false); btn.focus(); } });
+  menu.addEventListener('click', e => {
+    const item = e.target.closest('[data-acct-view]');
+    if (!item) return;
+    setAccountMenuOpen(false);
+    const v = item.dataset.acctView;
+    if (v === 'public') { location.hash = lastPublicHash.startsWith('#admin') ? '#home' : lastPublicHash; return; }
+    if (v === 'admin') { location.hash = '#admin?tab=home'; setAdminTab('home'); return; }
+    if (v === 'setup') { location.hash = '#admin?tab=settings'; setAdminTab('settings'); return; }
+    if (v === 'decisions') { location.hash = '#admin?tab=decisions'; jumpToAdmin('settings', 'admin-decisions-progress'); }
+  });
+}
 
 /* ---------------- Route Listener ---------------- */
 async function syncRouteState() {
   const hash = location.hash || '#home';
-  syncDevBar();
+  syncAccountMenu();
   if (hash.startsWith('#book')) {
     renderBookingScreen();
   }
@@ -4970,25 +4372,24 @@ async function syncRouteState() {
     await ensureAdminBooted();
     if (tab) setAdminTab(tab);
     await refreshAdminView();
-    if (adminSampleMode || isAdminVerified) fitLogosIn($('#admin-logo-picker') || document.body);
+    if (isAdminVerified) fitLogosIn($('#admin-logo-picker') || document.body);
   }
 }
 
 async function loadAdminProfiles() {
-  if (!sb || !session || !isAdminVerified || isTestMode()) return;
+  if (!sb || !session || !isAdminVerified) return;
   try { clientProfilesAdmin = await allAdminRecords('client_profiles'); }
   catch { clientProfilesAdmin = []; overviewLoadState += ' · Client profiles unavailable; showing booking contacts.'; }
   renderAdminHome();
 }
 
-dashboard = mountStudioDashboard({ preview: PREVIEW, setTab: setAdminTab,
+dashboard = mountStudioDashboard({ setTab: setAdminTab,
   hours: getHoursWindow,
   approve: async row => { const ok = await setDepositStatus(row, true); renderAdminHome(); return ok; },
   hair: openHairPhotos,
   thumbnail: async (row, kind, path) => {
     if (kind !== 'hair') return '';
-    if (row.sample) return sampleHairUrl(path);
-    if (!sb || !session || !isAdminVerified || isTestMode()) return '';
+    if (!sb || !session || !isAdminVerified) return '';
     const { data } = await sb.storage.from('hair-photos').createSignedUrl(path, 300);
     return data?.signedUrl || '';
   },
@@ -5002,7 +4403,6 @@ dashboard = mountStudioDashboard({ preview: PREVIEW, setTab: setAdminTab,
 $$('.admin-tab').forEach(btn => {
   btn.onclick = () => setAdminTab(btn.dataset.adminTab);
 });
-renderDevBar();
 wireBookingInteractions();
 wireHairStep();
 wireReviewSubmission();

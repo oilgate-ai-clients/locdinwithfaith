@@ -1,5 +1,5 @@
-import { studioOverview } from './studio-overview.js?v=r21-20261216';
-import { mountAdminCalendar } from './admin-calendar.js?v=r21-20261216';
+import { studioOverview } from './studio-overview.js?v=r22-20261216';
+import { mountAdminCalendar } from './admin-calendar.js?v=r22-20261216';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(n);
@@ -123,7 +123,7 @@ export function mountStudioDashboard(api) {
 
   home.after(calendarPanel, analyticsPanel, clientsPanel, settings);
   homeTab.insertAdjacentHTML('afterend', '<button type="button" class="admin-tab" data-admin-tab="calendar">Calendar</button>');
-  for (const key of ['home', 'calendar', 'deposits', 'clients', 'services', 'photos', 'reviews', 'analytics', 'settings']) {
+  for (const key of ['home', 'calendar', 'clients', 'services', 'photos', 'reviews', 'analytics', 'settings']) {
     const tBtn = nav.querySelector(`[data-admin-tab="${key}"]`);
     if (tBtn) nav.append(tBtn);
   }
@@ -161,8 +161,6 @@ export function mountStudioDashboard(api) {
     });
   });
 
-  const publicLink = root.querySelector('.admin-topbar-right > a[href="#home"]');
-  if (publicLink) publicLink.hidden = api.preview;
   let state, metrics, selected, rangeDays = 'all';
   const filterByRange = rows => rangeDays === 'all' ? rows : rows.filter(r => new Date(r.appointment_time).getTime() >= Date.now() - Number(rangeDays) * 86400000);
 
@@ -236,7 +234,7 @@ export function mountStudioDashboard(api) {
     if (action === 'range') { rangeDays = b.dataset.id; renderOverview(); return; }
     if (action === 'client') { selected = b.dataset.id; renderClients(); return; }
     if (action === 'setup') { api.setTab('settings'); return; }
-    if (['settings', 'deposits', 'reviews', 'clients', 'analytics', 'services'].includes(action)) { api.setTab(action); return; }
+    if (['settings', 'reviews', 'clients', 'analytics', 'services'].includes(action)) { api.setTab(action); return; }
     const r = state?.rows.find(r => r.id === b.dataset.id); if (!r) return;
     if (action === 'hair') api.hair(r);
     if (action === 'approve') { b.disabled = true; try { await api.approve(r); } finally { b.disabled = false; } }

@@ -45,12 +45,6 @@
   white-space: nowrap;
 }
 
-.up-mode-pill.is-test {
-  background: #FFF7E0;
-  border-color: #E6CF7A;
-  color: #4A3F00;
-}
-
 .up-mode-pill.is-warn {
   background: rgba(255, 107, 181, .16);
   border-color: var(--pink-border, rgba(255, 134, 196, .44));
@@ -215,3 +209,8 @@
     transition: none;
   }
 }
+
+/* Compact checkout density (2026-12-16) */
+.up-faith-shell { gap: 10px; padding: 16px; }
+.up-method-grid { gap: 6px; }
+@media (max-width: 600px) { .up-faith-shell { padding: 14px; } }
