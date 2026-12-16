@@ -1,8 +1,9 @@
-import { studioOverview } from './studio-overview.js?v=r18-20261207';
+import { studioOverview } from './studio-overview.js?v=r21-20261216';
+import { mountAdminCalendar } from './admin-calendar.js?v=r21-20261216';
 
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
-const money = n => new Intl.NumberFormat('en-US', { style:'currency', currency:'USD', maximumFractionDigits:0 }).format(n);
-const date = r => r?.appointment_time ? new Date(r.appointment_time).toLocaleString('en-US', { timeZone:'America/Phoenix', month:'short', day:'numeric', hour:'numeric', minute:'2-digit' }) : 'No upcoming booking';
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = n => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(n);
+const date = r => r?.appointment_time ? new Date(r.appointment_time).toLocaleString('en-US', { timeZone: 'America/Phoenix', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'No upcoming booking';
 const button = (label, action, id = '') => `<button type="button" class="btn-admin-ghost" data-action="${action}" data-id="${esc(id)}">${label}</button>`;
 
 function buildTrendSvg(rows, priceFn, now = Date.now()) {
@@ -46,36 +47,122 @@ function ringSvg(pct, label, sub) {
   return `<div class="ring-card"><svg viewBox="0 0 84 84" class="ring-svg" aria-label="${esc(label)} ${safe}%"><circle cx="42" cy="42" r="${r}" class="ring-track"/><circle cx="42" cy="42" r="${r}" class="ring-fill" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${(C * (1 - safe / 100)).toFixed(1)}" transform="rotate(-90 42 42)"/><text x="42" y="46" text-anchor="middle" class="ring-num">${safe}%</text></svg><div><b>${esc(label)}</b><small>${esc(sub)}</small></div></div>`;
 }
 
-import { mountAdminCalendar } from './admin-calendar.js?v=r18-20261207';
-
 export function mountStudioDashboard(api) {
   const root = document.querySelector('#admin'), home = root.querySelector('#admin-panel-home'), setup = root.querySelector('#admin-panel-setup');
   const toast = document.querySelector('#dep-toast'); if (toast) root.append(toast);
-  const moved = document.createElement('div'); moved.className = 'setup-overview';
-  while (home.firstChild) moved.append(home.firstChild); setup.prepend(moved);
+
+  // Move onboarding checklist & connections status inside Settings so Overview stays clean,
+  // and merge all editable Settings cards directly into #admin-panel-settings.
+  const moved = document.createElement('div');
+  moved.className = 'setup-overview';
+  while (home.firstChild) moved.append(home.firstChild);
+
   const nav = root.querySelector('#admin-tabs');
-  const homeTab = nav.querySelector('[data-admin-tab="home"]'); homeTab.textContent = 'Overview'; homeTab.insertAdjacentHTML('afterend', '<button type="button" class="admin-tab" data-admin-tab="analytics">Analytics</button>');
+  const homeTab = nav.querySelector('[data-admin-tab="home"]');
+  homeTab.textContent = 'Overview';
+  homeTab.insertAdjacentHTML('afterend', '<button type="button" class="admin-tab" data-admin-tab="analytics">Analytics</button>');
+
   const settingsTab = nav.querySelector('[data-admin-tab="setup"]');
-  settingsTab.dataset.adminTab = 'settings'; settingsTab.textContent = 'Settings';
+  settingsTab.dataset.adminTab = 'settings';
+  settingsTab.textContent = 'Settings';
   settingsTab.insertAdjacentHTML('beforebegin', '<button type="button" class="admin-tab" data-admin-tab="clients">Clients</button>');
-  const settings = document.createElement('div'); settings.id = 'admin-panel-settings'; settings.className = 'admin-panel';
-  settings.innerHTML = `<div class="admin-card"><h2>Studio settings</h2><p>Manage your calendar, logo, hours, deposits and studio decisions.</p>${button('Studio Setup &amp; Decisions', 'setup')}</div>`;
-  const clientsPanel = document.createElement('div'); clientsPanel.id = 'admin-panel-clients'; clientsPanel.className = 'admin-panel';
+
+  // Populate #admin-panel-settings directly (removing the blank stub and retiring #admin-panel-setup)
+  const settings = document.createElement('div');
+  settings.id = 'admin-panel-settings';
+  settings.className = 'admin-panel';
+
+  const appearanceCard = document.createElement('div');
+  appearanceCard.className = 'admin-card settings-nav-card';
+  appearanceCard.id = 'setup-appearance';
+  appearanceCard.innerHTML = `
+    <div class="dep-filter-bar">
+      <div>
+        <h2>Studio Settings</h2>
+        <p>Edit business hours, services &amp; deposits, Stripe &amp; Universal Payments, notifications, logo, and theme in one place.</p>
+      </div>
+      <span class="status-pill ok" id="admin-theme-badge">Light mode</span>
+    </div>
+    <div class="settings-jump-bar" role="navigation" aria-label="Settings sections">
+      <button type="button" class="range-pill" data-settings-jump="setup-appearance">Appearance</button>
+      <button type="button" class="range-pill" data-settings-jump="setup-pay">Payments &amp; Stripe</button>
+      <button type="button" class="range-pill" data-settings-jump="setup-hours">Business Hours</button>
+      <button type="button" class="range-pill" data-settings-jump="setup-services-quick">Services &amp; Deposits</button>
+      <button type="button" class="range-pill" data-settings-jump="setup-notifications">Notifications &amp; Hair</button>
+      <button type="button" class="range-pill" data-settings-jump="setup-logo">Brand Logo</button>
+      <button type="button" class="range-pill" data-settings-jump="setup-calendar">Booking Controls</button>
+    </div>
+    <div class="appearance-toggle-row">
+      <div>
+        <b>Studio Admin Dark Mode</b>
+        <small>Toggle Studio Admin between clean light mode and high-contrast obsidian dark mode. Saved on this device.</small>
+      </div>
+      <button type="button" id="admin-theme" class="btn-admin-ghost" aria-pressed="false">Switch to Dark Mode</button>
+    </div>
+  `;
+  settings.append(appearanceCard);
+
+  if (setup) {
+    while (setup.firstChild) settings.append(setup.firstChild);
+    setup.remove();
+  }
+  settings.append(moved);
+
+  const clientsPanel = document.createElement('div');
+  clientsPanel.id = 'admin-panel-clients';
+  clientsPanel.className = 'admin-panel';
   clientsPanel.innerHTML = `<div class="admin-card"><div class="overview-heading"><div><small>CLIENT RELATIONSHIPS</small><h2>Your clients</h2></div><span id="crm-count"></span></div><div class="crm-tools"><label>Search clients<input type="search" id="crm-search" placeholder="Name, email or phone"></label><label>Show<select id="crm-filter"><option value="all">All clients</option><option value="upcoming">Upcoming appointment</option><option value="pending">Pending deposit</option><option value="hair">Needs hair photo</option><option value="repeat">Repeat clients</option></select></label></div><p id="crm-status" role="status"></p><div class="crm-layout"><div id="crm-list"></div><div id="crm-detail" aria-live="polite"></div></div></div>`;
-  const analyticsPanel = document.createElement('div'); analyticsPanel.id = 'admin-panel-analytics'; analyticsPanel.className = 'admin-panel';
-  home.after(analyticsPanel, clientsPanel, settings);
-  const calendarPanel = document.createElement('div'); calendarPanel.id = 'admin-panel-calendar'; calendarPanel.className = 'admin-panel';
-  home.after(calendarPanel);
+
+  const analyticsPanel = document.createElement('div');
+  analyticsPanel.id = 'admin-panel-analytics';
+  analyticsPanel.className = 'admin-panel';
+
+  const calendarPanel = document.createElement('div');
+  calendarPanel.id = 'admin-panel-calendar';
+  calendarPanel.className = 'admin-panel';
+
+  home.after(calendarPanel, analyticsPanel, clientsPanel, settings);
   homeTab.insertAdjacentHTML('afterend', '<button type="button" class="admin-tab" data-admin-tab="calendar">Calendar</button>');
-  for (const key of ['home','calendar','deposits','clients','services','photos','reviews','analytics','settings']) nav.append(nav.querySelector(`[data-admin-tab="${key}"]`));
+  for (const key of ['home', 'calendar', 'deposits', 'clients', 'services', 'photos', 'reviews', 'analytics', 'settings']) {
+    const tBtn = nav.querySelector(`[data-admin-tab="${key}"]`);
+    if (tBtn) nav.append(tBtn);
+  }
   const calendar = mountAdminCalendar(calendarPanel, api);
-  const theme = document.createElement('button'); theme.type = 'button'; theme.id = 'admin-theme'; theme.className = 'btn-admin-ghost';
-  const applyTheme = value => { root.dataset.theme = value; theme.textContent = value === 'dark' ? 'Light mode' : 'Dark mode'; theme.setAttribute('aria-pressed', String(value === 'dark')); };
-  let saved = 'light'; try { saved = localStorage.getItem('faith_admin_theme') || 'light'; } catch {}
+
+  // Dark mode toggle lives STRICTLY inside #admin-panel-settings (never in header or floating bar)
+  const theme = settings.querySelector('#admin-theme');
+  const themeBadge = settings.querySelector('#admin-theme-badge');
+  const applyTheme = value => {
+    const dark = value === 'dark';
+    root.dataset.theme = dark ? 'dark' : 'light';
+    if (theme) {
+      theme.textContent = dark ? 'Switch to Light Mode' : 'Switch to Dark Mode';
+      theme.setAttribute('aria-pressed', String(dark));
+    }
+    if (themeBadge) {
+      themeBadge.textContent = dark ? 'Dark mode' : 'Light mode';
+    }
+  };
+  let saved = 'light';
+  try { saved = localStorage.getItem('faith_admin_theme') || 'light'; } catch {}
   applyTheme(saved === 'dark' ? 'dark' : 'light');
-  theme.onclick = () => { const next = root.dataset.theme === 'dark' ? 'light' : 'dark'; applyTheme(next); try { localStorage.setItem('faith_admin_theme', next); } catch {} };
-  root.querySelector('.admin-topbar-right').prepend(theme);
-  const publicLink = root.querySelector('.admin-topbar-right > a[href="#home"]'); if (publicLink) publicLink.hidden = api.preview;
+  if (theme) {
+    theme.onclick = () => {
+      const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+      applyTheme(next);
+      try { localStorage.setItem('faith_admin_theme', next); } catch {}
+    };
+  }
+
+  settings.querySelectorAll('[data-settings-jump]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const target = document.getElementById(btn.dataset.settingsJump);
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  });
+
+  const publicLink = root.querySelector('.admin-topbar-right > a[href="#home"]');
+  if (publicLink) publicLink.hidden = api.preview;
   let state, metrics, selected, rangeDays = 'all';
   const filterByRange = rows => rangeDays === 'all' ? rows : rows.filter(r => new Date(r.appointment_time).getTime() >= Date.now() - Number(rangeDays) * 86400000);
 
@@ -87,14 +174,19 @@ export function mountStudioDashboard(api) {
     root.querySelector('#crm-status').textContent = `${clients.length} matching clients · ${state.status}`;
     root.querySelector('#crm-list').innerHTML = clients.length ? clients.map(c => `<button type="button" class="crm-row ${selected === c.key ? 'selected' : ''}" data-action="client" data-id="${esc(c.key)}"><span><b>${esc(c.name)}</b><small>${esc(c.email || c.phone || 'No contact details')}</small><small>${esc(date(c.next))}</small></span><span class="crm-row-meta">${c.visits} visits<small>${c.rows.some(r => r.status === 'pending_deposit') ? 'Deposit pending' : 'No pending deposit'}</small><small>${c.next ? c.next.hair_photo_paths?.length ? 'Hair photo received' : 'Hair photo needed' : 'No upcoming photo needed'}</small></span></button>`).join('') : '<p class="overview-empty">No clients match. Clear search or choose All clients.</p>';
     const client = metrics.clients.find(c => c.key === selected), detail = root.querySelector('#crm-detail');
-    detail.innerHTML = client ? `<h3>${esc(client.name)}</h3><p>${esc(client.email)}<br>${esc(client.phone)}</p><h4>Booking history · ${client.rows.length}</h4>${client.rows.length ? client.rows.map(r => `<article class="crm-history"><b>${esc(r.service_name)}</b><p>${esc(date(r))} · ${esc(r.status.replaceAll('_', ' '))}</p><p>Deposit ${money(Number(r.deposit_amount) || 0)} · ${r.hair_photo_paths?.length ? 'Hair photo received' : 'Hair photo not received'}</p><div class="overview-actions">${r.proof_path ? button('Deposit proof', 'proof', r.id) : ''}${r.hair_photo_paths?.length ? button('Hair photo', 'hair', r.id) : ''}${r.status === 'pending_deposit' ? button('Mark deposit paid', 'approve', r.id) : ''}${button('Draft reminder', 'reminder', r.id)}</div><div class="crm-thumbnails" data-thumbnails="${esc(r.id)}"></div></article>`).join('') : '<p>No bookings yet.</p>'}` : '<p class="overview-empty">Select a client to inspect bookings, deposit proofs and hair photos.</p>';
+    detail.innerHTML = client ? `<h3>${esc(client.name)}</h3><p>${esc(client.email)}<br>${esc(client.phone)}</p><h4>Booking history · ${client.rows.length}</h4>${client.rows.length ? client.rows.map(r => `<article class="crm-history"><b>${esc(r.service_name)}</b><p>${esc(date(r))} · ${esc(r.status.replaceAll('_', ' '))}</p><p>Deposit ${money(Number(r.deposit_amount) || 0)} · ${r.hair_photo_paths?.length ? 'Hair photo received' : 'Hair photo not received'}</p><div class="overview-actions">${r.hair_photo_paths?.length ? button('Hair photo', 'hair', r.id) : ''}${r.status === 'pending_deposit' ? button('Mark deposit paid', 'approve', r.id) : ''}${button('Draft reminder', 'reminder', r.id)}</div><div class="crm-thumbnails" data-thumbnails="${esc(r.id)}"></div></article>`).join('') : '<p>No bookings yet.</p>'}` : '<p class="overview-empty">Select a client to inspect bookings, payment status, and hair photos.</p>';
     if (client) client.rows.forEach(async r => {
       const target = [...detail.querySelectorAll('[data-thumbnails]')].find(el => el.dataset.thumbnails === r.id);
-      for (const [kind, path] of [['proof', r.proof_path], ['hair', r.hair_photo_paths?.[0]]]) {
-        if (!path) continue; const url = await api.thumbnail(r, kind, path); if (!url || !target?.isConnected) continue;
-        const b = document.createElement('button'); b.type = 'button'; b.dataset.action = kind; b.dataset.id = r.id;
-        b.innerHTML = `<img src="${esc(url)}" alt="${kind === 'proof' ? 'Deposit proof' : 'Hair photo'} thumbnail">`; target.append(b);
-      }
+      const path = r.hair_photo_paths?.[0];
+      if (!path) return;
+      const url = await api.thumbnail(r, 'hair', path);
+      if (!url || !target?.isConnected) return;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.action = 'hair';
+      b.dataset.id = r.id;
+      b.innerHTML = `<img src="${esc(url)}" alt="Hair photo thumbnail">`;
+      target.append(b);
     });
   }
 
@@ -107,16 +199,16 @@ export function mountStudioDashboard(api) {
     const pendingReviews = state.reviews.filter(r => r.status === 'pending');
     const metric = (l, v, n, h = false) => `<article class="overview-metric ${h ? 'hero-metric' : ''}"><small>${l}</small><strong>${v}</strong><span>${n}</span></article>`;
     const nextFive = [...m.upcoming].sort((a, b) => new Date(a.appointment_time) - new Date(b.appointment_time)).slice(0, 5);
-    const monthFormat = new Intl.DateTimeFormat('en-CA', { timeZone:'America/Phoenix',year:'numeric',month:'2-digit' });
+    const monthFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Phoenix', year: 'numeric', month: '2-digit' });
     const month = monthFormat.format(new Date());
     const monthly = m.paid.filter(r => r.appointment_time && monthFormat.format(new Date(r.appointment_time)) === month);
     const pricedMonthly = monthly.map(r => r.estimated_total ?? api.servicePrice(r.service_name)).filter(p => p !== null && Number.isFinite(Number(p)));
-    const monthlyRevenue = pricedMonthly.reduce((n,p) => n + Number(p), 0);
+    const monthlyRevenue = pricedMonthly.reduce((n, p) => n + Number(p), 0);
 
     home.innerHTML = `<div class="overview-heading"><div><small>DAILY OPERATIONS</small><h1>Studio Overview</h1><p>${esc(state.status)}</p></div><div class="overview-actions">${button('Open Analytics', 'analytics')}${button('View Clients', 'clients')}</div></div>
-      <div class="overview-metrics" aria-live="polite">${metric('Upcoming Bookings', m.upcoming.length, `${m.ready} of ${m.upcoming.length} hair photos ready`, true)}${metric('Est. Monthly Revenue', money(monthlyRevenue), `${monthly.length} confirmed · avg ticket ${money(pricedMonthly.length ? monthlyRevenue / pricedMonthly.length : 0)}${monthly.length > pricedMonthly.length ? ' · ' + (monthly.length - pricedMonthly.length) + ' consult totals pending' : ''}`)}${metric('Pending Deposits', money(m.outstanding), `${m.pending.length} awaiting confirmation`)}${metric('Deposits Collected', money(m.collected), `${m.paid.length} paid bookings`)}${metric('Repeat Client Rate', `${m.clients.length ? Math.round(m.repeat / m.clients.length * 100) : 0}%`, `${m.repeat} returning · ${m.clients.length} total clients`)}${metric('Studio Rating', m.rating === null ? '—' : `${m.rating.toFixed(1)} ★`, `${m.ratingCount} published reviews`)}</div>
-      <div class="overview-grid"><section class="admin-card"><h2>Upcoming schedule</h2><p>Next confirmed &amp; pending appointments</p>${nextFive.length ? nextFive.map(r => `<article class="queue-row"><div><b>${esc(r.client_name)} · ${esc(r.service_name)}</b><small>${esc(date(r))} · ${r.status === 'pending_deposit' ? 'Pending deposit' : 'Confirmed'} · ${r.hair_photo_paths?.length ? 'Hair photo ready' : 'Needs hair photo'}</small></div><div class="overview-actions">${r.proof_path ? button('Proof', 'proof', r.id) : ''}${r.status === 'pending_deposit' ? button('Mark paid', 'approve', r.id) : ''}</div></article>`).join('') : '<p class="overview-empty">No upcoming appointments yet.</p>'}</section>
-      <section class="admin-card"><h2>Action queue</h2><p>Pending deposits &amp; reviews needing your OK</p><div class="deposit-pipeline" aria-label="${m.paid.length} paid and ${m.pending.length} pending"><span style="width:${confirmPct}%"></span></div><div class="pipeline-legend"><b>Paid ${m.paid.length} · ${money(m.collected)}</b><span>Pending ${m.pending.length} · ${money(m.outstanding)}</span></div>${m.pending.map(r => `<article class="queue-row"><div><b>${esc(r.client_name)}</b><small>${money(Number(r.deposit_amount)||0)} deposit · ${esc(date(r))}</small></div><div class="overview-actions">${r.proof_path ? button('View proof', 'proof', r.id) : ''}${button('Mark deposit paid', 'approve', r.id)}</div></article>`).join('') || '<p class="overview-empty">All deposits are up to date.</p>'}<div class="queue-row"><div><b>${pendingReviews.length} pending reviews</b><small>Review before publishing</small></div>${button('Open reviews', 'reviews')}</div><div class="overview-actions" style="margin-top:12px">${button('All deposits', 'deposits')}${button('Full Analytics', 'analytics')}</div></section></div>`;
+      <div class="overview-metrics" aria-live="polite">${metric('Upcoming Bookings', m.upcoming.length, `${m.ready} of ${m.upcoming.length} hair photos ready`, true)}${metric('Est. Monthly Revenue', money(monthlyRevenue), `${monthly.length} confirmed · avg ticket ${money(pricedMonthly.length ? monthlyRevenue / pricedMonthly.length : 0)}${monthly.length > pricedMonthly.length ? ' · ' + (monthly.length - pricedMonthly.length) + ' consult totals pending' : ''}`)}${metric('Pending Deposits', money(m.outstanding), `${m.pending.length} awaiting payment`)}${metric('Deposits Collected', money(m.collected), `${m.paid.length} paid bookings`)}${metric('Repeat Client Rate', `${m.clients.length ? Math.round(m.repeat / m.clients.length * 100) : 0}%`, `${m.repeat} returning · ${m.clients.length} total clients`)}${metric('Studio Rating', m.rating === null ? '—' : `${m.rating.toFixed(1)} ★`, `${m.ratingCount} published reviews`)}</div>
+      <div class="overview-grid"><section class="admin-card"><h2>Upcoming schedule</h2><p>Next confirmed &amp; pending appointments</p>${nextFive.length ? nextFive.map(r => `<article class="queue-row"><div><b>${esc(r.client_name)} · ${esc(r.service_name)}</b><small>${esc(date(r))} · ${r.status === 'pending_deposit' ? 'Pending deposit' : 'Confirmed'} · ${r.hair_photo_paths?.length ? 'Hair photo ready' : 'Needs hair photo'}</small></div><div class="overview-actions">${r.hair_photo_paths?.length ? button('Hair photo', 'hair', r.id) : ''}${r.status === 'pending_deposit' ? button('Mark paid', 'approve', r.id) : ''}</div></article>`).join('') : '<p class="overview-empty">No upcoming appointments yet.</p>'}</section>
+      <section class="admin-card"><h2>Action queue</h2><p>Pending deposits &amp; reviews needing your OK</p><div class="deposit-pipeline" aria-label="${m.paid.length} paid and ${m.pending.length} pending"><span style="width:${confirmPct}%"></span></div><div class="pipeline-legend"><b>Paid ${m.paid.length} · ${money(m.collected)}</b><span>Pending ${m.pending.length} · ${money(m.outstanding)}</span></div>${m.pending.map(r => `<article class="queue-row"><div><b>${esc(r.client_name)}</b><small>${money(Number(r.deposit_amount) || 0)} deposit · ${esc(date(r))}</small></div><div class="overview-actions">${r.hair_photo_paths?.length ? button('Hair photo', 'hair', r.id) : ''}${button('Mark deposit paid', 'approve', r.id)}</div></article>`).join('') || '<p class="overview-empty">All deposits are up to date.</p>'}<div class="queue-row"><div><b>${pendingReviews.length} pending reviews</b><small>Review before publishing</small></div>${button('Open reviews', 'reviews')}</div><div class="overview-actions" style="margin-top:12px">${button('All deposits', 'deposits')}${button('Full Analytics', 'analytics')}</div></section></div>`;
 
     const scopedRows = filterByRange(state.rows), am = studioOverview(scopedRows, state.profiles, state.reviews);
     const estRevenue = am.paid.reduce((sum, r) => sum + (Number(api.servicePrice(r.service_name)) || Number(r.deposit_amount) || 70), 0);
@@ -129,7 +221,7 @@ export function mountStudioDashboard(api) {
     const maxSvc = Math.max(1, ...am.services.map(s => s.count)), totSvc = Math.max(1, am.services.reduce((n, s) => n + s.count, 0));
     const rangeBtn = (val, label) => `<button type="button" class="range-pill ${String(rangeDays) === String(val) ? 'on' : ''}" data-action="range" data-id="${val}">${label}</button>`;
 
-    analyticsPanel.innerHTML = `<div class="overview-heading"><div><small>PERFORMANCE &amp; REVENUE</small><h1>Studio Analytics</h1><p>Real-time revenue estimates, booking pace, deposit conversion, and client retention</p></div><div class="range-bar" role="group" aria-label="Analytics timeframe">${rangeBtn('7','7D')}${rangeBtn('30','30D')}${rangeBtn('90','90D')}${rangeBtn('all','All time')}</div></div>
+    analyticsPanel.innerHTML = `<div class="overview-heading"><div><small>PERFORMANCE &amp; REVENUE</small><h1>Studio Analytics</h1><p>Real-time revenue estimates, booking pace, deposit conversion, and client retention</p></div><div class="range-bar" role="group" aria-label="Analytics timeframe">${rangeBtn('7', '7D')}${rangeBtn('30', '30D')}${rangeBtn('90', '90D')}${rangeBtn('all', 'All time')}</div></div>
       <div class="overview-metrics" aria-live="polite">${metric('Est. studio revenue', money(estRevenue), `${am.paid.length} confirmed · avg ${money(avgTicket)}/visit`, true)}${metric('Deposits collected', money(am.collected), `${am.paid.length} paid · ${Math.round(amConfirmPct)}% confirmed`)}${metric('Pending deposits', money(am.outstanding), `${am.pending.length} awaiting confirmation`)}${metric('Busiest booking day', weekday.peakDay, `${scopedRows.filter(r => r.status !== 'cancelled').length} bookings in window`)}${metric('Repeat client rate', `${Math.round(amRepeatPct)}%`, `${am.repeat} of ${am.clients.length} clients returned 2+ times`)}${metric('Avg rating & hair prep', am.rating === null ? '—' : `${am.rating.toFixed(1)} ★`, `${am.ratingCount} reviews · ${Math.round(amHairPct)}% hair ready`)}</div>
       <div class="overview-grid analytics-charts"><section class="admin-card chart-card"><div class="chart-head"><div><h2>Revenue trend</h2><p>Estimated studio earnings across the last 6 weeks</p></div><span class="chart-chip">${money(estRevenue)} total</span></div>${trendSvg}</section><section class="admin-card chart-card"><div class="chart-head"><div><h2>Busiest days</h2><p>Bookings by day of week (helps dial in studio hours)</p></div><span class="chart-chip">Peak: ${weekday.peakDay}</span></div>${weekday.svg}</section></div>
       <section class="admin-card rings-card"><div class="chart-head"><div><h2>Studio health &amp; conversion</h2><p>Operational rates across deposits, hair prep, and repeat clients</p></div></div><div class="rings-grid">${ringSvg(amConfirmPct, 'Deposit confirmation', `${am.paid.length} of ${amActive} active paid`)}${ringSvg(amHairPct, 'Hair photo readiness', `${am.ready} of ${am.upcoming.length} upcoming received`)}${ringSvg(amRepeatPct, 'Repeat client rate', `${am.repeat} of ${am.clients.length} returned 2+ times`)}</div></section>
@@ -143,13 +235,13 @@ export function mountStudioDashboard(api) {
     const action = b.dataset.action;
     if (action === 'range') { rangeDays = b.dataset.id; renderOverview(); return; }
     if (action === 'client') { selected = b.dataset.id; renderClients(); return; }
-    if (['setup','deposits','reviews','clients','analytics'].includes(action)) { api.setTab(action); return; }
+    if (action === 'setup') { api.setTab('settings'); return; }
+    if (['settings', 'deposits', 'reviews', 'clients', 'analytics', 'services'].includes(action)) { api.setTab(action); return; }
     const r = state?.rows.find(r => r.id === b.dataset.id); if (!r) return;
-    if (action === 'proof') api.proof(r);
     if (action === 'hair') api.hair(r);
     if (action === 'approve') { b.disabled = true; try { await api.approve(r); } finally { b.disabled = false; } }
     if (action === 'reminder') {
-      const text = `Hi ${r.client_name || 'there'}, a reminder about your ${r.service_name} appointment on ${date(r)}. ${r.status === 'pending_deposit' ? 'Please send your deposit proof.' : 'Your booking is confirmed.'} ${r.hair_photo_paths?.length ? '' : 'Please upload a current hair photo in My Account.'}`;
+      const text = `Hi ${r.client_name || 'there'}, a reminder about your ${r.service_name} appointment on ${date(r)}. ${r.status === 'pending_deposit' ? 'Please complete your deposit online to confirm your spot.' : 'Your booking is confirmed.'} ${r.hair_photo_paths?.length ? '' : 'Please upload a current hair photo in My Account.'}`;
       const box = document.createElement('p'); box.className = 'reminder-draft'; box.textContent = `Draft only — nothing sent: ${text}`;
       b.closest('.crm-history').querySelector('.reminder-draft')?.remove(); b.closest('.crm-history').append(box);
     }

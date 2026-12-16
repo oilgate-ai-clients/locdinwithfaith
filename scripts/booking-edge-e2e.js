@@ -8,7 +8,7 @@ async page => {
   await page.locator('[data-admin-tab="home"]').click();
   await page.locator('#admin-panel-home .overview-metric').first().waitFor();
   await page.locator('[data-admin-tab="settings"]').click();
-  await page.getByRole('button',{name:'Studio Setup & Decisions',exact:true}).click();
+  await page.locator('[data-settings-jump="setup-pay"]').click();
   await page.locator('#set-stripe-20').fill('https://example.com/not-stripe');
   await page.locator('#deposit-settings-form button[type="submit"]').click();
   check((await page.locator('#deposit-settings-status').innerText()).includes('buy.stripe.com'), 'Stripe rejects non-Stripe checkout URLs');
@@ -55,7 +55,7 @@ async page => {
   await page.locator('[data-admin-tab="calendar"]').click();
   if(!(await page.locator('[data-booking="sample-0001"]').count())) await page.locator('#admin-panel-calendar [data-month="1"]').click();
   await page.locator('[data-booking="sample-0001"]').first().click();
-  check(await page.locator('[data-detail="proof"]').count()===1 && await page.locator('[data-detail="hair"]').count()===1,'Calendar details expose deposit proof and hair photo actions');
+  check(await page.locator('[data-detail="proof"]').count()===0 && await page.locator('[data-detail="hair"]').count()===1,'Calendar details keep hair photo action and remove deposit proof');
   await page.locator('[data-detail="approve"]').click();
   check(await page.evaluate(()=>JSON.parse(localStorage.getItem('faith_test_bookings_v2')).find(r=>r.id==='sample-0001').status)==='confirmed','One-click calendar Mark deposit paid confirms sample booking');
   check(writes.length===0,'Edge checks caused zero Supabase writes');

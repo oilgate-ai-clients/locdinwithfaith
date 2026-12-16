@@ -1,4 +1,4 @@
-// Loc'd In with Faith — 24 flyer-inspired switchable brand logos (all CSS-token styled, Cormorant + DM Sans + vector calligraphy only).
+// Loc'd In with Faith — Upgraded Nano Banana 3 studio signature + 24 switchable brand logos.
 (function () {
   const SPARK = '<svg class="fl-ic fl-spark" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 1.5c.8 6.4 3.1 8.7 9.5 9.5-6.4.8-8.7 3.1-9.5 9.5-.8-6.4-3.1-8.7-9.5-9.5 6.4-.8 8.7-3.1 9.5-9.5z"/></svg>';
   const HEART = '<svg class="fl-ic fl-heart" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M12 20.2C7.2 16.4 3.5 13 3.5 8.8A4.6 4.6 0 0 1 8 4.2c1.8 0 3.2 1 4 2.4.8-1.4 2.2-2.4 4-2.4a4.6 4.6 0 0 1 4.5 4.6c0 4.2-3.7 7.6-8.5 11.4z"/></svg>';
@@ -12,8 +12,15 @@
 
   const wordmarkDefs = [
     {
+      id: 'faith-studio-signature',
+      name: 'Faith Studio Signature (Default)',
+      group: 'Nano Banana 3 Signature',
+      note: 'Upgraded studio signature lockup keeping Faith’s editorial serif, glossy bubblegum calligraphy, sparkle & bow.',
+      render: () => `<span class="fl-logo fl-v-signature-img"><img class="fl-brand-img fl-brand-img-dark" src="assets/brand/logo-faith-dark.webp?v=r21-20261216" alt="Loc'd In with Faith" decoding="async"><img class="fl-brand-img fl-brand-img-light" src="assets/brand/logo-faith-light.webp?v=r21-20261216" alt="Loc'd In with Faith" decoding="async"></span>`
+    },
+    {
       id: 'flyer-chrome-pink',
-      name: 'Flyer Chrome Pink (Default)',
+      name: 'Flyer Chrome Pink',
       group: 'Flyer Chrome & Script',
       note: 'Inspired directly by her black + glossy pink reattachment flyer.',
       render: () => `<span class="fl-logo fl-v-chrome"><span class="fl-deco">${SPARK}</span><span class="fl-stack"><span class="fl-main fl-chrome-text">LOC'D IN</span><span class="fl-subline"><span class="fl-script">${SCRIPT_WITH_FAITH}</span><span class="fl-deco-sm">${HEART}</span></span></span></span>`
@@ -198,8 +205,8 @@
   }
 
   function getActiveId() {
-    const picked = window.FAITH_ACTIVE_LOGO || localStorage.getItem('faith_logo_preview') || 'flyer-chrome-pink';
-    return wordmarkDefs.some(d => d.id === picked) ? picked : 'flyer-chrome-pink';
+    const picked = window.FAITH_ACTIVE_LOGO || localStorage.getItem('faith_logo_preview') || 'faith-studio-signature';
+    return wordmarkDefs.some(d => d.id === picked) ? picked : 'faith-studio-signature';
   }
 
   function renderHtml(id) {

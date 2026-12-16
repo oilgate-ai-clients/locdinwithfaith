@@ -1,0 +1,217 @@
+/* Oilgate Universal Online Payments — Loc'd In with Faith Theme */
+.up-faith-shell {
+  display: grid;
+  gap: 14px;
+  padding: 20px;
+  border-radius: var(--r-md, 14px);
+  background: var(--char, #1D151B);
+  border: 1px solid var(--pink-border, rgba(255, 134, 196, .44));
+  color: var(--cream, #FFF5F9);
+}
+
+.up-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+
+.up-faith-title {
+  margin: 0;
+  font-family: var(--serif, Georgia, serif);
+  font-size: clamp(20px, 2.8vw, 24px);
+  font-weight: 700;
+  color: var(--cream, #FFF5F9);
+}
+
+.up-faith-sub {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--muted, rgba(255, 245, 249, .78));
+}
+
+.up-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border: 1px solid var(--line2, rgba(255, 227, 238, .3));
+  white-space: nowrap;
+}
+
+.up-mode-pill.is-test {
+  background: #FFF7E0;
+  border-color: #E6CF7A;
+  color: #4A3F00;
+}
+
+.up-mode-pill.is-warn {
+  background: rgba(255, 107, 181, .16);
+  border-color: var(--pink-border, rgba(255, 134, 196, .44));
+  color: var(--pink-chrome, #FF9ECE);
+}
+
+.up-mode-pill.is-live {
+  background: var(--success-bg, rgba(42, 140, 86, .16));
+  border-color: var(--success, #2A8C56);
+  color: var(--success-text, #9FE0B6);
+}
+
+.up-method-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.up-method-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 68px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: #FFFFFF;
+  border: 2px solid rgba(255, 245, 249, .24);
+  color: #140E12;
+  cursor: pointer;
+  transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
+}
+
+.up-method-btn:hover {
+  border-color: var(--pink-bright, #FF86C4);
+  transform: translateY(-1px);
+}
+
+.up-method-btn:focus-visible {
+  outline: 2px solid var(--pink, #FF6BB5);
+  outline-offset: 2px;
+}
+
+.up-method-btn.is-active,
+.up-method-btn[aria-pressed="true"] {
+  border-color: var(--pink, #FF6BB5);
+  box-shadow: 0 0 0 3px rgba(255, 107, 181, .35);
+}
+
+.up-method-btn svg {
+  height: 22px;
+  width: auto;
+  display: block;
+}
+
+.up-method-card-marks {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.up-method-card-marks svg {
+  height: 16px;
+  width: auto;
+}
+
+.up-method-card-label {
+  font-family: var(--sans, system-ui, sans-serif);
+  font-size: 13px;
+  font-weight: 700;
+  color: #140E12;
+}
+
+.up-method-hint {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--ink, #130E12);
+  border: 1px solid var(--line, rgba(255, 227, 238, .16));
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--cream, #FFF5F9);
+}
+
+.up-express-wrap[hidden],
+.up-payment-element[hidden],
+.up-paypal-slot[hidden] {
+  display: none !important;
+}
+
+.up-express-wrap.is-highlighted,
+.up-paypal-slot.is-highlighted,
+.up-payment-element.is-highlighted {
+  padding: 12px;
+  border-radius: 10px;
+  border: 1.5px solid var(--pink, #FF6BB5);
+  background: var(--ink, #130E12);
+}
+
+.up-preview-box {
+  padding: 16px;
+  border-radius: 10px;
+  background: var(--ink, #130E12);
+  border: 1px solid var(--line2, rgba(255, 227, 238, .3));
+  display: grid;
+  gap: 10px;
+}
+
+.up-preview-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--cream, #FFF5F9);
+}
+
+.up-preview-copy {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--muted, rgba(255, 245, 249, .78));
+}
+
+.up-submit-btn {
+  width: 100%;
+  min-height: 46px;
+  justify-content: center;
+}
+
+.up-summary-note {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  color: var(--muted, rgba(255, 245, 249, .78));
+}
+
+.up-form-msg {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.up-form-msg.is-error {
+  color: var(--danger-light, #FF8F8F);
+}
+
+.up-form-msg.is-success {
+  color: var(--success-text, #9FE0B6);
+}
+
+.up-policy-bullets {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 5px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted, rgba(255, 245, 249, .78));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .up-method-btn {
+    transition: none;
+  }
+}

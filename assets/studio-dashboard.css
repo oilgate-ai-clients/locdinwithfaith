@@ -84,3 +84,28 @@ body.has-devbar{padding-top:var(--builder-height,52px)!important}body.has-devbar
 .svc-bar-top span{color:var(--muted);font-variant-numeric:tabular-nums;text-align:right}
 .svc-bar-track{height:10px;border-radius:999px;background:var(--surface-cream-10);overflow:hidden;border:1px solid var(--line)}
 .svc-bar-track span{display:block;height:100%;border-radius:999px;background:var(--pink)}
+
+/* Settings tab controls, Appearance row, Dictation mic, Stripe onboarding, OG-ID gate */
+.settings-jump-bar{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+.appearance-toggle-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;padding:14px 16px;border-radius:10px;background:var(--surface-cream-05);border:1.5px solid var(--line)}
+.appearance-toggle-row b{display:block;font-size:15px;color:var(--cream)}
+.appearance-toggle-row small{display:block;font-size:13px;color:var(--muted);margin-top:3px}
+.stripe-onboard-box{display:grid;gap:12px;padding:16px;border-radius:10px;background:var(--surface-cream-05);border:1.5px solid var(--pink-border)}
+.stripe-onboard-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+.stripe-onboard-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.wallet-toggle-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px}
+.wallet-chip{display:flex;align-items:center;gap:8px;min-height:44px;padding:8px 12px;border-radius:8px;border:1px solid var(--line2);background:var(--char);color:var(--cream);font-size:13.5px;font-weight:600;cursor:pointer}
+.wallet-chip input{width:18px;height:18px;accent-color:var(--pink)}
+.dictation-row{display:flex;gap:8px;align-items:stretch}
+.dictation-row input{flex:1 1 auto;min-width:0}
+.dictation-mic-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:0 14px;min-width:44px;min-height:44px;flex:0 0 auto;font-weight:700;font-size:13px;white-space:nowrap}
+.dictation-mic-btn svg{width:18px;height:18px;flex:none}
+.dictation-mic-btn.is-listening{background:var(--pink)!important;color:var(--pink-btn-text)!important;border-color:var(--pink)!important;box-shadow:0 0 0 4px rgba(255,107,181,.28)}
+.dictation-status{margin:6px 0 0;font-size:12.5px;font-weight:600;color:var(--pink);min-height:18px}
+.ogid-btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:48px;padding:0 18px;font-size:15px;font-weight:700}
+.ogid-btn svg{width:18px;height:18px;flex:none}
+.ogid-links-row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;font-size:13px;margin:4px 0}
+.ogid-helper-link{color:var(--pink);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+#admin-panel-settings{display:grid;gap:20px}
+#admin-panel-settings:not(.on){display:none}
+@media(max-width:600px){.dictation-row{flex-direction:column}.dictation-mic-btn{width:100%}}

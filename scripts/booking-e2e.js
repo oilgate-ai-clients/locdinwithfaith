@@ -8,7 +8,7 @@ async page => {
     if (r.url().includes('.supabase.co/') && ['POST','PATCH','PUT','DELETE'].includes(r.method()) && !r.url().includes('/rpc/booking_busy_intervals')) writes.push(`${r.method()} ${r.url().split('.supabase.co')[1].split('?')[0]}`);
   });
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
-  const output = `C:/Users/vtae4/.oilgate/jobs/faith-booking-calendar-20261130/${environment}-${width}`;
+  const output = `C:/Users/vtae4/.gemini/antigravity-cli/brain/887662e6-707c-4d1f-8153-eca02ba8c26e/scratch/e2e-${environment}-${width}`;
   await page.goto(origin + '/#admin');
   await page.evaluate(() => {
     localStorage.removeItem('faith_test_bookings_v2');
@@ -31,8 +31,13 @@ async page => {
   await booking.click();
   check(await page.locator('#calendar-booking-detail').innerText() !== '', '5: calendar booking opens client details');
   await page.screenshot({path:output+'-calendar-light.png',fullPage:true});
+  check(await page.locator('.admin-topbar #admin-theme').count() === 0, '5: no dark mode toggle in header/topbar');
+  await page.locator('[data-admin-tab="settings"]').click();
+  check(await page.locator('#admin-panel-settings #admin-theme').isVisible(), '5: dark mode toggle lives inside Settings');
   await page.locator('#admin-theme').click();
   check(await page.locator('#admin').getAttribute('data-theme') === 'dark', '5: Dark mode');
+  await page.screenshot({path:output+'-settings-dark.png',fullPage:true});
+  await page.locator('[data-admin-tab="calendar"]').click();
   await page.screenshot({path:output+'-calendar-dark.png',fullPage:true});
   await page.locator('[data-admin-tab="home"]').click();
   await page.screenshot({path:output+'-overview-dark.png',fullPage:true});
@@ -72,7 +77,12 @@ async page => {
   await page.locator('#deposit-proof-step').waitFor({state:'visible'});
   check((await page.locator('#deposit-proof-step').innerText()).includes('slot is NOT confirmed until deposit is paid'), '4: clear Pending Deposit status');
   check(await page.locator('#stripe-preview-open').isVisible(), '4: Card / Apple Pay preview option visible');
-  check((await page.locator('#deposit-proof-step').innerText()).includes('Cash App / Venmo / Zelle'), '4: manual payment and proof options visible');
+  check(await page.locator('#universal-deposit-checkout').isVisible(), '4: Universal Payments checkout mounted');
+  for (const method of ['card', 'apple-pay', 'google-pay', 'cashapp', 'venmo', 'paypal']) {
+    check(await page.locator(`#universal-deposit-checkout [data-method="${method}"]`).count() === 1, `4: payment method ${method} rendered`);
+  }
+  const proofStepText = await page.locator('#deposit-proof-step').innerText();
+  check(await page.locator('#proof-file-input').count() === 0 && !/View Proof|Deposit proof/i.test(proofStepText), '4: zero deposit proof upload UI');
   check(await page.evaluate(() => JSON.parse(localStorage.getItem('faith_test_bookings_v2'))[0].status) === 'pending_deposit', '4: saved booking remains pending_deposit');
   await page.locator('#stripe-preview-open').click();
   check(await page.locator('#stripe-preview-dialog').isVisible(), '4: checkout preview opens without processing payment');

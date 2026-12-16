@@ -1,0 +1,27 @@
+{
+  "enabled": true,
+  "mode": "setup_required",
+  "brandName": "Loc'd In with Faith",
+  "currency": "usd",
+  "stripePublishableKey": "",
+  "paymentIntentEndpoint": "",
+  "returnUrl": "https://locdinwithfaith.oilgateai.com/#book",
+  "applePayDomainVerified": false,
+  "stripeOnboardingUrl": "https://dashboard.stripe.com/register",
+  "wallets": {
+    "cards": true,
+    "applePay": true,
+    "googlePay": true,
+    "cashAppPay": true,
+    "paypal": true,
+    "venmo": true
+  },
+  "paypalVenmo": {
+    "enabled": true,
+    "clientId": "",
+    "fundingSources": [
+      "paypal",
+      "venmo"
+    ]
+  }
+}

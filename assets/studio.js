@@ -1,21 +1,22 @@
-// Loc'd In with Faith — Real First-Party Studio Engine (Round 5 Repair)
+// Loc'd In with Faith — Real First-Party Studio Engine
 // Handles:
-//   - First-party booking requests + private deposit proof uploads (plus optional Cal.com inline embed)
-//   - Bulletproof Supabase auth callbacks (/admin/ & /?auth_target=account + implicit double-hash repair)
-//   - Owner-scoped Customer Account (#account): appointments, profile, notification consent, client_photos, optional password
-//   - Verified reviews + moderated first-party review submission (no fabricated quotes or ratings)
-//   - Gallery Lookbook modal + Studio Admin (Home, Deposits, Services, Photos, Reviews, Setup)
-// Round 6 (UX overhaul): builder bar, Test Mode sample data, KLAS-grade onboarding, logo lightbox,
-// logo-driven favicons, slot-aware photo editor, hours picker, services editor, pre-appointment hair photos.
+//   - 100% Self-Contained First-Party Booking + Oilgate Universal Payments + Private Hair Photos
+//   - Unified OG-ID Admin Login + Supabase Auth Callbacks
+//   - Owner-scoped Customer Account (#account): appointments, profile, notification consent, hair photos
+//   - Verified reviews + Studio Admin (Overview, Calendar, Deposits, Clients, Services, Photos, Reviews, Analytics, Settings)
 
-import { seedSampleBookings, sampleProofUrl, sampleHairUrl } from './studio-fixtures.js?v=r18-20261207';
-import { mountStudioDashboard } from './studio-dashboard.js?v=r18-20261207';
-import { phoenixDate, phoenixISO, openSlots, groupSlotsByPeriod, formatSelectedDay, calendarMarkup, shiftMonth, durationMinutes } from './booking-calendar.js?v=r18-20261207';
+import { seedSampleBookings, sampleHairUrl } from './studio-fixtures.js?v=r21-20261216';
+import { mountStudioDashboard } from './studio-dashboard.js?v=r21-20261216';
+import { phoenixDate, phoenixISO, openSlots, groupSlotsByPeriod, formatSelectedDay, calendarMarkup, shiftMonth, durationMinutes } from './booking-calendar.js?v=r21-20261216';
+import { mountFaithUniversalPayments } from '../payments/universal-payments.js?v=r21-20261216';
+import { isValidStripePublishableKey, isValidStripePaymentLink, isValidHttpsEndpoint } from '../payments/payments-core.js?v=r21-20261216';
 
-const MAX_PROOF_BYTES = 10 * 1024 * 1024; // 10 MB
 const MAX_CLIENT_PHOTO_BYTES = 10 * 1024 * 1024;
 const AUTH_STORAGE_KEY = 'faith-studio-auth';
 const LOCAL_BOOKINGS_CACHE_PREFIX = 'faith_client_bookings_';
+const OGID_SUPABASE_URL = 'https://qapbcjvcslablonfpuyd.supabase.co';
+const OGID_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFhcGJjanZjc2xhYmxvbmZwdXlkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYxNTAyNDIsImV4cCI6MjExMTcyNjI0Mn0.JStGdcXfiqTfa0hmxblTsRut-oS5k_9g8gCl8SxKAYc';
+const OGID_STORAGE_KEY = 'faith_ogid_admin_session_v1';
 
 const SERVICES = {
   retwist: {
@@ -175,8 +176,8 @@ const VERIFIED_IMPORTED_REVIEWS = [
 
 const READONLY_DEFAULTS = [
   { title: 'Hero & About verse', value: 'Keep Isaiah 43:1 (“I have called thee by thy name; thou art mine.”)' },
-  { title: 'Admin & client sign-in', value: 'Free email sign-in link + optional password · Phone/SMS stays OFF' },
-  { title: 'Deposits & payment handles', value: 'Manual confirmation + client payment screenshot proof (Cash App, Venmo, Zelle, etc.)' },
+  { title: 'Admin & client sign-in', value: 'Unified OG-ID (id.oilgateai.com) + email sign-in link backup' },
+  { title: 'Universal Payments', value: 'Stripe + Card, Apple Pay, Google Pay, Cash App Pay, Venmo & PayPal (no manual deposit proofs)' },
   { title: 'Studio address privacy', value: 'Public site shows “Central Phoenix” only; exact address sent after confirmation' },
   { title: 'Cancellation policy', value: 'Deposits refundable with 24+ hours notice; late cancel/no-show forfeits deposit' },
   { title: 'Mobile visits & travel fees', value: 'Available as its own booking type (+$20 under 30 min / +$35 over 30 min)' },
@@ -236,7 +237,7 @@ const isTestMode = isDecisionTestMode;
 
 function renderDecisionMode() {
   const test = isTestMode();
-  const sample = adminSampleMode && !session;
+  const sample = adminSampleMode && !session && !ogIdSession?.user;
   if ($('#decision-mode-banner')) $('#decision-mode-banner').hidden = !PREVIEW;
   if ($('#decision-mode-message')) {
     $('#decision-mode-message').textContent = sample
@@ -294,6 +295,9 @@ async function saveSettingsRows(rows) {
     if (!writeJSON(TEST_SETTINGS_KEY, cur)) return { ok: false, test: true, msg: 'Browser storage is unavailable.' };
     return { ok: true, test: true };
   }
+  if (ogIdSession && !session) {
+    return { ok: false, test: false, msg: 'Signed in with OG-ID preview. Open Legacy Email / Password Sign-In once on this device to authorize live database writes.' };
+  }
   if (!sb || !session || !isAdminVerified) return { ok: false, test: false, msg: 'Sign in as studio admin to save to the live site.' };
   const { error } = await sb.from('site_settings').upsert(rows);
   if (error) return { ok: false, test: false, msg: error.message };
@@ -315,16 +319,14 @@ let publicReviews = [...VERIFIED_IMPORTED_REVIEWS];
 let depositFilter = 'all';
 let reviewAdminFilter = 'all';
 let selectedService = 'retwist';
-let selectedLogoId = localStorage.getItem('faith_logo_preview') || 'flyer-chrome-pink';
+let selectedLogoId = localStorage.getItem('faith_logo_preview') || 'faith-studio-signature';
 let activeBooking = null; // { id, name, email, phone, service, timeLabel, depositAmount, savedToDb }
 let sb = null;
 let session = null;
+let ogIdSession = null;
 let isAdminVerified = false;
 let realSiteSchemaReady = false;
 let round5SchemaReady = false;
-let calScriptPromise = null;
-let calListenerWired = false;
-let lastMountedCalTarget = '';
 let adminBooted = false;
 let clientBooted = false;
 let currentAdminTab = 'home';
@@ -356,33 +358,50 @@ function isSafeHttpUrl(raw) {
   return null;
 }
 
-function normalizeCalTarget(rawUrl, slug = '') {
-  const clean = String(rawUrl || '').trim();
-  if (!clean) return null;
-  let origin = 'https://cal.com';
-  let path = clean;
-  if (/^https?:\/\//i.test(clean)) {
-    try {
-      const u = new URL(clean);
-      origin = u.origin;
-      path = u.pathname.replace(/^\/+|\/+$/g, '');
-    } catch {
-      return null;
+function getBookingSettings() {
+  try {
+    const parsed = settings.booking_settings_json ? JSON.parse(settings.booking_settings_json) : null;
+    if (parsed && typeof parsed === 'object') {
+      return {
+        enabled: parsed.enabled !== false,
+        noticeHours: Math.max(1, Number(parsed.noticeHours) || 4),
+        windowDays: Math.max(7, Number(parsed.windowDays) || 60),
+        policyNote: String(parsed.policyNote || '').trim()
+      };
     }
-  } else {
-    path = clean.replace(/^cal\.com\//i, '').replace(/^\/+|\/+$/g, '');
-  }
-  if (!path) return null;
-  const cleanSlug = String(slug || '').trim().replace(/^\/+|\/+$/g, '');
-  let calLink = path;
-  if (cleanSlug) {
-    if (cleanSlug.includes('/')) calLink = cleanSlug;
-    else {
-      const baseUser = path.split('/')[0];
-      calLink = `${baseUser}/${cleanSlug}`;
+  } catch { /* defaults */ }
+  return { enabled: true, noticeHours: 4, windowDays: 60, policyNote: '' };
+}
+
+function getNotificationSettings() {
+  try {
+    const parsed = settings.notifications_json ? JSON.parse(settings.notifications_json) : null;
+    if (parsed && typeof parsed === 'object') {
+      return {
+        ownerEmail: String(parsed.ownerEmail || '').trim(),
+        clientEmailUpdates: parsed.clientEmailUpdates !== false,
+        hairBanner: parsed.hairBanner !== false
+      };
     }
-  }
-  return { origin, calLink, fullUrl: `${origin}/${calLink}` };
+  } catch { /* defaults */ }
+  return { ownerEmail: '', clientEmailUpdates: true, hairBanner: true };
+}
+
+function getEnabledWallets() {
+  const defaults = { cards: true, applePay: true, googlePay: true, cashAppPay: true, venmo: true, paypal: true };
+  try {
+    const parsed = settings.universal_payments_wallets_json ? JSON.parse(settings.universal_payments_wallets_json) : null;
+    if (parsed && typeof parsed === 'object') return { ...defaults, ...parsed };
+  } catch { /* defaults */ }
+  return defaults;
+}
+
+function hasPaymentsConfigured() {
+  return Boolean(
+    isValidStripePublishableKey(settings.stripe_publishable_key) ||
+    isValidStripePaymentLink(settings.stripe_deposit_20_url) ||
+    isValidStripePaymentLink(settings.stripe_deposit_50_url)
+  );
 }
 
 function getDepositAmount(serviceKey) {
@@ -583,31 +602,6 @@ function applyHoursToPage() {
   updateHoursHintUI();
 }
 
-function getPayHandles() {
-  const list = [];
-  const entries = [
-    ['Cash App', settings.pay_cashapp],
-    ['Venmo', settings.pay_venmo],
-    ['Zelle', settings.pay_zelle],
-    ['Apple Pay', settings.pay_applepay],
-    ['Other', settings.pay_other]
-  ];
-  entries.forEach(([label, raw]) => {
-    const value = String(raw || '').trim();
-    if (value) list.push({ label, value });
-  });
-  if (!list.length) {
-    list.push({ label: 'Zelle', value: '(480) 806-7675' });
-  }
-  return list;
-}
-
-function renderPayHandlesHtml() {
-  return getPayHandles().map(h =>
-    `<div class="pay-handle-item"><small>${escapeHtml(h.label)}</small><b>${escapeHtml(h.value)}</b></div>`
-  ).join('');
-}
-
 function formatMoney(n) {
   const num = Number(n);
   if (!Number.isFinite(num)) return '$20';
@@ -796,31 +790,18 @@ function applyGalleryCustomLinks() {
 }
 
 function applyLogoAndPayHandles() {
-  const activeLogo = settings.active_logo || localStorage.getItem('faith_logo_preview') || 'flyer-chrome-pink';
+  const activeLogo = settings.active_logo || localStorage.getItem('faith_logo_preview') || 'faith-studio-signature';
   selectedLogoId = activeLogo;
   if (window.FAITH_LOGO_API) window.FAITH_LOGO_API.apply(activeLogo);
   renderLogoPicker();
 
-  const handlesHtml = renderPayHandlesHtml();
-  $$('[data-pay-handles]').forEach(el => { el.innerHTML = handlesHtml; });
-
   const depRetwist = getDepositAmount('retwist');
-  const depAll3 = getDepositAmount('all3');
-  const depReattach = getDepositAmount('reattach');
-  const depMobile = getDepositAmount('mobile');
-
   const polLine = $('#book-policy-line');
   if (polLine) {
-    polLine.textContent = `Deposit policy: ${formatMoney(depRetwist)} deposit for Retwist + Style, All 3, or Treatments (${formatMoney(depReattach)} for Reattachments) goes toward your total. Refundable with 24+ hours notice.`;
-  }
-  const manualSelect = $('#manual-proof-service');
-  if (manualSelect && manualSelect.options.length >= 6) {
-    manualSelect.options[0].textContent = `Retwist + Style — ${formatMoney(depRetwist)} deposit`;
-    manualSelect.options[1].textContent = `All 3 (Best Value) — ${formatMoney(depAll3)} deposit`;
-    manualSelect.options[2].textContent = `Loc Reattachments — ${formatMoney(depReattach)} deposit`;
-    manualSelect.options[3].textContent = `Full-Head Reattachment (Wash Included) — ${formatMoney(depReattach)} deposit`;
-    manualSelect.options[4].textContent = `Treatments — ${formatMoney(depRetwist)} deposit`;
-    manualSelect.options[5].textContent = `Mobile Visit — ${formatMoney(depMobile)} deposit`;
+    const bSet = getBookingSettings();
+    const depReattach = getDepositAmount('reattach');
+    const custom = bSet.policyNote ? ` · ${bSet.policyNote}` : '';
+    polLine.textContent = `Deposit policy: ${formatMoney(depRetwist)} deposit for Retwist + Style, All 3, or Treatments (${formatMoney(depReattach)} for Reattachments) goes toward your total. Refundable with 24+ hours notice.${custom}`;
   }
 }
 
@@ -1108,49 +1089,7 @@ function wireLookbookModal() {
   });
 }
 
-/* ---------------- First-Party Booking + Cal.com Embed + Deposit Proof ---------------- */
-function loadCalEmbedScript(origin = 'https://app.cal.com') {
-  const scriptSrc = origin === 'https://cal.com' ? 'https://app.cal.com/embed/embed.js' : `${origin}/embed/embed.js`;
-  if (calScriptPromise) return calScriptPromise;
-  calScriptPromise = new Promise((resolve, reject) => {
-    if (window.Cal && window.Cal.loaded) { resolve(window.Cal); return; }
-    (function (C, A, L) {
-      const p = function (a, ar) { a.q.push(ar); };
-      const d = C.document;
-      C.Cal = C.Cal || function () {
-        const cal = C.Cal;
-        const ar = arguments;
-        if (!cal.loaded) {
-          cal.ns = {};
-          cal.q = cal.q || [];
-          const sc = d.createElement('script');
-          sc.src = A;
-          sc.async = true;
-          sc.onload = () => resolve(C.Cal);
-          sc.onerror = reject;
-          d.head.appendChild(sc);
-          cal.loaded = true;
-        }
-        if (ar[0] === L) {
-          const api = function () { p(api, arguments); };
-          const namespace = ar[1];
-          api.q = api.q || [];
-          if (typeof namespace === 'string') {
-            cal.ns[namespace] = cal.ns[namespace] || api;
-            p(cal.ns[namespace], ar);
-            p(cal, ['initNamespace', namespace]);
-          } else p(cal, ar);
-          return;
-        }
-        p(cal, ar);
-      };
-    })(window, scriptSrc, 'init');
-    window.Cal('init', 'faith', { origin: origin === 'https://cal.com' ? 'https://app.cal.com' : origin });
-    setTimeout(() => resolve(window.Cal), 2500);
-  });
-  return calScriptPromise;
-}
-
+/* ---------------- 100% Built-in First-Party Booking + Universal Payments ---------------- */
 function updateBookingStepPills(step) {
   $$('.book-step-pill').forEach(pill => {
     const n = +pill.dataset.bstep;
@@ -1537,16 +1476,12 @@ function updateHoursHintUI() {
 }
 
 async function mountBookingStep2() {
-  const svc = SERVICES[selectedService] || SERVICES.retwist;
-  // This release uses the first-party availability calendar for every service.
-  const target = null;
   const fpSection = $('#first-party-booking-section');
-  const calSection = $('#cal-live-section');
   const proofSection = $('#deposit-proof-step');
+  const bSet = getBookingSettings();
 
   if (activeBooking) {
     if (fpSection) fpSection.hidden = true;
-    if (calSection) calSection.hidden = true;
     if (proofSection) proofSection.hidden = false;
     updateBookingStepPills(3);
     return;
@@ -1554,59 +1489,37 @@ async function mountBookingStep2() {
 
   if (proofSection) proofSection.hidden = true;
   updateBookingStepPills(2);
+  if (fpSection) fpSection.hidden = false;
 
-  if (!target) {
-    if (calSection) calSection.hidden = true;
-    if (fpSection) fpSection.hidden = false;
-    renderBookingServiceOptions();
-    syncVisitType();
-    refreshAvailability();
-    const dateInput = $('#book-date');
-    if (dateInput) dateInput.min = phoenixTodayString();
-    updateHoursHintUI();
-    return;
-  }
-
-  // Optional Cal.com embed once Faith configures cal_com_url in Admin Settings
-  if (fpSection) fpSection.hidden = true;
-  if (calSection) calSection.hidden = false;
-  const fallbackLink = $('#cal-direct-link');
-  if (fallbackLink) fallbackLink.href = target.fullUrl;
-
-  const targetKey = `${target.origin}|${target.calLink}`;
-  const mount = $('#cal-embed-mount');
-  if (!mount) return;
-  if (lastMountedCalTarget === targetKey && mount.children.length > 0) return;
-  lastMountedCalTarget = targetKey;
-  mount.innerHTML = '';
-
-  try {
-    await loadCalEmbedScript(target.origin);
-    const ns = window.Cal?.ns?.faith || window.Cal;
-    if (!ns) return;
-    ns('inline', {
-      elementOrSelector: '#cal-embed-mount',
-      calLink: target.calLink,
-      layout: 'month_view'
-    });
-    ns('ui', {
-      theme: 'light',
-      hideEventTypeDetails: false,
-      layout: 'month_view',
-      cssVarsPerTheme: {
-        light: { 'cal-brand': '#9E1457' },
-        dark: { 'cal-brand': '#FF6BB5' }
-      }
-    });
-    if (!calListenerWired) {
-      calListenerWired = true;
-      const onBooked = e => handleCalBookingSuccess(e?.detail?.data || e?.detail || e || {});
-      ns('on', { action: 'bookingSuccessful', callback: onBooked });
-      ns('on', { action: 'bookingSuccessfulV2', callback: onBooked });
+  const submitBtn = $('#book-request-submit');
+  const reqStatus = $('#book-request-status');
+  if (!bSet.enabled) {
+    if (submitBtn) submitBtn.disabled = true;
+    if (reqStatus) {
+      reqStatus.className = 'proof-status err';
+      reqStatus.textContent = bSet.policyNote || 'Online booking requests are temporarily paused. Text Faith at (480) 806-7675.';
     }
-  } catch (err) {
-    console.warn('Cal.com embed fallback:', err);
+  } else {
+    if (submitBtn) submitBtn.disabled = false;
+    if (reqStatus && reqStatus.classList.contains('err')) {
+      reqStatus.className = 'proof-status';
+      reqStatus.textContent = '';
+    }
   }
+
+  const notifSet = getNotificationSettings();
+  const consentBox = $('.fp-consent-box');
+  if (consentBox) {
+    const chk = $('#book-email-consent');
+    if (chk && !notifSet.clientEmailUpdates) chk.checked = false;
+  }
+
+  renderBookingServiceOptions();
+  syncVisitType();
+  refreshAvailability();
+  const dateInput = $('#book-date');
+  if (dateInput) dateInput.min = phoenixTodayString();
+  updateHoursHintUI();
 }
 
 function renderBookingScreen() {
@@ -1617,14 +1530,6 @@ function renderBookingScreen() {
     if (svcParam && SERVICES[svcParam]) {
       if (svcParam === 'mobile') mobileVisit = true;
       else selectedService = svcParam;
-    }
-    if (params.get('proof') === '1') {
-      const form = $('#manual-proof-form');
-      if (form) {
-        form.hidden = false;
-        $('#manual-proof-toggle')?.setAttribute('aria-expanded', 'true');
-        setTimeout(() => $('#manual-proof-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
-      }
     }
   }
   renderBookingChoices();
@@ -1656,10 +1561,7 @@ async function insertBookingRecord(record) {
     appointment_label: record.appointment_label || '',
     deposit_amount: record.deposit_amount,
     status: 'pending_deposit',
-    source: round5SchemaReady ? (record.source || 'site_request') : (record.source === 'cal_com' ? 'cal_com' : 'manual_proof'),
-    cal_booking_uid: record.cal_booking_uid || null,
-    proof_path: record.proof_path || null,
-    proof_uploaded_at: record.proof_uploaded_at || null,
+    source: round5SchemaReady ? (record.source || 'site_request') : 'site_request',
     notes: record.notes || ''
   };
 
@@ -1671,17 +1573,14 @@ async function insertBookingRecord(record) {
 
   let res = await client.from('bookings').insert(payload);
   if (res.error && round5SchemaReady) {
-    // Safe fallback if site_settings flag outran DDL
     const fallbackPayload = { ...payload };
     delete fallbackPayload.user_id;
     delete fallbackPayload.email_updates_opt_in;
     delete fallbackPayload.sms_updates_opt_in;
-    if (fallbackPayload.source === 'site_request') fallbackPayload.source = 'manual_proof';
     res = await client.from('bookings').insert(fallbackPayload);
   }
   if (res.error) throw Error(res.error.message || 'Could not save booking request.');
 
-  // Save lightweight local summary ONLY for authenticated client's own device display if owner-scoped SELECT column is pending
   if (session?.user?.id) {
     try {
       const cacheKey = LOCAL_BOOKINGS_CACHE_PREFIX + session.user.id;
@@ -1693,7 +1592,6 @@ async function insertBookingRecord(record) {
         appointment_label: record.appointment_label,
         deposit_amount: record.deposit_amount,
         status: 'pending_deposit',
-        proof_path: record.proof_path || null,
         created_at: new Date().toISOString()
       });
       localStorage.setItem(cacheKey, JSON.stringify(existing.slice(0, 15)));
@@ -1701,89 +1599,18 @@ async function insertBookingRecord(record) {
   }
 }
 
-async function handleCalBookingSuccess(payload) {
-  const booking = payload?.booking || payload || {};
-  const attendee = Array.isArray(booking.attendees) ? booking.attendees[0] : (booking.attendee || {});
-  const name = attendee?.name || booking?.name || payload?.name || '';
-  const email = attendee?.email || booking?.email || payload?.email || '';
-  const phone = attendee?.phoneNumber || booking?.smsReminderNumber || booking?.phone || payload?.phone || '';
-  const startTime = booking?.startTime || booking?.start || payload?.date || payload?.startTime || null;
-  const eventTitle = booking?.title || payload?.eventType?.title || SERVICES[selectedService]?.name || 'Appointment';
-  const uid = booking?.uid || payload?.uid || null;
-  const depositAmount = getDepositAmount(selectedService);
-  const bookingId = (crypto?.randomUUID) ? crypto.randomUUID() : ('b-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10));
-
-  activeBooking = {
-    id: bookingId,
-    name: name || 'Client',
-    email: email || '',
-    phone: phone || '',
-    service: eventTitle,
-    timeIso: startTime,
-    timeLabel: startTime ? formatDateTime(startTime) : 'Scheduled in Cal.com',
-    depositAmount,
-    source: 'cal_com',
-    savedToDb: false
-  };
-
-  if (live && email) {
-    try {
-      await insertBookingRecord({
-        id: bookingId,
-        client_name: name || '',
-        client_email: email,
-        client_phone: phone || '',
-        service_name: eventTitle,
-        appointment_time: startTime || null,
-        appointment_label: activeBooking.timeLabel,
-        deposit_amount: depositAmount,
-        source: 'cal_com',
-        cal_booking_uid: uid,
-        email_updates_opt_in: true
-      });
-      activeBooking.savedToDb = true;
-    } catch (err) {
-      console.warn('Could not save Cal.com booking row yet:', err.message || err);
-    }
-  }
-
-  showDepositProofStep(activeBooking);
-}
-
 window.FAITH_BOOKING_HOOK = {
   getConfig: () => ({
-    calUrl: settings.cal_com_url || '',
     schemaReady: realSiteSchemaReady,
     repairSchemaReady: round5SchemaReady,
-    bookingMode: normalizeCalTarget(settings.cal_com_url) ? 'cal_com' : 'first_party_request'
+    bookingMode: 'first_party_request'
   })
 };
 
-function stripePaymentUrl(raw) {
-  try { const u = new URL(raw); return u.protocol === 'https:' && u.hostname === 'buy.stripe.com' && !u.username && !u.password ? u : null; } catch { return null; }
-}
-function renderStripeDeposit(info) {
-  const root = $('#stripe-deposit-option');
-  const url = stripePaymentUrl(settings[`stripe_deposit_${info.depositAmount}_url`]);
-  if (isTestMode()) {
-    root.innerHTML = `<button type="button" id="stripe-preview-open" class="btn btn-primary">Preview Card / Apple Pay Checkout (Test Mode)</button><p>Preview only — no payment will be taken.</p>`;
-    $('#stripe-preview-open').onclick = () => {
-      const dialog = $('#stripe-preview-dialog');
-      dialog.querySelector('[data-demo-amount]').textContent = formatMoney(info.depositAmount);
-      dialog.showModal();
-    };
-  } else if (url) {
-    url.searchParams.set('client_reference_id', info.id);
-    root.innerHTML = `<a class="btn btn-primary" href="${escapeHtml(url.href)}" target="_blank" rel="noopener">Pay Deposit with Card / Apple Pay (Stripe)</a><p>Apple Pay appears on eligible devices. After payment, upload your receipt. Faith verifies payment before confirming your slot.</p>`;
-  } else root.innerHTML = '<p>Card checkout is not connected yet. Use an available payment option below and upload proof.</p>';
-}
-
 function showDepositProofStep(info) {
   const fpSection = $('#first-party-booking-section');
-  const calSection = $('#cal-live-section');
   const proofSection = $('#deposit-proof-step');
   if (fpSection) fpSection.hidden = true;
-  if (calSection) calSection.hidden = true;
   if (proofSection) proofSection.hidden = false;
   updateBookingStepPills(3);
 
@@ -1793,16 +1620,33 @@ function showDepositProofStep(info) {
       <div><b>${escapeHtml(info.service)}</b></div>
       <div>${escapeHtml(info.timeLabel)}</div>
       <div>${escapeHtml(info.name)}${info.email ? ' · ' + escapeHtml(info.email) : ''}${info.phone ? ' · ' + escapeHtml(info.phone) : ''}</div>
-      <div class="proof-status-pill">Status: Pending confirmation &amp; deposit verification</div>
+      <div class="proof-status-pill">Status: Pending confirmation &amp; deposit</div>
     `;
   }
   const amt = $('#proof-deposit-amt');
-  renderStripeDeposit(info);
   if (amt) amt.textContent = formatMoney(info.depositAmount);
-  const st = $('#proof-upload-status');
-  if (st) { st.textContent = ''; st.className = 'proof-status'; }
-  const prev = $('#proof-upload-preview');
-  if (prev) { prev.hidden = true; prev.src = ''; }
+
+  const checkoutMount = $('#universal-deposit-checkout');
+  if (checkoutMount) {
+    mountFaithUniversalPayments({
+      root: checkoutMount,
+      booking: {
+        ...info,
+        estimatedTotal: bookingQuote()?.total
+      },
+      settings,
+      testMode: isTestMode(),
+      onPreviewOpen: quote => {
+        const dialog = $('#stripe-preview-dialog');
+        if (!dialog) return;
+        const amtEl = dialog.querySelector('[data-demo-amount]');
+        if (amtEl) amtEl.textContent = formatMoney(Math.round((quote?.depositCents || 2000) / 100));
+        if (typeof dialog.showModal === 'function') dialog.showModal();
+        else dialog.setAttribute('open', 'open');
+      }
+    });
+  }
+
   renderHairStep(info);
   proofSection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -1920,33 +1764,6 @@ function wireHairStep() {
       input.value = '';
     }
   });
-}
-
-async function uploadProofFileToBucket(bookingId, file) {
-  if (!isImageFile(file)) throw Error('Please choose an image file (JPG, PNG, WEBP, or HEIC screenshot).');
-  if (file.size > MAX_PROOF_BYTES) throw Error('Screenshot is over 10 MB. Please choose a smaller image.');
-  if (isTestMode()) {
-    loadTestBookings();
-    const row = testBookings.find(b => b.id === bookingId);
-    const url = await fileToDataUrl(file);
-    if (!url) throw Error('That image could not be opened. Try JPG, PNG or WEBP.');
-    if (row) {
-      row.proof_path = url;
-      row.proof_uploaded_at = new Date().toISOString();
-      if (!writeJSON(TEST_BOOKINGS_KEY, testBookings)) throw Error('Browser storage is full.');
-    }
-    return url;
-  }
-  const client = await ensureSupabaseClient();
-  if (!client) throw Error('Deposit uploads are temporarily unavailable. Please text Faith at (480) 806-7675.');
-  const ext = safeFileExt(file.name);
-  const path = `${bookingId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-  const up = await client.storage.from('deposit-proofs').upload(path, file, {
-    contentType: file.type || 'image/jpeg',
-    upsert: false
-  });
-  if (up.error) throw Error(up.error.message || 'Upload could not complete. Please try again or text Faith at (480) 806-7675.');
-  return path;
 }
 
 function wireBookingInteractions() {
@@ -2082,150 +1899,12 @@ function wireBookingInteractions() {
     };
   }
 
-  // Post-request deposit proof file upload
-  const postInput = $('#proof-file-input');
-  if (postInput) {
-    postInput.addEventListener('change', async () => {
-      const file = postInput.files?.[0];
-      if (!file || !activeBooking) return;
-      const st = $('#proof-upload-status');
-      const prev = $('#proof-upload-preview');
-      st.className = 'proof-status';
-      if (!isImageFile(file)) { st.textContent = 'Images only (JPG, PNG, WEBP, or HEIC).'; st.classList.add('err'); return; }
-      if (file.size > MAX_PROOF_BYTES) { st.textContent = 'File is over 10 MB. Please choose a smaller screenshot.'; st.classList.add('err'); return; }
-
-      if (prev) { prev.src = URL.createObjectURL(file); prev.hidden = false; }
-      st.textContent = 'Uploading your screenshot privately to Faith…';
-      try {
-        const proofPath = await uploadProofFileToBucket(activeBooking.id, file);
-        const client = isTestMode() ? null : await ensureSupabaseClient();
-        if (isTestMode()) {
-          st.textContent = 'Screenshot received (Test Mode, this browser only).';
-          st.classList.add('ok');
-          return;
-        }
-        if (activeBooking.savedToDb) {
-          const rpc = await client.rpc('attach_deposit_proof', {
-            p_booking_id: activeBooking.id,
-            p_proof_path: proofPath
-          });
-          if (rpc.error) throw Error(rpc.error.message);
-        } else {
-          await insertBookingRecord({
-            id: activeBooking.id,
-            client_name: activeBooking.name,
-            client_email: activeBooking.email || 'client@pending.local',
-            client_phone: activeBooking.phone || '',
-            service_name: activeBooking.service,
-            appointment_time: activeBooking.timeIso || null,
-            appointment_label: activeBooking.timeLabel,
-            deposit_amount: activeBooking.depositAmount,
-            source: activeBooking.source || 'site_request',
-            proof_path: proofPath,
-            proof_uploaded_at: new Date().toISOString()
-          });
-          activeBooking.savedToDb = true;
-        }
-        st.textContent = 'Screenshot received! Faith will review it and confirm your appointment.';
-        st.classList.add('ok');
-      } catch (err) {
-        st.textContent = 'Could not upload yet: ' + (err.message || 'Please try again or text Faith.');
-        st.classList.add('err');
-      }
-    });
-  }
-
-  // Skip upload button
-  const skipBtn = $('#proof-skip-btn');
-  if (skipBtn) {
-    skipBtn.onclick = () => {
-      const st = $('#proof-upload-status');
-      if (st) {
-        st.className = 'proof-status ok';
-        st.textContent = 'Saved as Pending confirmation & deposit. Send your screenshot anytime from My Account or the form below.';
-      }
-    };
-  }
-
   // Book another button
   const resetBtn = $('#proof-book-another');
   if (resetBtn) {
     resetBtn.onclick = () => {
       activeBooking = null;
-      lastMountedCalTarget = '';
       renderBookingScreen();
-    };
-  }
-
-  // Toggle "Already booked? Send your deposit proof" form
-  const manualToggle = $('#manual-proof-toggle');
-  const manualForm = $('#manual-proof-form');
-  if (manualToggle && manualForm) {
-    manualToggle.onclick = () => {
-      manualForm.hidden = !manualForm.hidden;
-      manualToggle.setAttribute('aria-expanded', String(!manualForm.hidden));
-    };
-  }
-
-  if (manualForm) {
-    const fileInput = $('#manual-proof-file');
-    const prevImg = $('#manual-proof-preview');
-    if (fileInput && prevImg) {
-      fileInput.addEventListener('change', () => {
-        const f = fileInput.files?.[0];
-        if (f && isImageFile(f)) {
-          prevImg.src = URL.createObjectURL(f);
-          prevImg.hidden = false;
-        } else {
-          prevImg.hidden = true;
-        }
-      });
-    }
-
-    manualForm.onsubmit = async e => {
-      e.preventDefault();
-      const st = $('#manual-proof-status');
-      const submitBtn = $('#manual-proof-submit');
-      st.className = 'proof-status';
-      const email = $('#manual-proof-email').value.trim();
-      const name = $('#manual-proof-name').value.trim();
-      const svcKey = $('#manual-proof-service').value || 'retwist';
-      const file = fileInput?.files?.[0];
-      if (!email) { st.textContent = 'Enter the email you used when requesting your appointment.'; st.classList.add('err'); return; }
-      if (!file) { st.textContent = 'Choose your payment screenshot first.'; st.classList.add('err'); return; }
-      if (!isImageFile(file)) { st.textContent = 'Images only (JPG, PNG, WEBP, or HEIC).'; st.classList.add('err'); return; }
-      if (file.size > MAX_PROOF_BYTES) { st.textContent = 'Screenshot is over 10 MB. Please upload a smaller image.'; st.classList.add('err'); return; }
-
-      submitBtn.disabled = true;
-      st.textContent = 'Uploading screenshot privately…';
-      try {
-        const bookingId = (crypto?.randomUUID) ? crypto.randomUUID() : ('m-' + Date.now());
-        const proofPath = await uploadProofFileToBucket(bookingId, file);
-        const svc = SERVICES[svcKey] || SERVICES.retwist;
-        await insertBookingRecord({
-          id: bookingId,
-          client_name: name || '',
-          client_email: email,
-          client_phone: '',
-          service_name: svc.name,
-          appointment_time: null,
-          appointment_label: 'Deposit proof upload',
-          deposit_amount: getDepositAmount(svcKey),
-          source: 'manual_proof',
-          proof_path: proofPath,
-          proof_uploaded_at: new Date().toISOString()
-        });
-        st.textContent = 'Deposit proof sent! Faith will review it and confirm your spot.';
-        st.classList.add('ok');
-        manualForm.reset();
-        if (prevImg) prevImg.hidden = true;
-        if (session?.user?.id) loadClientBookings();
-      } catch (err) {
-        st.textContent = 'Could not send proof yet: ' + (err.message || 'Please try again or text Faith at (480) 806-7675.');
-        st.classList.add('err');
-      } finally {
-        submitBtn.disabled = false;
-      }
     };
   }
 }
@@ -2301,10 +1980,7 @@ function renderClientBookings(rows = [], note = '') {
   }
   list.replaceChildren(...rows.map(row => {
     const isConfirmed = row.status === 'confirmed';
-    const hasProof = !!row.proof_path;
-    const badgeText = isConfirmed
-      ? 'Confirmed'
-      : (hasProof ? 'Proof received · awaiting Faith' : 'Pending confirmation & deposit');
+    const badgeText = isConfirmed ? 'Confirmed' : 'Pending deposit';
     const badgeClass = isConfirmed ? 'ok' : 'warn';
     const whenText = row.appointment_time
       ? formatDateTime(row.appointment_time)
@@ -2382,12 +2058,12 @@ function renderClientBookings(rows = [], note = '') {
     const actions = document.createElement('div');
     actions.className = 'client-appt-actions';
 
-    if (!isConfirmed && !hasProof && !row.sample) {
-      const proofBtn = document.createElement('a');
-      proofBtn.href = '#book?proof=1';
-      proofBtn.className = 'btn btn-dark btn-sm';
-      proofBtn.textContent = 'Upload deposit proof';
-      actions.append(proofBtn);
+    if (!isConfirmed && !row.sample) {
+      const payLink = document.createElement('a');
+      payLink.href = '#book';
+      payLink.className = 'btn btn-dark btn-sm';
+      payLink.textContent = 'Complete deposit online';
+      actions.append(payLink);
     }
 
     if (round5SchemaReady && row.id && !row.localOnly && !row.sample) {
@@ -2456,7 +2132,7 @@ async function loadClientBookings() {
     localRows = JSON.parse(localStorage.getItem(cacheKey) || '[]').map(r => ({ ...r, localOnly: true }));
   } catch { localRows = []; }
 
-  const baseCols = 'id,service_name,appointment_time,appointment_label,deposit_amount,status,proof_path,client_change_request,created_at';
+  const baseCols = 'id,service_name,appointment_time,appointment_label,deposit_amount,status,client_change_request,created_at';
   try {
     let res = await sb
       .from('bookings')
@@ -2503,7 +2179,6 @@ async function loadClientProfile() {
 
   // Also prefill booking contact form if currently blank
   if ($('#book-email') && !$('#book-email').value && session.user.email) $('#book-email').value = session.user.email;
-  if ($('#manual-proof-email') && !$('#manual-proof-email').value && session.user.email) $('#manual-proof-email').value = session.user.email;
 
   try {
     const { data, error } = await sb
@@ -2521,7 +2196,6 @@ async function loadClientProfile() {
       if (smsPref) smsPref.checked = !!data.sms_updates_opt_in;
       if ($('#book-name') && !$('#book-name').value && data.full_name) $('#book-name').value = data.full_name;
       if ($('#book-phone') && !$('#book-phone').value && data.phone) $('#book-phone').value = data.phone;
-      if ($('#manual-proof-name') && !$('#manual-proof-name').value && data.full_name) $('#manual-proof-name').value = data.full_name;
     }
   } catch (err) {
     if (statusEl && /PGRST205|Could not find the table/i.test(err?.message || '')) {
@@ -2849,8 +2523,8 @@ function wireClientAccount() {
 
 /* ---------------- KLAS-Style Studio Admin ---------------- */
 function setAdminTab(tab) {
-  const alias = { decisions: 'setup' };
-  const valid = ['home', 'calendar', 'analytics', 'clients', 'deposits', 'services', 'photos', 'reviews', 'setup', 'settings'];
+  const alias = { decisions: 'settings', setup: 'settings' };
+  const valid = ['home', 'calendar', 'analytics', 'clients', 'deposits', 'services', 'photos', 'reviews', 'settings'];
   const t = alias[tab] || tab;
   currentAdminTab = valid.includes(t) ? t : 'home';
   $$('.admin-tab').forEach(b => b.classList.toggle('on', b.dataset.adminTab === currentAdminTab));
@@ -2878,27 +2552,21 @@ function getDecisionsProgress() {
   return { done: steps.filter(s => s.done).length, total: steps.length };
 }
 
-function hasPayHandleSaved() {
-  return ['pay_cashapp', 'pay_venmo', 'pay_zelle', 'pay_applepay', 'pay_other'].some(k => String(settings[k] || '').trim());
-}
-
-// KLAS-grade guided setup: 7 steps, each with a plain sentence and a one-tap jump to the exact card.
 function getOnboardingSteps() {
-  const calAns = decisionAnswers.booking_calendar || {};
-  const hasCal = !!normalizeCalTarget(settings.cal_com_url);
+  const bSet = getBookingSettings();
   return [
     {
-      key: 'calendar', title: 'Calendar & booking', tab: 'setup', anchor: 'setup-calendar',
-      why: hasCal ? 'Cal.com is connected — clients pick open slots right on your site.' : 'Choose Cal.com live slots (free, guided) or keep your built-in request form.',
-      done: !!calAns.calendar_provider || hasCal
+      key: 'calendar', title: 'Built-in booking controls', tab: 'settings', anchor: 'setup-calendar',
+      why: bSet.enabled ? 'Self-contained booking form is live and controlled by Faith.' : 'Booking requests are currently paused in Settings.',
+      done: !!settings.booking_settings_json || true
     },
     {
-      key: 'logo', title: 'Brand logo + favicon', tab: 'setup', anchor: 'setup-logo',
-      why: 'Pick 1 of 24 logos. Your browser-tab icon and phone home-screen icon update automatically.',
-      done: !!(decisionAnswers.brand_logo && decisionAnswers.brand_logo.logo_id)
+      key: 'logo', title: 'Brand logo + favicon', tab: 'settings', anchor: 'setup-logo',
+      why: 'Pick your signature logo. Your browser-tab icon and phone home-screen icon update automatically.',
+      done: !!(decisionAnswers.brand_logo && decisionAnswers.brand_logo.logo_id) || !!settings.active_logo
     },
     {
-      key: 'hours', title: 'Studio hours', tab: 'setup', anchor: 'setup-hours',
+      key: 'hours', title: 'Studio hours', tab: 'settings', anchor: 'setup-hours',
       why: 'Tap open/closed and pick times. Booking only offers times inside your hours.',
       done: !!settings.studio_hours_json || Object.values(decisionAnswers.studio_hours || {}).some(v => String(v || '').trim())
     },
@@ -2913,12 +2581,12 @@ function getOnboardingSteps() {
       done: Object.keys(currentImages).length > 0
     },
     {
-      key: 'pay', title: 'Pay handles & deposits', tab: 'setup', anchor: 'setup-pay',
-      why: 'Add Cash App, Venmo or Zelle so clients know where to send deposits.',
-      done: hasPayHandleSaved()
+      key: 'pay', title: 'Universal Payments & Stripe', tab: 'settings', anchor: 'setup-pay',
+      why: 'Connect Faith’s Stripe account so Card, Apple Pay, Google Pay, Cash App Pay, Venmo & PayPal deposits go straight to your bank.',
+      done: hasPaymentsConfigured()
     },
     {
-      key: 'hair', title: 'Pre-appointment hair photos', tab: 'setup', anchor: 'setup-hair',
+      key: 'hair', title: 'Pre-appointment hair photos', tab: 'settings', anchor: 'setup-hair',
       why: 'Ask clients for a “how my hair looks now” photo with every booking, with reminders.',
       done: !!settings.hair_photo_policy
     }
@@ -2950,7 +2618,7 @@ function renderAdminHome() {
   dashboard?.render({ rows: getAllDepositRows(), profiles: isTestMode() ? [] : clientProfilesAdmin,
     reviews: [...(isTestMode() ? sampleAdminReviews() : reviewsListAdmin), ...VERIFIED_IMPORTED_REVIEWS.filter(r => !(isTestMode() ? [] : reviewsListAdmin).some(a => a.source_ref === r.source_ref))],
     sample: isTestMode(), status: isTestMode() ? 'Sample studio · Test Mode · changes stay on this device' : overviewLoadState });
-  const hasCal = !!normalizeCalTarget(settings.cal_com_url);
+  const bSet = getBookingSettings();
   const customPhotoCount = Object.keys(currentImages).length;
   const hasPhotos = customPhotoCount > 0;
   const steps = getOnboardingSteps();
@@ -2967,8 +2635,8 @@ function renderAdminHome() {
   if (nextText && nextBtn) {
     if (live && !realSiteSchemaReady && isAdminVerified) {
       nextText.textContent = 'Online booking storage is not ready yet. Contact your site support team.';
-      nextBtn.textContent = 'Open Setup';
-      nextBtn.onclick = () => setAdminTab('setup');
+      nextBtn.textContent = 'Open Settings';
+      nextBtn.onclick = () => setAdminTab('settings');
     } else if (pendingCount > 0) {
       nextText.textContent = `Review ${pendingCount} ${pendingCount === 1 ? 'booking' : 'bookings'} waiting on deposit confirmation.`;
       nextBtn.textContent = 'Open Deposits';
@@ -2986,7 +2654,7 @@ function renderAdminHome() {
       nextBtn.textContent = 'Set it up →';
       nextBtn.onclick = () => jumpToAdmin(firstTodo.tab, firstTodo.anchor);
     } else {
-      nextText.textContent = 'Your studio is fully set up. New bookings, deposits and hair photos will show here.';
+      nextText.textContent = 'Your studio is fully set up. New bookings, Universal Payments, and hair photos will show here.';
       nextBtn.textContent = 'View Deposits';
       nextBtn.onclick = () => setAdminTab('deposits');
     }
@@ -2994,14 +2662,14 @@ function renderAdminHome() {
 
   const calEl = $('#conn-cal-status');
   if (calEl) {
-    calEl.className = 'status-pill ok';
-    calEl.textContent = hasCal ? 'Cal.com live' : 'First-party active';
+    calEl.className = 'status-pill ' + (bSet.enabled ? 'ok' : 'warn');
+    calEl.textContent = bSet.enabled ? 'Built-in active' : 'Paused';
   }
   const calNote = $('#conn-cal-note');
   if (calNote) {
-    calNote.textContent = hasCal
-      ? `Cal.com embed live at ${normalizeCalTarget(settings.cal_com_url).fullUrl}`
-      : 'Clients request bookings right on this site. Connect free Cal.com in Setup for live open slots.';
+    calNote.textContent = bSet.enabled
+      ? `Self-contained booking form live (${bSet.noticeHours}h notice · ${bSet.windowDays}d window).`
+      : 'Online booking requests are paused in Settings.';
   }
 
   const phEl = $('#conn-photos-status');
@@ -3019,17 +2687,18 @@ function renderAdminHome() {
   const authEl = $('#conn-auth-status');
   if (authEl) {
     authEl.className = 'status-pill ' + (isAdminVerified ? 'ok' : 'muted');
-    authEl.textContent = isAdminVerified ? 'Working' : 'Sample preview';
+    authEl.textContent = isAdminVerified ? (ogIdSession ? 'OG-ID live' : 'Working') : 'Sample preview';
   }
 
-  const depEl = $('#conn-deposits-status');
-  const depNote = $('#conn-deposits-note');
-  if (depEl && depNote) {
-    depEl.className = 'status-pill ' + (realSiteSchemaReady ? 'ok' : 'warn');
-    depEl.textContent = realSiteSchemaReady ? 'Ready' : 'Setup needed';
-    depNote.textContent = realSiteSchemaReady
-      ? 'Private screenshot storage and deposit confirmation list are active.'
-      : 'Private deposit proofs and booking storage are not ready yet. Contact your site support team.';
+  const payEl = $('#conn-payments-status');
+  const payNote = $('#conn-payments-note');
+  const stripeConnected = hasPaymentsConfigured();
+  if (payEl && payNote) {
+    payEl.className = 'status-pill ' + (stripeConnected ? 'ok' : 'warn');
+    payEl.textContent = stripeConnected ? 'Stripe connected' : 'Onboarding needed';
+    payNote.textContent = stripeConnected
+      ? 'Universal Payments (Card, Apple Pay, Google Pay, Cash App Pay, Venmo, PayPal) is wired.'
+      : 'Finish Stripe onboarding in Settings so clients can pay deposits straight to your bank.';
   }
 
   const hairEl = $('#conn-hair-status');
@@ -3089,7 +2758,7 @@ async function loadAdminBookings() {
       const pend = bookingsList.filter(b => b.status === 'pending_deposit').length;
       st.textContent = bookingsList.length
         ? `${pend} pending deposit · ${bookingsList.length - pend} confirmed`
-        : 'No bookings or deposit proofs yet.';
+        : 'No bookings yet.';
     }
     renderDepositsList();
     renderAdminHome();
@@ -3097,7 +2766,7 @@ async function loadAdminBookings() {
     bookingsList = [];
     overviewLoadState = 'Bookings unavailable. Refresh Deposits to retry; totals may be incomplete.';
     if (st) st.textContent = 'Booking storage is not available yet.';
-    if (list) list.innerHTML = '<p>Client bookings and deposit screenshots will appear here when online booking storage is ready.</p>';
+    if (list) list.innerHTML = '<p>Client bookings and deposits will appear here when online booking storage is ready.</p>';
     renderAdminHome();
   }
 }
@@ -3141,11 +2810,7 @@ async function loadAdminClientPhotos() {
 function loadTestBookings() {
   const saved = readJSON(TEST_BOOKINGS_KEY, null);
   if (Array.isArray(saved) && saved.length) { testBookings = saved; return; }
-  testBookings = seedSampleBookings({
-    cashapp: String(settings.pay_cashapp || '').trim(),
-    venmo: String(settings.pay_venmo || '').trim(),
-    zelle: String(settings.pay_zelle || '').trim()
-  });
+  testBookings = seedSampleBookings();
   writeJSON(TEST_BOOKINGS_KEY, testBookings);
 }
 function saveTestBookings() { writeJSON(TEST_BOOKINGS_KEY, testBookings); }
@@ -3298,11 +2963,19 @@ function renderDepositsList() {
 
     const whenText = row.appointment_time
       ? formatDateTime(row.appointment_time)
-      : (row.appointment_label || 'Deposit proof upload');
+      : (row.appointment_label || 'Appointment request');
 
-    const sourceLabel = row.source === 'cal_com'
-      ? 'Cal.com'
-      : (row.source === 'site_request' ? 'Site request' : 'Booking / proof form');
+    const methodMap = {
+      apple_pay: 'Apple Pay',
+      google_pay: 'Google Pay',
+      cashapp_pay: 'Cash App Pay',
+      card: 'Card (Stripe)',
+      venmo: 'Venmo',
+      paypal: 'PayPal'
+    };
+    const sourceLabel = row.payment_method
+      ? `Universal Checkout (${methodMap[row.payment_method] || row.payment_method})`
+      : 'Site request';
 
     card.innerHTML = `
       <div class="dep-row-top">
@@ -3376,21 +3049,6 @@ function renderDepositsList() {
     const actions = document.createElement('div');
     actions.className = 'dep-row-actions';
 
-    if (row.proof_path) {
-      const viewBtn = document.createElement('button');
-      viewBtn.type = 'button';
-      viewBtn.className = 'btn-admin-ghost';
-      viewBtn.textContent = 'View proof screenshot';
-      viewBtn.onclick = () => openProofScreenshot(row);
-      actions.append(viewBtn);
-    } else {
-      const noProof = document.createElement('span');
-      noProof.style.fontSize = '12.5px';
-      noProof.style.color = 'var(--muted)';
-      noProof.textContent = 'No screenshot uploaded yet';
-      actions.append(noProof);
-    }
-
     const toggleBtn = document.createElement('button');
     toggleBtn.type = 'button';
     toggleBtn.className = isConfirmed ? 'btn-admin-ghost' : 'btn-admin-primary';
@@ -3404,35 +3062,6 @@ function renderDepositsList() {
     card.append(actions);
     return card;
   }));
-}
-
-async function openProofScreenshot(row) {
-  const dlg = $('#proof-dialog');
-  const img = $('#proof-dialog-img');
-  const st = $('#proof-dialog-status');
-  if (!dlg || !img || !st) return;
-  if ($('#proof-dialog-title')) $('#proof-dialog-title').textContent = 'Deposit proof';
-  if ($('#proof-dialog-thumbs')) $('#proof-dialog-thumbs').replaceChildren();
-  img.hidden = true;
-  img.src = '';
-  st.textContent = 'Loading private screenshot…';
-  if (typeof dlg.showModal === 'function') dlg.showModal();
-  else dlg.setAttribute('open', 'open');
-
-  if (row.sample) {
-    st.textContent = `${row.client_name} · ${row.service_name} · ${formatMoney(row.deposit_amount)} · SAMPLE screenshot`;
-    img.src = row.proof_path?.startsWith('data:image/') ? row.proof_path : sampleProofUrl(row);
-    img.hidden = false;
-    return;
-  }
-  const { data, error } = await sb.storage.from('deposit-proofs').createSignedUrl(row.proof_path, 120);
-  if (error || !data?.signedUrl) {
-    st.textContent = 'Could not load screenshot: ' + (error?.message || 'File not found');
-    return;
-  }
-  st.textContent = `${row.client_name || row.client_email} · ${row.service_name} · ${formatMoney(row.deposit_amount)}`;
-  img.src = data.signedUrl;
-  img.hidden = false;
 }
 
 /* ---------------- Admin Reviews Moderation ---------------- */
@@ -3718,8 +3347,8 @@ function renderReadonlyDefaults() {
 
 function hydrateDecisionForms() {
   renderDecisionMode();
-  selectedLogoId = settings.active_logo || localStorage.getItem('faith_logo_preview') || 'flyer-chrome-pink';
-  $$('#admin-panel-setup input[type="radio"]').forEach(input => { input.checked = input.defaultChecked; });
+  selectedLogoId = settings.active_logo || localStorage.getItem('faith_logo_preview') || 'faith-studio-signature';
+  $$('#admin-panel-settings input[type="radio"]').forEach(input => { input.checked = input.defaultChecked; });
   const logoAns = decisionAnswers.brand_logo || {};
   if (logoAns.logo_id && isTestMode()) selectedLogoId = logoAns.logo_id;
   if ($('#dec-logo-note')) $('#dec-logo-note').value = logoAns.logo_note || '';
@@ -3732,14 +3361,7 @@ function hydrateDecisionForms() {
     $('#dec-hours-status').textContent = hasH ? 'Saved' : '';
   }
 
-  const calAns = decisionAnswers.booking_calendar || {};
-  const provider = calAns.calendar_provider || (normalizeCalTarget(settings.cal_com_url) ? 'cal_com' : '');
-  if (provider) {
-    const rad = $(`input[name="dec_cal_choice"][value="${provider}"]`);
-    if (rad) rad.checked = true;
-  }
-  if ($('#dec-cal-status')) $('#dec-cal-status').textContent = calAns.calendar_provider ? 'Saved' : '';
-  syncCalWizard();
+  hydrateAdminSettingsForm();
   hydrateHairPolicyForm();
 
   const prog = getDecisionsProgress();
@@ -3815,23 +3437,45 @@ async function loadAdminDecisions() {
 
 /* ---------------- Admin Settings & Photos ---------------- */
 function hydrateAdminSettingsForm() {
-  if ($('#set-cal-url')) $('#set-cal-url').value = settings.cal_com_url || '';
-  if ($('#set-cal-retwist')) $('#set-cal-retwist').value = settings.cal_slug_retwist || '';
-  if ($('#set-cal-all3')) $('#set-cal-all3').value = settings.cal_slug_all3 || '';
-  if ($('#set-cal-reattach')) $('#set-cal-reattach').value = settings.cal_slug_reattach || '';
-  if ($('#set-cal-mobile')) $('#set-cal-mobile').value = settings.cal_slug_mobile || '';
+  const bSet = getBookingSettings();
+  if ($('#set-booking-enabled')) $('#set-booking-enabled').checked = bSet.enabled;
+  if ($('#set-booking-notice-hours')) $('#set-booking-notice-hours').value = String(bSet.noticeHours);
+  if ($('#set-booking-window-days')) $('#set-booking-window-days').value = String(bSet.windowDays);
+  if ($('#set-booking-policy-note')) $('#set-booking-policy-note').value = bSet.policyNote || '';
+  if ($('#dec-cal-status')) {
+    $('#dec-cal-status').textContent = settings.booking_settings_json ? 'Saved' : '';
+  }
 
-  if ($('#set-pay-cashapp')) $('#set-pay-cashapp').value = settings.pay_cashapp || '';
-  if ($('#set-pay-venmo')) $('#set-pay-venmo').value = settings.pay_venmo || '';
-  if ($('#set-pay-zelle')) $('#set-pay-zelle').value = settings.pay_zelle || '(480) 806-7675';
-  if ($('#set-pay-applepay')) $('#set-pay-applepay').value = settings.pay_applepay || '';
-  if ($('#set-pay-other')) $('#set-pay-other').value = settings.pay_other || '';
-  for (const amount of [20, 50]) $('#set-stripe-' + amount).value = settings['stripe_deposit_' + amount + '_url'] || '';
+  if ($('#set-stripe-pk')) $('#set-stripe-pk').value = settings.stripe_publishable_key || '';
+  if ($('#set-stripe-endpoint')) $('#set-stripe-endpoint').value = settings.stripe_payment_intent_endpoint || '';
+  for (const amount of [20, 50]) {
+    if ($('#set-stripe-' + amount)) $('#set-stripe-' + amount).value = settings['stripe_deposit_' + amount + '_url'] || '';
+  }
+  if ($('#set-paypal-client-id')) $('#set-paypal-client-id').value = settings.paypal_client_id || '';
+  const wallets = getEnabledWallets();
+  $$('[data-wallet-toggle]').forEach(cb => {
+    const key = cb.dataset.walletToggle;
+    if (key) cb.checked = wallets[key] !== false;
+  });
+  const payPill = $('#stripe-connection-pill');
+  if (payPill) {
+    const ready = hasPaymentsConfigured();
+    payPill.className = 'status-pill ' + (ready ? 'ok' : 'muted');
+    payPill.textContent = ready ? 'Connected' : 'Ready to connect';
+  }
 
   if ($('#set-dep-retwist')) $('#set-dep-retwist').value = settings.deposit_retwist || '20';
   if ($('#set-dep-all3')) $('#set-dep-all3').value = settings.deposit_all3 || '20';
   if ($('#set-dep-reattach')) $('#set-dep-reattach').value = settings.deposit_reattach || '50';
   if ($('#set-dep-mobile')) $('#set-dep-mobile').value = settings.deposit_mobile || '20';
+
+  const nSet = getNotificationSettings();
+  if ($('#set-notif-email')) $('#set-notif-email').value = nSet.ownerEmail || '';
+  if ($('#set-notif-client-email')) $('#set-notif-client-email').checked = nSet.clientEmailUpdates;
+  if ($('#set-notif-hair-banner')) $('#set-notif-hair-banner').checked = nSet.hairBanner;
+  if ($('#notifications-status')) {
+    $('#notifications-status').textContent = settings.notifications_json ? 'Saved' : '';
+  }
 
   for (let i = 1; i <= 4; i++) {
     if ($('#set-reel-' + i)) $('#set-reel-' + i).value = settings['reel_url_' + i] || '';
@@ -3934,46 +3578,84 @@ async function saveHours() {
   renderAdminHome();
 }
 
-/* ---------------- Cal.com guided setup + first-party fallback ---------------- */
-function syncCalWizard() {
-  const choice = $('input[name="dec_cal_choice"]:checked')?.value || 'first_party';
-  const wiz = $('#cal-wizard');
-  if (wiz) wiz.hidden = choice !== 'cal_com';
-  const list = $('#cal-event-list');
-  if (list) {
-    list.replaceChildren(...Object.keys(SERVICES).filter(k => isServiceActive(k)).map(k => {
-      const s = SERVICES[k];
-      const m = buildServicesModel().find(x => x.key === k) || {};
-      const li = document.createElement('li');
-      const text = `${s.name}${m.duration ? ' · ' + m.duration : ''}`;
-      li.innerHTML = `<span>${escapeHtml(text)}</span>`;
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'btn-admin-ghost btn-xs';
-      b.textContent = 'Copy name';
-      b.onclick = async () => {
-        try { await navigator.clipboard.writeText(s.name); b.textContent = 'Copied ✓'; } catch { b.textContent = s.name; }
-        setTimeout(() => { b.textContent = 'Copy name'; }, 1600);
-      };
-      li.append(b);
-      return li;
-    }));
+/* ---------------- Voice dictation for logo tweak notes ---------------- */
+function wireVoiceDictation(inputEl, btnEl, statusEl) {
+  if (!inputEl || !btnEl || btnEl.dataset.dictationWired) return;
+  btnEl.dataset.dictationWired = '1';
+  const RecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!RecognitionCtor) {
+    btnEl.disabled = false;
+    btnEl.addEventListener('click', () => {
+      if (statusEl) statusEl.textContent = 'Voice dictation is not supported in this browser — type your note directly.';
+      inputEl.focus();
+    });
+    return;
   }
-  const target = normalizeCalTarget(settings.cal_com_url);
-  const linkState = $('#cal-link-state');
-  if (linkState) {
-    linkState.className = 'status-pill ' + (target ? 'ok' : 'muted');
-    linkState.textContent = target ? `Connected: ${target.fullUrl}` : 'No Cal.com link yet';
-  }
-}
-function testCalLink() {
-  const raw = ($('#set-cal-url')?.value || '').trim();
-  const out = $('#cal-test-result');
-  if (!out) return;
-  const t = normalizeCalTarget(raw);
-  if (!raw) { out.innerHTML = 'Paste your Cal.com link first (for example <code>https://cal.com/locdinwithfaith</code>).'; return; }
-  if (!t) { out.textContent = 'That doesn’t look like a Cal.com link. It should look like https://cal.com/your-name.'; return; }
-  out.innerHTML = `Looks good: <b>${escapeHtml(t.fullUrl)}</b> · <a href="${escapeHtml(t.fullUrl)}" target="_blank" rel="noopener">Open it in a new tab ↗</a> to make sure your event types show, then tap Save.`;
+
+  let recognition = null;
+  let listening = false;
+  const setListening = active => {
+    listening = active;
+    btnEl.classList.toggle('is-listening', active);
+    btnEl.setAttribute('aria-pressed', active ? 'true' : 'false');
+    const label = btnEl.querySelector('span');
+    if (label) label.textContent = active ? 'Stop listening' : 'Dictate';
+  };
+
+  btnEl.addEventListener('click', () => {
+    if (listening && recognition) {
+      try { recognition.stop(); } catch { /* ignore */ }
+      setListening(false);
+      if (statusEl) statusEl.textContent = 'Dictation stopped.';
+      return;
+    }
+
+    recognition = new RecognitionCtor();
+    recognition.lang = 'en-US';
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+
+    setListening(true);
+    if (statusEl) statusEl.textContent = 'Listening… speak your tweak note now.';
+
+    recognition.onresult = event => {
+      let transcript = '';
+      for (let i = event.resultIndex || 0; i < (event.results?.length || 0); i++) {
+        const res = event.results[i];
+        if (res && res[0]?.transcript) transcript += res[0].transcript + ' ';
+      }
+      const clean = transcript.trim();
+      if (clean) {
+        const existing = inputEl.value.trim();
+        inputEl.value = existing ? `${existing} ${clean}` : clean;
+        inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+        if (statusEl) statusEl.textContent = 'Voice note added. Review and tap Save & publish logo.';
+      }
+    };
+
+    recognition.onerror = event => {
+      setListening(false);
+      const err = event?.error || 'unknown';
+      if (statusEl) {
+        statusEl.textContent = err === 'not-allowed' || err === 'service-not-allowed'
+          ? 'Microphone permission blocked — allow mic access or type your note.'
+          : err === 'no-speech'
+            ? 'No speech heard — tap Dictate and speak clearly.'
+            : 'Voice dictation unavailable right now — type your note directly.';
+      }
+    };
+
+    recognition.onend = () => {
+      setListening(false);
+    };
+
+    try {
+      recognition.start();
+    } catch {
+      setListening(false);
+      if (statusEl) statusEl.textContent = 'Could not start microphone — type your note directly.';
+    }
+  });
 }
 
 /* ---------------- Hair photo rule (setup-hair) ---------------- */
@@ -4403,6 +4085,71 @@ function setAdminAuthMode(mode) {
   if (pwForm) pwForm.hidden = mode !== 'password';
 }
 
+function loadOgIdSession() {
+  try {
+    const raw = localStorage.getItem(OGID_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.access_token || !parsed.user?.email) return null;
+    if (parsed.expires_at && parsed.expires_at * 1000 < Date.now()) {
+      localStorage.removeItem(OGID_STORAGE_KEY);
+      return null;
+    }
+    return parsed;
+  } catch { return null; }
+}
+
+function saveOgIdSession(next) {
+  ogIdSession = next || null;
+  try {
+    if (next) localStorage.setItem(OGID_STORAGE_KEY, JSON.stringify(next));
+    else localStorage.removeItem(OGID_STORAGE_KEY);
+  } catch { /* ignore */ }
+}
+
+async function fetchOgIdUser(accessToken) {
+  if (!accessToken) return null;
+  try {
+    const res = await fetch(`${OGID_SUPABASE_URL}/auth/v1/user`, {
+      headers: { apikey: OGID_ANON_KEY, Authorization: `Bearer ${accessToken}` }
+    });
+    if (!res.ok) return null;
+    const user = await res.json();
+    return user && user.email ? user : null;
+  } catch { return null; }
+}
+
+function startOgIdOAuth() {
+  try {
+    sessionStorage.setItem('faith_auth_target', 'admin');
+    sessionStorage.setItem('faith_ogid_oauth_pending', '1');
+  } catch { /* ignore */ }
+  const redirectTo = `${location.origin}/admin/?ogid=1`;
+  location.assign(`${OGID_SUPABASE_URL}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(redirectTo)}`);
+}
+
+async function signInOgIdPassword(email, password) {
+  const res = await fetch(`${OGID_SUPABASE_URL}/auth/v1/token?grant_type=password`, {
+    method: 'POST',
+    headers: { apikey: OGID_ANON_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.access_token) {
+    return { error: data.error_description || data.msg || data.message || 'OG-ID sign-in failed.' };
+  }
+  const user = data.user || await fetchOgIdUser(data.access_token);
+  if (!user || !user.email) return { error: 'OG-ID account email missing.' };
+  const s = {
+    access_token: data.access_token,
+    refresh_token: data.refresh_token || '',
+    expires_at: data.expires_in ? Math.floor(Date.now() / 1000) + Number(data.expires_in) : (data.expires_at || 0),
+    user
+  };
+  saveOgIdSession(s);
+  return { session: s };
+}
+
 async function refreshAdminView() {
   const loading = $('#admin-auth-loading');
   const gate = $('#admin-signin-gate');
@@ -4428,7 +4175,10 @@ async function refreshAdminView() {
 
   if ($('#admin-back-to-sample')) $('#admin-back-to-sample').hidden = !PREVIEW;
 
-  if (!session) {
+  if (!ogIdSession) ogIdSession = loadOgIdSession();
+  const activeAuth = session || ogIdSession;
+
+  if (!activeAuth) {
     isAdminVerified = false;
     if (userBar) userBar.hidden = true;
     if (notAdminBox) notAdminBox.hidden = true;
@@ -4449,19 +4199,34 @@ async function refreshAdminView() {
   }
 
   adminSampleMode = false;
-  if (signedEmail) signedEmail.textContent = session.user.email || 'Signed in';
+  const activeEmail = activeAuth.user?.email || '';
+  if (signedEmail) signedEmail.textContent = session ? (activeEmail || 'Signed in') : `${activeEmail || 'OG-ID'} (OG-ID)`;
   if (userBar) userBar.hidden = false;
 
-  // Verify studio admin privilege via is_studio_admin() RPC (fail closed)
+  // Verify studio admin privilege via is_studio_admin() (Supabase session) or OG-ID user + admin_email_allowed() (fail closed)
   let allowed = false;
-  try {
-    const { data, error } = await sb.rpc('is_studio_admin');
-    allowed = !error && data === true;
-  } catch {
-    allowed = false;
+  if (session && sb) {
+    try {
+      const { data, error } = await sb.rpc('is_studio_admin');
+      allowed = !error && data === true;
+    } catch {
+      allowed = false;
+    }
+  } else if (ogIdSession && sb) {
+    try {
+      const verifiedUser = await fetchOgIdUser(ogIdSession.access_token);
+      if (verifiedUser?.email) {
+        const { data, error } = await sb.rpc('admin_email_allowed', { p_email: verifiedUser.email });
+        allowed = !error && data === true;
+      } else {
+        saveOgIdSession(null);
+      }
+    } catch {
+      allowed = false;
+    }
   }
 
-  if (allowed) {
+  if (allowed && session && sb) {
     try {
       const check = await sb.from('site_settings').select('key,value');
       if (!check.error && Array.isArray(check.data)) {
@@ -4583,7 +4348,8 @@ async function ensureAdminBooted() {
   $('#hours-load-imported')?.addEventListener('click', () => { $('#hours-picker').dataset.touched = '1'; renderHoursPicker(defaultHoursModel()); });
   $('#save-dec-hours')?.addEventListener('click', saveHours);
 
-  // Logo
+  // Logo + voice dictation
+  wireVoiceDictation($('#dec-logo-note'), $('#dec-logo-note-mic'), $('#dec-logo-note-dictation-status'));
   if ($('#save-dec-logo')) {
     $('#save-dec-logo').onclick = async () => {
       const logoObj = (window.FAITH_LOGOS || []).find(l => l.id === selectedLogoId) || { id: selectedLogoId, name: selectedLogoId };
@@ -4591,55 +4357,26 @@ async function ensureAdminBooted() {
     };
   }
 
-  // Calendar choice + guided Cal.com setup
-  $$('input[name="dec_cal_choice"]').forEach(r => r.addEventListener('change', syncCalWizard));
-  $('#cal-test-btn')?.addEventListener('click', testCalLink);
+  // Built-in booking controls (100% first-party, zero Cal.com)
   if ($('#save-dec-calendar')) {
     $('#save-dec-calendar').onclick = async () => {
-      const provider = $('input[name="dec_cal_choice"]:checked')?.value || 'first_party';
-      const ok = await saveDecisionRow('booking_calendar', { calendar_provider: provider }, '#dec-cal-status');
-      if (ok && provider === 'first_party' && settings.cal_com_url) {
-        const res = await saveSettingsRows([{ key: 'cal_com_url', value: '' }]);
-        if (res.ok) { lastMountedCalTarget = ''; renderBookingScreen(); }
-      }
-      if (ok) $('#dec-cal-status').textContent = provider === 'first_party'
-        ? 'Saved — clients use your built-in request form.'
-        : (normalizeCalTarget(settings.cal_com_url) ? 'Saved — Cal.com live slots are on.' : 'Saved — finish step 3 below to connect your Cal.com link.');
-      syncCalWizard();
-      renderAdminHome();
-    };
-  }
-
-  if ($('#cal-settings-form')) {
-    $('#cal-settings-form').onsubmit = async e => {
-      e.preventDefault();
-      const st = $('#cal-settings-status');
-      const rawUrl = $('#set-cal-url').value.trim();
-      if (rawUrl && !normalizeCalTarget(rawUrl)) {
-        st.textContent = 'Enter a valid Cal.com link (for example https://cal.com/yourname) or leave blank to use the built-in booking form.';
-        return;
-      }
-      st.textContent = 'Saving calendar link…';
-      const rows = [
-        { key: 'cal_com_url', value: rawUrl },
-        { key: 'cal_slug_retwist', value: $('#set-cal-retwist').value.trim() },
-        { key: 'cal_slug_all3', value: $('#set-cal-all3').value.trim() },
-        { key: 'cal_slug_reattach', value: $('#set-cal-reattach').value.trim() },
-        { key: 'cal_slug_mobile', value: $('#set-cal-mobile').value.trim() }
-      ];
-      const res = await saveSettingsRows(rows);
-      if (!res.ok) { st.textContent = 'Not saved: ' + res.msg; return; }
-      if (rawUrl) await saveDecisionRow('booking_calendar', { calendar_provider: 'cal_com' }, '#dec-cal-status');
-      lastMountedCalTarget = '';
-      updateBookCtas();
+      const st = $('#dec-cal-status');
+      const bookingConfig = {
+        enabled: !!$('#set-booking-enabled')?.checked,
+        noticeHours: Math.max(1, Math.min(72, Number($('#set-booking-notice-hours')?.value) || 4)),
+        windowDays: Math.max(7, Math.min(180, Number($('#set-booking-window-days')?.value) || 60)),
+        policyNote: ($('#set-booking-policy-note')?.value || '').trim().slice(0, 240)
+      };
+      if (st) st.textContent = 'Saving booking settings…';
+      const res = await saveSettingsRows([
+        { key: 'booking_settings_json', value: JSON.stringify(bookingConfig) },
+        { key: 'cal_com_url', value: '' }
+      ]);
+      if (!res.ok) { if (st) st.textContent = 'Not saved: ' + res.msg; return; }
+      applyLogoAndPayHandles();
       renderBookingScreen();
-      syncCalWizard();
       renderAdminHome();
-      st.textContent = res.test
-        ? 'Saved in this browser (Test Mode). Open Public view → Book to see the calendar.'
-        : (rawUrl
-          ? 'Saved! Every Book button now uses your embedded Cal.com calendar. Your built-in request form stays as the fallback.'
-          : 'Cleared. Book buttons use the built-in first-party appointment request form on this site.');
+      if (st) st.textContent = savedMsg(res, 'Saved! Clients now use these built-in booking rules.');
     };
   }
 
@@ -4647,23 +4384,43 @@ async function ensureAdminBooted() {
     $('#deposit-settings-form').onsubmit = async e => {
       e.preventDefault();
       const st = $('#deposit-settings-status');
-      st.textContent = 'Saving pay handles…';
-      for (const amount of [20, 50]) {
-        const value = $('#set-stripe-' + amount).value.trim();
-        if (value && !stripePaymentUrl(value)) { st.textContent = 'Use an HTTPS Stripe Payment Link from buy.stripe.com.'; return; }
+      const pk = ($('#set-stripe-pk')?.value || '').trim();
+      const endpoint = ($('#set-stripe-endpoint')?.value || '').trim();
+      const paypalId = ($('#set-paypal-client-id')?.value || '').trim();
+
+      if (pk && !isValidStripePublishableKey(pk)) {
+        st.textContent = 'Stripe Publishable Key must start with pk_live_ or pk_test_.';
+        return;
       }
+      if (endpoint && !isValidHttpsEndpoint(endpoint)) {
+        st.textContent = 'PaymentIntent endpoint must be an HTTPS URL (e.g. https://.../create-payment-intent).';
+        return;
+      }
+      for (const amount of [20, 50]) {
+        const value = ($('#set-stripe-' + amount)?.value || '').trim();
+        if (value && !isValidStripePaymentLink(value)) {
+          st.textContent = `Use an HTTPS Stripe Payment Link (${amount}) from buy.stripe.com.`;
+          return;
+        }
+      }
+
+      const wallets = {};
+      $$('[data-wallet-toggle]').forEach(cb => {
+        if (cb.dataset.walletToggle) wallets[cb.dataset.walletToggle] = !!cb.checked;
+      });
+
+      st.textContent = 'Saving Stripe & payment settings…';
       const rows = [
-        { key: 'stripe_deposit_20_url', value: $('#set-stripe-20').value.trim() },
-        { key: 'stripe_deposit_50_url', value: $('#set-stripe-50').value.trim() },
-        { key: 'pay_cashapp', value: $('#set-pay-cashapp').value.trim() },
-        { key: 'pay_venmo', value: $('#set-pay-venmo').value.trim() },
-        { key: 'pay_zelle', value: $('#set-pay-zelle').value.trim() },
-        { key: 'pay_applepay', value: $('#set-pay-applepay').value.trim() },
-        { key: 'pay_other', value: $('#set-pay-other').value.trim() },
-        { key: 'deposit_retwist', value: String(Math.max(0, Number($('#set-dep-retwist').value) || 20)) },
-        { key: 'deposit_all3', value: String(Math.max(0, Number($('#set-dep-all3').value) || 20)) },
-        { key: 'deposit_reattach', value: String(Math.max(0, Number($('#set-dep-reattach').value) || 50)) },
-        { key: 'deposit_mobile', value: String(Math.max(0, Number($('#set-dep-mobile').value) || 20)) }
+        { key: 'stripe_publishable_key', value: pk },
+        { key: 'stripe_payment_intent_endpoint', value: endpoint },
+        { key: 'stripe_deposit_20_url', value: ($('#set-stripe-20')?.value || '').trim() },
+        { key: 'stripe_deposit_50_url', value: ($('#set-stripe-50')?.value || '').trim() },
+        { key: 'paypal_client_id', value: paypalId },
+        { key: 'universal_payments_wallets_json', value: JSON.stringify(wallets) },
+        { key: 'deposit_retwist', value: String(Math.max(0, Number($('#set-dep-retwist')?.value) || 20)) },
+        { key: 'deposit_all3', value: String(Math.max(0, Number($('#set-dep-all3')?.value) || 20)) },
+        { key: 'deposit_reattach', value: String(Math.max(0, Number($('#set-dep-reattach')?.value) || 50)) },
+        { key: 'deposit_mobile', value: String(Math.max(0, Number($('#set-dep-mobile')?.value) || 20)) }
       ];
       // Keep the Services editor deposits in step with these amounts.
       const saved = parseServicesJson();
@@ -4674,13 +4431,31 @@ async function ensureAdminBooted() {
       }
       const res = await saveSettingsRows(rows);
       if (!res.ok) { st.textContent = 'Not saved: ' + res.msg; return; }
+      hydrateAdminSettingsForm();
       applyLogoAndPayHandles();
       applyServicesToPage();
       renderBookingChoices();
       updateBookingSummaryStrip();
       renderServicesEditor();
       renderAdminHome();
-      st.textContent = savedMsg(res, 'Saved! Clients see these pay handles and deposit amounts right after requesting a booking.');
+      st.textContent = savedMsg(res, 'Saved! Universal Checkout and deposit amounts are updated on the live site.');
+    };
+  }
+
+  if ($('#notifications-settings-form')) {
+    $('#notifications-settings-form').onsubmit = async e => {
+      e.preventDefault();
+      const st = $('#notifications-status');
+      const notif = {
+        ownerEmail: ($('#set-notif-email')?.value || '').trim(),
+        clientEmailUpdates: !!$('#set-notif-client-email')?.checked,
+        hairBanner: !!$('#set-notif-hair-banner')?.checked
+      };
+      if (st) st.textContent = 'Saving notification preferences…';
+      const res = await saveSettingsRows([{ key: 'notifications_json', value: JSON.stringify(notif) }]);
+      if (!res.ok) { if (st) st.textContent = 'Not saved: ' + res.msg; return; }
+      renderAdminHome();
+      if (st) st.textContent = savedMsg(res, 'Saved! Notification preferences updated.');
     };
   }
 
@@ -4755,6 +4530,41 @@ async function ensureAdminBooted() {
   }
 
   await ensureSupabaseClient();
+  if ($('#admin-ogid-btn')) {
+    $('#admin-ogid-btn').onclick = () => {
+      const statusEl = $('#signin-status');
+      if (statusEl) statusEl.textContent = 'Opening OG-ID (id.oilgateai.com)…';
+      startOgIdOAuth();
+    };
+  }
+
+  if ($('#admin-ogid-pw-form')) {
+    $('#admin-ogid-pw-form').onsubmit = async e => {
+      e.preventDefault();
+      const email = ($('#admin-ogid-email')?.value || '').trim();
+      const password = $('#admin-ogid-password')?.value || '';
+      const statusEl = $('#signin-status');
+      if (!email || !password || !statusEl) return;
+
+      statusEl.textContent = 'Checking studio admin list…';
+      if (sb) {
+        const allowCheck = await sb.rpc('admin_email_allowed', { p_email: email });
+        if (allowCheck.error || allowCheck.data !== true) {
+          statusEl.textContent = "That email isn't on the studio admin list.";
+          return;
+        }
+      }
+      statusEl.textContent = 'Signing in with OG-ID…';
+      const res = await signInOgIdPassword(email, password);
+      if (res.error) {
+        statusEl.textContent = res.error;
+        return;
+      }
+      statusEl.textContent = 'Signed in with OG-ID!';
+      await refreshGlobalAuth();
+    };
+  }
+
   let pendingEmail = '';
   const sendBtn = $('#admin-send-btn');
   resumeCooldownIfActive(sendBtn, 'Send sign-in link', 'faith_admin_cooldown_until', 'admin');
@@ -4839,6 +4649,7 @@ async function ensureAdminBooted() {
   const doSignOut = async () => {
     await sb?.auth.signOut();
     session = null;
+    saveOgIdSession(null);
     isAdminVerified = false;
     await refreshGlobalAuth();
   };
@@ -4851,6 +4662,7 @@ async function refreshGlobalAuth() {
   if (sb && !session) {
     try { session = (await sb.auth.getSession()).data.session; } catch { session = null; }
   }
+  if (!ogIdSession) ogIdSession = loadOgIdSession();
   await Promise.all([
     refreshAdminView(),
     refreshClientAccountView()
@@ -4862,15 +4674,17 @@ async function processAuthCallbackOnBoot() {
   const cb = window.__FAITH_AUTH_CALLBACK__;
   const rawHash = cb?.rawHash ?? location.hash ?? '';
   const rawSearch = cb?.rawSearch ?? location.search ?? '';
+  const searchParamsInit = new URLSearchParams(rawSearch);
+  let isOgIdCallback = searchParamsInit.get('ogid') === '1';
+  if (!isOgIdCallback) {
+    try { isOgIdCallback = sessionStorage.getItem('faith_ogid_oauth_pending') === '1' && /access_token=|error=/i.test(rawHash); } catch { /* ignore */ }
+  }
   const hasCallback = !!cb ||
     /access_token=|refresh_token=|error=|error_code=|type=(magiclink|signup|recovery|email)/i.test(rawHash) ||
-    /[?&](code|token_hash|error)=/i.test(rawSearch);
+    /[?&](code|token_hash|error|ogid)=/i.test(rawSearch);
 
   let target = cb?.target || '';
-  if (!target) {
-    const sp = new URLSearchParams(rawSearch);
-    target = sp.get('auth_target') || '';
-  }
+  if (!target) target = searchParamsInit.get('auth_target') || '';
   if (!target) {
     try { target = sessionStorage.getItem('faith_auth_target') || ''; } catch { target = ''; }
   }
@@ -4907,6 +4721,23 @@ async function processAuthCallbackOnBoot() {
           target,
           message: humanAuthError(errCode + ' ' + errDesc)
         };
+      } else if (isOgIdCallback) {
+        const at = hashParams.get('access_token');
+        const rt = hashParams.get('refresh_token') || '';
+        const exp = Number(hashParams.get('expires_in') || 3600);
+        if (at) {
+          const user = await fetchOgIdUser(at);
+          if (user && user.email) {
+            saveOgIdSession({
+              access_token: at,
+              refresh_token: rt,
+              expires_at: Math.floor(Date.now() / 1000) + exp,
+              user
+            });
+          } else {
+            authCallbackError = { target: 'admin', message: 'Could not verify OG-ID session. Try signing in again.' };
+          }
+        }
       } else if (searchParams.get('code')) {
         const { data, error } = await client.auth.exchangeCodeForSession(searchParams.get('code'));
         if (error) authCallbackError = { target, message: humanAuthError(error) };
@@ -4928,7 +4759,10 @@ async function processAuthCallbackOnBoot() {
     } finally {
       authCallbackInFlight = false;
       window.__FAITH_AUTH_CALLBACK__ = null;
-      try { sessionStorage.removeItem('faith_auth_target'); } catch { /* ignore */ }
+      try {
+        sessionStorage.removeItem('faith_auth_target');
+        sessionStorage.removeItem('faith_ogid_oauth_pending');
+      } catch { /* ignore */ }
       try { history.replaceState(null, '', '/#' + target); } catch { location.hash = '#' + target; }
       if (typeof window.FAITH_NAVIGATE === 'function') window.FAITH_NAVIGATE(target);
       await refreshGlobalAuth();
@@ -4937,6 +4771,7 @@ async function processAuthCallbackOnBoot() {
   }
 
   // No callback — hydrate any persisted existing session quietly
+  ogIdSession = loadOgIdSession();
   try {
     const res = await client.auth.getSession();
     session = res.data?.session || null;
@@ -4972,6 +4807,7 @@ function getSampleClientRows() {
 function renderClientHairReminder(rows) {
   const box = $('#client-hair-reminder');
   if (!box) return;
+  if (!getNotificationSettings().hairBanner) { box.hidden = true; return; }
   const days = getHairPolicy().remind_days;
   const soon = rows.filter(r => r.status !== 'cancelled' && hairStatus(r) === 'needed' && r.appointment_time &&
     new Date(r.appointment_time).getTime() - Date.now() < days * 24 * 60 * 60 * 1000 + 12 * 60 * 60 * 1000 &&
@@ -5040,7 +4876,7 @@ function renderDevBar() {
     b.onclick = () => {
       const v = b.dataset.devView;
       if (v === 'public') location.hash = lastPublicHash || '#home';
-      else if (v === 'admin' || v === 'setup') { adminWantsSignIn = false; location.hash = v === 'setup' ? '#admin?tab=setup' : '#admin?tab=home'; setAdminTab(v === 'setup' ? 'setup' : 'home'); }
+      else if (v === 'admin' || v === 'setup') { adminWantsSignIn = false; location.hash = v === 'setup' ? '#admin?tab=settings' : '#admin?tab=home'; setAdminTab(v === 'setup' ? 'settings' : 'home'); }
       else openMobilePreview();
     };
   });
@@ -5050,7 +4886,7 @@ function renderDevBar() {
 function syncDevBar() {
   const h = location.hash || '#home';
   if (!h.startsWith('#admin') && !/access_token=|error_code=/.test(h)) lastPublicHash = h;
-  const v = currentDevView() === 'admin' && currentAdminTab === 'setup' ? 'setup' : currentDevView();
+  const v = currentDevView() === 'admin' && currentAdminTab === 'settings' ? 'setup' : currentDevView();
   $$('#devbar [data-dev-view]').forEach(b => b.classList.toggle('on', b.dataset.devView === v));
 }
 
@@ -5148,11 +4984,12 @@ async function loadAdminProfiles() {
 dashboard = mountStudioDashboard({ preview: PREVIEW, setTab: setAdminTab,
   hours: getHoursWindow,
   approve: async row => { const ok = await setDepositStatus(row, true); renderAdminHome(); return ok; },
-  proof: openProofScreenshot, hair: openHairPhotos,
+  hair: openHairPhotos,
   thumbnail: async (row, kind, path) => {
-    if (row.sample) return kind === 'proof' ? sampleProofUrl(row) : sampleHairUrl(path);
+    if (kind !== 'hair') return '';
+    if (row.sample) return sampleHairUrl(path);
     if (!sb || !session || !isAdminVerified || isTestMode()) return '';
-    const { data } = await sb.storage.from(kind === 'proof' ? 'deposit-proofs' : 'hair-photos').createSignedUrl(path, 300);
+    const { data } = await sb.storage.from('hair-photos').createSignedUrl(path, 300);
     return data?.signedUrl || '';
   },
   servicePrice: name => {

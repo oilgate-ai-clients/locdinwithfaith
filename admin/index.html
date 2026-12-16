@@ -18,7 +18,7 @@
         hash.indexOf('type=signup') !== -1 ||
         hash.indexOf('type=recovery') !== -1 ||
         hash.indexOf('type=email') !== -1 ||
-        /[?&](code|token_hash|error)=/i.test(search);
+        /[?&](code|token_hash|error|ogid|authorization_id)=/i.test(search);
       if (isAuthReturn) {
         var params = new URLSearchParams(search);
         params.set('auth_target', 'admin');

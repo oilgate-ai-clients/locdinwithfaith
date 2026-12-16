@@ -251,6 +251,22 @@
   .site-h .fl-serif-xl { font-size: 24px; }
   .site-h .fl-italic { font-size: 23px; }
 }
+.fl-v-signature-img { display: inline-flex; align-items: center; }
+.fl-brand-img { display: block; height: 42px; width: auto; max-width: 196px; object-fit: contain; }
+.fl-brand-img-light { display: none; }
+.site-h .fl-brand-img { height: 40px; max-width: 170px; }
+.foot .fl-brand-img { height: 52px; max-width: 220px; }
+#admin:not([data-theme="dark"]) .fl-brand-img-dark { display: none; }
+#admin:not([data-theme="dark"]) .fl-brand-img-light { display: block; }
+#admin:not([data-theme="dark"]) .lb-stage:not(.lb-stage-light) .fl-brand-img-dark { display: block; }
+#admin:not([data-theme="dark"]) .lb-stage:not(.lb-stage-light) .fl-brand-img-light { display: none; }
+.lb-stage-light .fl-brand-img-dark { display: none !important; }
+.lb-stage-light .fl-brand-img-light { display: block !important; }
+.lb-stage:not(.lb-stage-light) { background: radial-gradient(70% 90% at 70% 10%, rgba(255,107,181,.24), transparent 70%), #0A080A; }
+.logo-choice-stage .fl-brand-img { height: 64px; max-width: 188px; }
+@media (max-width: 480px) {
+  .site-h .fl-brand-img { height: 34px; max-width: 132px; }
+}
 @media (max-width: 380px) {
   .site-h .fl-main { font-size: 16px; }
   .site-h .fl-script-svg { height: 18px; max-width: 88px; }

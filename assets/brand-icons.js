@@ -182,15 +182,24 @@
     return el;
   }
 
+  const STATIC_SIGNATURE_ICONS = {
+    u16: 'assets/icons/favicon-16.png?v=r21-20261216',
+    u32: 'assets/icons/favicon-32.png?v=r21-20261216',
+    u180: 'assets/icons/apple-touch-icon.png?v=r21-20261216',
+    u192: 'assets/icons/icon-192.png?v=r21-20261216',
+    u512: 'assets/icons/icon-512.png?v=r21-20261216'
+  };
+
   let currentId = '';
   let manifestUrl = '';
   function apply(id) {
     const spec = specFor(id);
     if (!spec.id) return null;
     currentId = spec.id;
-    const u32 = dataUrl(spec.id, 32);
-    const u16 = dataUrl(spec.id, 16);
-    const u180 = dataUrl(spec.id, 180);
+    const isSig = spec.id === 'faith-studio-signature';
+    const u32 = isSig ? STATIC_SIGNATURE_ICONS.u32 : dataUrl(spec.id, 32);
+    const u16 = isSig ? STATIC_SIGNATURE_ICONS.u16 : dataUrl(spec.id, 16);
+    const u180 = isSig ? STATIC_SIGNATURE_ICONS.u180 : dataUrl(spec.id, 180);
     if (u32) ensureLink('faith-icon-32', 'icon', '32x32', 'image/png').href = u32;
     if (u16) ensureLink('faith-icon-16', 'icon', '16x16', 'image/png').href = u16;
     const hosted = window.FAITH_BRAND_ICON_URLS;
@@ -200,7 +209,9 @@
     const manifest = document.querySelector('link[rel="manifest"]');
     if (manifest) {
       const icons = [192, 512].map(size => ({
-        src: hosted && hosted.logo === spec.id && hosted['u' + size] || dataUrl(spec.id, size),
+        src: isSig
+          ? new URL(STATIC_SIGNATURE_ICONS['u' + size], location.origin + '/').href
+          : (hosted && hosted.logo === spec.id && hosted['u' + size] || dataUrl(spec.id, size)),
         sizes: `${size}x${size}`, type: 'image/png', purpose: 'any'
       }));
       const nextUrl = URL.createObjectURL(new Blob([JSON.stringify({
@@ -218,9 +229,10 @@
   }
 
   function previewHtml(id) {
-    const a = dataUrl(id, 16);
-    const b = dataUrl(id, 32);
-    const c = dataUrl(id, 180);
+    const isSig = id === 'faith-studio-signature';
+    const a = isSig ? STATIC_SIGNATURE_ICONS.u16 : dataUrl(id, 16);
+    const b = isSig ? STATIC_SIGNATURE_ICONS.u32 : dataUrl(id, 32);
+    const c = isSig ? STATIC_SIGNATURE_ICONS.u180 : dataUrl(id, 180);
     return `<span class="icon-prev"><img src="${a}" width="16" height="16" alt="16px browser tab icon"><small>16</small></span>` +
       `<span class="icon-prev"><img src="${b}" width="32" height="32" alt="32px browser tab icon"><small>32</small></span>` +
       `<span class="icon-prev icon-prev-app"><img src="${c}" width="60" height="60" alt="Phone home-screen icon"><small>180 · phone</small></span>`;
@@ -232,14 +244,14 @@
     blob,
     apply,
     previewHtml,
-    refresh: () => apply(currentId || (window.FAITH_LOGO_API && window.FAITH_LOGO_API.getActiveId()) || 'flyer-chrome-pink'),
+    refresh: () => apply(currentId || (window.FAITH_LOGO_API && window.FAITH_LOGO_API.getActiveId()) || 'faith-studio-signature'),
     get currentId() { return currentId; }
   };
 
   window.addEventListener('faith-logo-change', e => apply(e?.detail?.id));
 
   function boot() {
-    const id = window.FAITH_ACTIVE_LOGO || (window.FAITH_LOGO_API && window.FAITH_LOGO_API.getActiveId()) || 'flyer-chrome-pink';
+    const id = window.FAITH_ACTIVE_LOGO || (window.FAITH_LOGO_API && window.FAITH_LOGO_API.getActiveId()) || 'faith-studio-signature';
     apply(id);
     // Cormorant may finish loading after first paint; redraw monogram icons once fonts are ready.
     if (document.fonts && document.fonts.ready) {
