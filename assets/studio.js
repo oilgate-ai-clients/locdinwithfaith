@@ -5,10 +5,10 @@
 //   - Owner-scoped Customer Account (#account): appointments, profile, notification consent, hair photos
 //   - Verified reviews + Studio Admin (Overview, Calendar, Clients, Services, Photos, Reviews, Analytics, Settings)
 
-import { mountStudioDashboard } from './studio-dashboard.js?v=r22-20261216';
-import { phoenixDate, phoenixISO, openSlots, groupSlotsByPeriod, formatSelectedDay, calendarMarkup, shiftMonth, durationMinutes } from './booking-calendar.js?v=r22-20261216';
-import { mountFaithUniversalPayments } from '../payments/universal-payments.js?v=r22-20261216';
-import { isValidStripePublishableKey, isValidStripePaymentLink, isValidHttpsEndpoint } from '../payments/payments-core.js?v=r22-20261216';
+import { mountStudioDashboard } from './studio-dashboard.js?v=r23-20261216';
+import { phoenixDate, phoenixISO, openSlots, groupSlotsByPeriod, formatSelectedDay, calendarMarkup, shiftMonth, durationMinutes } from './booking-calendar.js?v=r23-20261216';
+import { mountFaithUniversalPayments } from '../payments/universal-payments.js?v=r23-20261216';
+import { isValidStripePublishableKey, isValidStripePaymentLink, isValidHttpsEndpoint } from '../payments/payments-core.js?v=r23-20261216';
 
 const MAX_CLIENT_PHOTO_BYTES = 10 * 1024 * 1024;
 const AUTH_STORAGE_KEY = 'faith-studio-auth';
@@ -2076,8 +2076,6 @@ async function refreshClientAccountView() {
   const loading = $('#client-auth-loading');
   const outBox = $('#client-signed-out');
   const inBox = $('#client-signed-in');
-  const badge = $('#client-signed-badge');
-  const signOutBtn = $('#client-signout');
 
   if (loading) loading.hidden = !authCallbackInFlight;
   if (authCallbackInFlight) {
@@ -2089,21 +2087,7 @@ async function refreshClientAccountView() {
   const signedIn = !!session?.user;
   if (outBox) outBox.hidden = signedIn;
   if (inBox) inBox.hidden = !signedIn;
-  if (signOutBtn) signOutBtn.hidden = !signedIn;
-  if (badge) {
-    badge.textContent = signedIn
-      ? `Signed in as ${session.user.email || 'client'} · Session saved`
-      : 'Free email sign-in · Session stays signed in';
-  }
-  const headerAccountBtn = $('#header-account-btn');
-  if (headerAccountBtn) {
-    headerAccountBtn.classList.toggle('is-signed-in', signedIn);
-    const label = signedIn
-      ? `Client Account (${session.user.email || 'signed in'})`
-      : 'Client Account';
-    headerAccountBtn.setAttribute('aria-label', label);
-    headerAccountBtn.title = label;
-  }
+  refreshSiteAccountMenu();
 
   if (authCallbackError && authCallbackError.target === 'account') {
     const st = $('#client-auth-status');
@@ -2233,13 +2217,6 @@ function wireClientAccount() {
       st.textContent = `Confirmation email sent to ${email}. Tap the link in that email once to activate your account.`;
       st.classList.add('ok');
     }
-  });
-
-  $('#client-signout')?.addEventListener('click', async () => {
-    const client = await ensureSupabaseClient();
-    await client?.auth.signOut();
-    session = null;
-    await refreshGlobalAuth();
   });
 
   $('#client-profile-form')?.addEventListener('submit', async e => {
@@ -2537,7 +2514,7 @@ function renderAdminHome() {
   const authEl = $('#conn-auth-status');
   if (authEl) {
     authEl.className = 'status-pill ' + (isAdminVerified ? 'ok' : 'muted');
-    authEl.textContent = isAdminVerified ? (ogIdSession ? 'OG-ID live' : 'Working') : 'Sign in required';
+    authEl.textContent = isAdminVerified ? 'Connected' : 'Sign in required';
   }
 
   const payEl = $('#conn-payments-status');
@@ -4151,15 +4128,6 @@ async function ensureAdminBooted() {
     };
   }
 
-  const doSignOut = async () => {
-    await sb?.auth.signOut();
-    session = null;
-    saveOgIdSession(null);
-    isAdminVerified = false;
-    await refreshGlobalAuth();
-  };
-  if ($('#signout')) $('#signout').onclick = doSignOut;
-  if ($('#admin-not-authorized-signout')) $('#admin-not-authorized-signout').onclick = doSignOut;
 }
 
 /* ---------------- Auth Callback Processor & Global Sync ---------------- */
@@ -4172,6 +4140,7 @@ async function refreshGlobalAuth() {
     refreshAdminView(),
     refreshClientAccountView()
   ]);
+  refreshSiteAccountMenu();
 }
 
 async function processAuthCallbackOnBoot() {
@@ -4321,37 +4290,95 @@ function renderClientHairReminder(rows) {
     <span>Your ${escapeHtml(String(target.service_name || 'appointment').split(' · ')[0])} on ${escapeHtml(formatDateTime(target.appointment_time))} still needs a “how my hair looks now” photo. Upload it on that booking below — it goes privately to Faith.</span>`;
 }
 
-/* ---------------- Admin Account Circle (Public / Admin switch, Setup, Decisions, Sign out) ---------------- */
+/* ---------------- Universal Account Circle (public header + Studio Admin header) ----------------
+   Same menu on every page: who is signed in, My Locs & Bookings, Public site / Studio Admin switch,
+   Setup and Decisions for verified admins, and the only Sign out control on the site. */
 let lastPublicHash = '#home';
+const ACCOUNT_MENUS = [
+  { btn: '#admin-acct-btn', menu: '#admin-acct-menu' },
+  { btn: '#header-account-btn', menu: '#site-acct-menu' }
+];
 function syncAccountMenu() {
   const h = location.hash || '#home';
   if (!h.startsWith('#admin') && !/access_token=|error_code=/.test(h)) lastPublicHash = h;
   const view = h.startsWith('#admin') ? (currentAdminTab === 'settings' ? 'setup' : 'admin') : 'public';
-  $$('#admin-acct-menu [data-acct-view]').forEach(b => b.setAttribute('aria-current', String(b.dataset.acctView === view)));
+  $$('#admin-acct-menu [data-acct-view], #site-acct-menu [data-acct-view]').forEach(b => b.setAttribute('aria-current', String(b.dataset.acctView === view)));
 }
-function setAccountMenuOpen(open) {
-  const btn = $('#admin-acct-btn'), menu = $('#admin-acct-menu');
+function setAccountMenuOpen(open, m = ACCOUNT_MENUS[0]) {
+  const btn = $(m.btn), menu = $(m.menu);
   if (!btn || !menu) return;
   menu.hidden = !open;
   btn.setAttribute('aria-expanded', String(open));
 }
+function closeAccountMenus() { ACCOUNT_MENUS.forEach(m => setAccountMenuOpen(false, m)); }
+function refreshSiteAccountMenu() {
+  const btn = $('#header-account-btn');
+  if (!btn) return;
+  const auth = session || ogIdSession;
+  const signedIn = !!auth;
+  const email = auth?.user?.email || '';
+  btn.classList.toggle('is-signed-in', signedIn);
+  btn.setAttribute('aria-label', signedIn ? `Account menu (${email || 'signed in'})` : 'Account menu');
+  btn.title = signedIn ? (email || 'Account') : 'Account';
+  const label = $('#site-acct-label'), who = $('#site-acct-email'), acct = $('#site-acct-account');
+  if (label) label.textContent = signedIn ? 'Signed in as' : 'Not signed in';
+  if (who) who.textContent = signedIn ? (email || 'Signed in') : '';
+  if (acct) acct.textContent = signedIn ? 'My Locs & Bookings' : 'Sign in';
+  const isAdmin = signedIn && isAdminVerified;
+  if ($('#site-acct-switch')) $('#site-acct-switch').hidden = !isAdmin;
+  $$('#site-acct-menu [data-acct-admin]').forEach(b => { b.hidden = !isAdmin; });
+  if ($('#site-signout')) $('#site-signout').hidden = !signedIn;
+}
+async function signOutEverywhere() {
+  const client = sb || await ensureSupabaseClient();
+  try { await client?.auth.signOut(); } catch { /* still clear local state below */ }
+  session = null;
+  saveOgIdSession(null);
+  isAdminVerified = false;
+  await refreshGlobalAuth();
+}
+function openAccountView(v) {
+  if (v === 'public') { location.hash = lastPublicHash.startsWith('#admin') ? '#home' : lastPublicHash; return; }
+  if (v === 'account') { location.hash = '#account'; return; }
+  if (v === 'admin') { location.hash = '#admin?tab=home'; setAdminTab('home'); return; }
+  if (v === 'setup') { location.hash = '#admin?tab=settings'; setAdminTab('settings'); return; }
+  if (v === 'decisions') { location.hash = '#admin?tab=decisions'; jumpToAdmin('settings', 'admin-decisions-progress'); }
+}
 function wireAccountMenu() {
-  const btn = $('#admin-acct-btn'), menu = $('#admin-acct-menu');
-  if (!btn || !menu || btn.dataset.wired) return;
-  btn.dataset.wired = '1';
-  btn.addEventListener('click', e => { e.stopPropagation(); setAccountMenuOpen(menu.hidden); });
-  document.addEventListener('click', e => { if (!menu.hidden && !e.target.closest('.admin-acct')) setAccountMenuOpen(false); });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !menu.hidden) { setAccountMenuOpen(false); btn.focus(); } });
-  menu.addEventListener('click', e => {
-    const item = e.target.closest('[data-acct-view]');
-    if (!item) return;
-    setAccountMenuOpen(false);
-    const v = item.dataset.acctView;
-    if (v === 'public') { location.hash = lastPublicHash.startsWith('#admin') ? '#home' : lastPublicHash; return; }
-    if (v === 'admin') { location.hash = '#admin?tab=home'; setAdminTab('home'); return; }
-    if (v === 'setup') { location.hash = '#admin?tab=settings'; setAdminTab('settings'); return; }
-    if (v === 'decisions') { location.hash = '#admin?tab=decisions'; jumpToAdmin('settings', 'admin-decisions-progress'); }
+  ACCOUNT_MENUS.forEach(m => {
+    const btn = $(m.btn), menu = $(m.menu);
+    if (!btn || !menu || btn.dataset.wired) return;
+    btn.dataset.wired = '1';
+    btn.addEventListener('click', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      const open = menu.hidden;
+      closeAccountMenus();
+      setAccountMenuOpen(open, m);
+    });
+    menu.addEventListener('click', async e => {
+      if (e.target.closest('[data-acct-signout], #signout')) {
+        closeAccountMenus();
+        await signOutEverywhere();
+        return;
+      }
+      const item = e.target.closest('[data-acct-view]');
+      if (!item) return;
+      closeAccountMenus();
+      openAccountView(item.dataset.acctView);
+    });
   });
+  if (document.documentElement.dataset.acctMenusWired) return;
+  document.documentElement.dataset.acctMenusWired = '1';
+  document.addEventListener('click', e => { if (!e.target.closest('.admin-acct, .site-acct')) closeAccountMenus(); });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    const m = ACCOUNT_MENUS.find(x => $(x.menu) && !$(x.menu).hidden);
+    if (!m) return;
+    closeAccountMenus();
+    $(m.btn)?.focus();
+  });
+  window.addEventListener('hashchange', closeAccountMenus);
 }
 
 /* ---------------- Route Listener ---------------- */
@@ -4407,6 +4434,7 @@ wireBookingInteractions();
 wireHairStep();
 wireReviewSubmission();
 wireLookbookModal();
+wireAccountMenu();
 wireClientAccount();
 wirePhotoEditor();
 wirePhotoEditOnPage();

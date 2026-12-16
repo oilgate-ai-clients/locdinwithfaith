@@ -1,5 +1,5 @@
-import { studioOverview } from './studio-overview.js?v=r22-20261216';
-import { mountAdminCalendar } from './admin-calendar.js?v=r22-20261216';
+import { studioOverview } from './studio-overview.js?v=r23-20261216';
+import { mountAdminCalendar } from './admin-calendar.js?v=r23-20261216';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(n);

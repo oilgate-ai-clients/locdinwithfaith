@@ -15,7 +15,7 @@ import {
   buildPaymentElementOptions,
   buildExpressCheckoutOptions,
   isValidStripePaymentLink
-} from './payments-core.js?v=r22-20261216';
+} from './payments-core.js?v=r23-20261216';
 
 let stripeScriptPromise = null;
 let paypalScriptPromise = null;
@@ -86,7 +86,7 @@ function loadExternalScript(src, cacheKey) {
 async function loadBaseConfig() {
   if (cachedBaseConfig) return cachedBaseConfig;
   try {
-    const res = await fetch('payments/payments-config.json?v=r22-20261216', { cache: 'no-store' });
+    const res = await fetch('payments/payments-config.json?v=r23-20261216', { cache: 'no-store' });
     if (res.ok) {
       cachedBaseConfig = await res.json();
       return cachedBaseConfig;

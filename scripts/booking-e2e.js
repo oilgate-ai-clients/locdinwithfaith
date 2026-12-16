@@ -9,6 +9,53 @@ async page => {
   });
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
   const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  const ready = () => page.waitForFunction(() => document.documentElement.dataset.faithReady === 'true');
+  // Visible-or-not, every Sign out control must live inside an Account Circle menu; no session/dev copy anywhere.
+  const sweep = () => page.evaluate(() => ({
+    robotic: /session saved|session stays signed in|og-id live/i.test(document.body.textContent),
+    strayOut: [...document.querySelectorAll('button, a, [role="button"], [role="menuitem"]')]
+      .filter(el => /sign\s*out/i.test(el.textContent) && !el.closest('[id$="-acct-menu"]')).map(el => el.id || el.textContent.trim())
+  }));
+
+  // Full-site sweep: no robotic session copy, no standalone Sign out outside the Account Circle menus.
+  for (const hash of ['#home', '#services', '#book', '#account', '#admin']) {
+    await page.goto(origin + '/' + hash);
+    await ready();
+    const s = await sweep();
+    check(!s.robotic, `${hash}: no robotic session copy`);
+    check(s.strayOut.length === 0, `${hash}: no standalone Sign out (${s.strayOut.join(', ')})`);
+    check(await overflow() <= 0, `${hash}: 0px horizontal overflow`);
+  }
+  check(await page.locator('#mnav a').evaluateAll(as => as.every(a => !/sign\s*(in|out)/i.test(a.textContent))), '#mnav: navigation links only, no Sign in / Sign out');
+  check(await page.locator('#mnav button').count() === 0, '#mnav: no buttons');
+
+  // Public header: universal Account Circle opens its dropdown on every public page.
+  for (const hash of ['#home', '#services', '#book', '#account']) {
+    await page.goto(origin + '/' + hash);
+    await ready();
+    if (await page.locator('#mnav').evaluate(el => el.classList.contains('open'))) await page.locator('#menubtn').click();
+    await page.locator('#header-account-btn').click();
+    check(await page.locator('#site-acct-menu').isVisible(), `${hash}: public Account Circle opens its menu`);
+    check(await page.locator('#header-account-btn').getAttribute('aria-expanded') === 'true', `${hash}: Account Circle aria-expanded`);
+    check(await overflow() <= 0, `${hash}: 0px overflow with Account menu open`);
+    await page.keyboard.press('Escape');
+    check(!(await page.locator('#site-acct-menu').isVisible()), `${hash}: Escape closes the Account menu`);
+  }
+  if (width < 980) {
+    await page.locator('#menubtn').click();
+    check(await page.locator('#mnav').isVisible(), '#mnav: mobile drawer opens');
+    const s = await sweep();
+    check(s.strayOut.length === 0 && !s.robotic, '#mnav open: no standalone Sign out, no robotic copy');
+    await page.locator('#menubtn').click();
+  }
+  await page.goto(origin + '/#home');
+  await ready();
+  await page.locator('#header-account-btn').click();
+  check(await page.locator('#site-acct-account').isVisible() && (await page.locator('#site-acct-account').innerText()).trim() === 'Sign in', 'public menu (signed out): clean Sign in entry');
+  check(!(await page.locator('#site-signout').isVisible()) && !(await page.locator('#site-acct-switch').isVisible()), 'public menu (signed out): no Sign out, no admin switch');
+  await page.locator('#site-acct-account').click();
+  await page.waitForFunction(() => location.hash === '#account');
+  check(true, 'public menu: Sign in routes to #account');
 
   // Admin: universal Account Circle, no Test Mode, no standalone Deposits tab or Sign out button.
   await page.goto(origin + '/#admin');
@@ -24,6 +71,8 @@ async page => {
   check(await page.locator('#admin-acct-menu').isVisible(), 'admin: Account Circle opens its menu');
   check(await page.locator('#admin-acct-menu [data-acct-view="public"]').isVisible() && await page.locator('#admin-acct-menu [data-acct-view="admin"]').isVisible(), 'admin: Public / Admin switch in menu');
   check(await page.locator('#admin-acct-menu [data-acct-view="setup"]').count() === 1 && await page.locator('#admin-acct-menu [data-acct-view="decisions"]').count() === 1, 'admin: Setup and Decisions in menu');
+  check(await page.locator('#admin-acct-menu [data-acct-view="account"]').count() === 1 && await page.locator('#site-acct-menu [data-acct-view="account"]').count() === 1, 'parity: My Locs & Bookings in both Account Circle menus');
+  check(await page.locator('#site-acct-menu [data-acct-view="setup"]').count() === 1 && await page.locator('#site-acct-menu [data-acct-view="decisions"]').count() === 1 && await page.locator('#site-acct-menu [data-acct-signout]').count() === 1, 'parity: public menu carries Setup, Decisions and Sign out');
   check(await page.locator('#admin-signin-gate').isVisible(), 'admin: signed-out visitors see the real sign-in gate (no sample admin)');
   check(await overflow() <= 0, 'admin: 0px horizontal overflow');
   await page.locator('#admin-acct-menu [data-acct-view="public"]').click();
