@@ -18,8 +18,8 @@
 #edit-request { color: var(--pink-chrome); min-width: 44px; min-height: 44px; font-size: 15px; }
 #book .checkout-total { font-weight: 600; }
 #book .checkout-total b { color: var(--pink-chrome); font-size: 20px; }
-#book [data-reviewing] #book-request-submit,
-#book [data-reviewing] #book-request-submit + a { visibility: hidden; }
+#book .request-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+#book [data-reviewing] .request-controls, #book #book-request-status:empty { display: none; }
 #universal-deposit-checkout:empty, .up-form-msg:empty { display: none; }
 .up-faith-shell { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .up-marks {
