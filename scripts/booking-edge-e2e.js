@@ -5,7 +5,8 @@ async page => {
   page.on('pageerror',e => errors.push(e.message));
   page.on('console',m => {if(m.type()==='error') errors.push(m.text());});
   page.on('request',r => {if(r.url().includes('.supabase.co/') && ['POST','PATCH','PUT','DELETE'].includes(r.method()) && !r.url().includes('/rpc/booking_busy_intervals')) writes.push(r.method());});
-  await page.goto(origin+'/#book'); await page.reload();
+  await page.goto(origin+'/#book', {waitUntil:'domcontentloaded'});
+  await page.reload({waitUntil:'domcontentloaded'});
   await page.waitForFunction(() => document.documentElement.dataset.faithReady === 'true');
   await page.locator('[data-pick-service="retwist"]').click();
   await page.locator('#book-mobile-btn').click();

@@ -20,6 +20,7 @@
 <link rel="stylesheet" href="assets/studio-dashboard.css?v=r23-20261216">
 <link rel="stylesheet" href="assets/booking-calendar.css?v=r23-20261216">
 <link rel="stylesheet" href="payments/universal-payments.css?v=r25-20261216">
+<link rel="stylesheet" href="assets/booking-steps.css?v=r26-20261217">
 <!-- Oilgate family footer (Crew x AI), owner rule 2026-12-10. Logos come from oilgateai.com/brand. -->
 <script type="module" src="https://oilgateai.com/brand/footer.js"></script>
 </head>
@@ -344,10 +345,6 @@
                 <div class="flyer-row"><b>21+ Locs</b><span>Starting at $150</span></div>
               </div>
             </div>
-            <div class="flyer-fullhead">
-              <div><b>Full-Head Reattachment</b><small>(Wash Included)</small></div>
-              <div class="big">From $250</div>
-            </div>
             <div class="flyer-box">
               <div class="flyer-box-h">Reattachment Add-Ons</div>
               <div class="flyer-rows">
@@ -360,14 +357,23 @@
             <p class="flyer-fine">Final price varies by loc count, size &amp; condition · Photos required before booking.</p>
             <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
               <a href="#book?service=reattach" data-book-cta data-book-service="reattach" class="btn btn-bright btn-sm">Book Loc Reattachments</a>
-              <a href="#book?service=fullhead" data-book-cta data-book-service="fullhead" class="btn btn-ghost btn-sm">Book Full-Head Reattachment ($250+)</a>
               <a href="#account" class="proof-inline-link" style="margin-top:0;color:var(--pink-chrome)">Upload loc photos in My Account →</a>
             </div>
           </div>
         </article>
 
+        <article class="svc-card" data-svc-card="fullhead">
+          <div class="svc-card-head"><span class="svc-num">Service 04 · Full-Head Reattachment</span><span class="svc-num" data-svc-deposit="fullhead">$50 Deposit</span></div>
+          <div class="svc-card-body">
+            <div class="svc-card-title-row"><h2 data-svc-name="fullhead">Full-Head Reattachment</h2><span class="svc-price" data-svc-price="fullhead">From $250</span></div>
+            <div class="svc-meta" data-svc-meta="fullhead">Up to 4 hr · $50 deposit toward total</div>
+            <p class="svc-meta" data-service-description>Wash included · consultation photos required.</p>
+            <div><a href="#book?service=fullhead" data-book-cta data-book-service="fullhead" class="btn btn-bright btn-sm">Book Full-Head Reattachment</a></div>
+          </div>
+        </article>
+
         <article class="svc-card" data-svc-card="treatment">
-          <div class="svc-card-head"><span class="svc-num">Service 04 · Scalp &amp; Loc Care</span><span class="svc-num">15–45 min</span></div>
+          <div class="svc-card-head"><span class="svc-num">Service 05 · Scalp &amp; Loc Care</span><span class="svc-num">15–45 min</span></div>
           <div class="svc-card-body">
             <div class="svc-card-title-row"><h2 data-svc-name="treatment">Treatments</h2><span class="svc-price" data-svc-price="treatment">$30+</span></div>
             <div class="svc-meta">Nourishing loc &amp; scalp treatments</div>
@@ -384,7 +390,7 @@
         </article>
 
         <article class="svc-card" data-svc-card="mobile">
-          <div class="svc-card-head"><span class="svc-num">Service 05 · Travel Available</span><span class="svc-num">Phoenix Metro</span></div>
+          <div class="svc-card-head"><span class="svc-num">Service 06 · Travel Available</span><span class="svc-num">Phoenix Metro</span></div>
           <div class="svc-card-body">
             <img data-slot="svc-mobile" class="service-photo" src="assets/faith-at-work.webp?v=r19-20261208" width="506" height="639" loading="lazy" alt="Faith working behind a seated client during styling">
             <div class="svc-card-title-row"><h2 data-svc-name="mobile">Mobile Service</h2><span class="svc-price" data-svc-price="mobile">+$20 / +$35</span></div>
@@ -457,47 +463,25 @@
       <div class="book-head">
         <div class="eyebrow">Book online</div>
         <h1>Lock in your <em>chair.</em></h1>
-        <p class="lead">Choose a service and time, then review your appointment request.</p>
       </div>
 
-      <div class="book-steps-bar" aria-label="Booking steps">
-        <span class="book-step-pill on" data-bstep="1"><i>1</i> Pick service</span>
-        <span class="book-step-pill" data-bstep="2"><i>2</i> Pick time &amp; info</span>
-        <span class="book-step-pill" data-bstep="3"><i>3</i> Review &amp; deposit</span>
-      </div>
-
-      <!-- Step 1: Separated services (including Full-Head Reattachment) + Mobile visit -->
-      <h2>1. Choose Your Service</h2>
-      <div class="book-choices" id="book-choices" role="group" aria-label="Choose a service"></div>
+      <div id="first-party-booking-section">
+        <nav class="book-steps-bar" aria-label="Booking steps">
+          <button type="button" class="book-step-pill on" data-bstep="1" aria-controls="step-location" aria-current="step"><i>1</i> Location</button>
+          <button type="button" class="book-step-pill" data-bstep="2" aria-controls="step-services"><i>2</i> Services</button>
+          <button type="button" class="book-step-pill" data-bstep="3" aria-controls="step-time"><i>3</i> Date &amp; time</button>
+          <button type="button" class="book-step-pill" data-bstep="4" aria-controls="step-info"><i>4</i> Checkout</button>
+        </nav>
+        <form id="booking-request-form" class="client-form">
+        <section class="booking-step" id="step-location" aria-labelledby="location-heading">
+          <h2 tabindex="-1" id="location-heading">1. Location</h2>
       <div class="visit-choices" role="group" aria-label="Visit location">
-      <button type="button" class="btn btn-dark" id="book-studio-btn" aria-pressed="true">Studio visit<span>17 West Vernon Avenue, Phoenix, AZ 85003</span></button>
-      <button type="button" class="book-mobile-choice" id="book-mobile-btn" data-pick-service="mobile" aria-pressed="false">
-        <div>
-          <b>Mobile Visit — Faith comes to you</b>
-          <span id="book-mobile-dep" style="display:block">$20 deposit · +$20 under 30 min / +$35 over 30 min</span>
-        </div>
-        <span class="visit-action-hint">Select mobile →</span>
+      <button type="button" id="book-studio-btn" aria-pressed="true"><b>Studio visit</b><span>17 West Vernon Avenue, Phoenix, AZ 85003</span></button>
+      <button type="button" class="book-mobile-choice" id="book-mobile-btn" aria-pressed="false">
+        <b>Mobile visit</b>
+        <span id="book-mobile-dep">Faith comes to you · +$20 under 30 min, +$35 for 30 min or more</span>
       </button>
       </div>
-
-      <p class="book-policy-line" id="book-policy-line">
-        Deposit policy: $20 deposit for Retwist + Style, All 3, or Treatments ($50 for Reattachments) goes toward your total. Refundable with 24+ hours notice.
-      </p>
-
-      <!-- Step 2: Built-in Self-Contained Appointment Request Form (controlled by Faith) -->
-      <div class="fp-book-card" id="first-party-booking-section">
-        <div class="fp-book-head">
-          <div>
-            <div class="eyebrow">Step 2 · Request your appointment</div>
-            <h2>Pick your day, time &amp; details</h2>
-            <p>Faith will review your request and confirm your appointment.</p>
-          </div>
-
-        </div>
-
-        <div class="fp-options-box" id="booking-service-options"></div>
-
-        <form id="booking-request-form" class="client-form">
           <section id="mobile-visit-fields" hidden>
             <label class="m-field">Mobile street address *<input id="book-address" type="text" autocomplete="street-address" placeholder="Street address, city, AZ"></label>
             <button type="button" class="btn btn-dark btn-sm" id="estimate-travel">Estimate drive &amp; travel fee</button>
@@ -506,10 +490,18 @@
             <p id="mobile-map-status" role="status">Enter your address to estimate driving distance. If the map is offline, choose your estimated drive tier.</p>
             <label class="m-field">Travel fee estimate (Faith verifies)<select id="mobile-fee-tier"><option value="20">Under 30 minutes (+$20)</option><option value="35">30 minutes or more (+$35)</option></select></label>
           </section>
-          <section aria-label="Appointment availability" class="booking-availability-block">
+        </section>
+        <section class="booking-step" id="step-services" aria-labelledby="services-heading">
+          <h2 tabindex="-1" id="services-heading">2. Services</h2>
+          <div class="book-choices" id="book-choices" role="group" aria-label="Choose a service"></div>
+          <div class="fp-options-box" id="booking-service-options"></div>
+          <p class="book-policy-line" id="book-policy-line">Your deposit goes toward your total. Refundable with at least 24 hours’ notice.</p>
+        </section>
+        <section class="booking-step" id="step-time" aria-labelledby="time-heading">
+          <div class="booking-availability-block">
             <div class="booking-avail-head">
               <div>
-                <h3>3. Choose an Available Date &amp; Time</h3>
+                <h2 tabindex="-1" id="time-heading">3. Date &amp; Time</h2>
                 <p id="booking-availability-status" role="status">Loading availability…</p>
               </div>
               <button type="button" id="retry-availability" class="btn btn-dark btn-sm">Refresh availability</button>
@@ -532,9 +524,11 @@
             </div>
             <input id="book-date" type="hidden">
             <input id="book-time" type="hidden">
-          </section>
+          </div>
           <p id="book-hours-hint" class="fp-hours-hint">Posted hours: Mon, Wed, Fri–Sun 8 AM–11:30 PM · Thu 8 AM–11:45 PM · Tue 11 PM–11:30 PM. Faith confirms your exact slot after reviewing your request.</p>
-
+        </section>
+        <section class="booking-step fp-book-card" id="step-info" aria-labelledby="info-heading">
+          <h2 tabindex="-1" id="info-heading">4. Your Info &amp; Checkout</h2>
           <div class="manual-proof-grid">
             <label class="m-field">
               Your full name *
@@ -575,10 +569,11 @@
           <div id="booking-running-total" class="booking-running-total" aria-live="polite"></div>
 
           <div class="request-controls">
-            <button type="submit" id="book-request-submit" class="btn btn-primary">Request Appointment &amp; Continue to Deposit →</button>
+            <button type="submit" id="book-request-submit" class="btn btn-primary">Review appointment &amp; deposit</button>
             <a href="#services" class="btn btn-dark btn-sm">Review full menu</a>
           </div>
           <p id="book-request-status" class="proof-status" role="status"></p>
+        </section>
         </form>
       </div>
 
@@ -1275,13 +1270,15 @@
             <div>
               <small class="step-kicker">Step 4 of 7</small>
               <h2>Services &amp; prices</h2>
-              <p>Update names, prices, durations, deposits and descriptions anytime. Switch a service off to hide it from clients. Changes show on Home, Services and Booking.</p>
+              <p>Drag the grip or use the arrows to reorder your menu. Save to publish your changes.</p>
             </div>
-            <span class="dec-card-status" id="services-status" role="status"></span>
           </div>
           <div class="svc-edit-list" id="services-editor-list"></div>
+          <div class="svc-publish">
+            <span id="services-status" role="status" aria-atomic="true"></span>
+            <button type="button" class="btn-admin-primary" id="services-save">Save menu</button>
+          </div>
           <div class="svc-edit-actions">
-            <button type="button" class="btn-admin-primary" id="services-save">Save services &amp; prices</button>
             <button type="button" class="btn-admin-ghost" id="services-add">+ Add a service</button>
             <button type="button" class="btn-admin-ghost" id="services-restore">Restore original menu</button>
           </div>
@@ -1807,5 +1804,5 @@
 <script defer src="assets/brand-icons.js?v=r23-20261216"></script>
 <script defer src="assets/backend-config.js?v=r23-20261216"></script>
 <script defer src="assets/preview.js?v=r23-20261216"></script>
-<script type="module" src="assets/studio.js?v=r24-20261216"></script>
+<script type="module" src="assets/studio.js?v=r26-20261217"></script>
 </body></html>

@@ -6,6 +6,7 @@
 //   - Verified reviews + Studio Admin (Overview, Calendar, Clients, Services, Photos, Reviews, Analytics, Settings)
 
 import { mountStudioDashboard } from './studio-dashboard.js?v=r23-20261216';
+import { inMenuOrder, orderControls, wireServiceOrder } from './service-order.js?v=r26-20261217';
 import { phoenixDate, phoenixISO, openSlots, groupSlotsByPeriod, formatSelectedDay, calendarMarkup, shiftMonth, durationMinutes } from './booking-calendar.js?v=r23-20261216';
 import { mountFaithUniversalPayments } from '../payments/universal-payments.js?v=r24-20261216';
 import { isValidStripePublishableKey, isValidStripePaymentLink, isValidHttpsEndpoint } from '../payments/payments-core.js?v=r24-20261216';
@@ -221,6 +222,7 @@ document.querySelectorAll('img[data-slot]').forEach(img => {
 
 let currentImages = {};
 let settings = {};
+const menuChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('faith-service-menu') : null;
 let decisionAnswers = {};
 let decisionLoadVersion = 0;
 
@@ -230,12 +232,13 @@ let bookingMonth = phoenixDate().slice(0, 7), busyIntervals = [], availabilityRe
 // Saves settings rows to Supabase site_settings (studio admin only).
 async function saveSettingsRows(rows) {
   if (ogIdSession && !session) {
-    return { ok: false, test: false, msg: 'Signed in with OG-ID preview. Open Legacy Email / Password Sign-In once on this device to authorize live database writes.' };
+    return { ok: false, test: false, msg: 'Use your studio email and password to save changes.' };
   }
   if (!sb || !session || !isAdminVerified) return { ok: false, test: false, msg: 'Sign in as studio admin to save to the live site.' };
   const { error } = await sb.from('site_settings').upsert(rows);
   if (error) return { ok: false, test: false, msg: error.message };
   rows.forEach(r => { settings[r.key] = r.value; });
+  if (rows.some(r => r.key === 'services_json')) menuChannel?.postMessage('saved');
   return { ok: true, test: false };
 }
 
@@ -372,13 +375,13 @@ function buildServicesModel() {
       custom: false
     };
   });
-  saved.filter(s => !BASE_SERVICE_KEYS.includes(s.key) && /^custom-[a-z0-9]{3,16}$/.test(s.key)).forEach(s => {
+  Object.values(byKey).filter(s => !BASE_SERVICE_KEYS.includes(s.key) && /^custom-[a-z0-9]{3,16}$/.test(s.key)).forEach(s => {
     model.push({
       key: s.key, name: s.name || 'New service', price: s.price || '', duration: s.duration || '', desc: s.desc || '',
-      deposit: Number(s.deposit) || 20, active: s.active !== false, custom: true
+      deposit: Number(s.deposit ?? 20), active: s.active !== false, custom: true
     });
   });
-  return model;
+  return inMenuOrder(model, saved);
 }
 function isServiceActive(key) {
   const ov = getServiceOverride(key);
@@ -386,12 +389,10 @@ function isServiceActive(key) {
 }
 // Push saved overrides into the runtime SERVICES map (names, prices, meta, custom services).
 function applyServiceOverrides() {
-  const saved = parseServicesJson();
   Object.keys(SERVICES).forEach(k => { if (!BASE_SERVICE_KEYS.includes(k)) delete SERVICES[k]; });
   BASE_SERVICE_KEYS.forEach(k => { SERVICES[k] = { ...SERVICES_ORIGINAL[k] }; });
-  if (!saved) return;
   buildServicesModel().forEach(m => {
-    const meta = [m.duration, m.desc].filter(Boolean).join(' · ');
+    const meta = getServiceOverride(m.key)?.desc != null ? [m.duration, m.desc].filter(Boolean).join(' · ') : '';
     if (SERVICES[m.key]) {
       Object.assign(SERVICES[m.key], { name: m.name, price: m.price, meta: meta || SERVICES[m.key].meta, defaultDeposit: m.deposit });
     } else if (m.custom) {
@@ -399,15 +400,14 @@ function applyServiceOverrides() {
     }
   });
   if (!SERVICES[selectedService] || !isServiceActive(selectedService)) {
-    selectedService = Object.keys(SERVICES).find(k => isServiceActive(k) && k !== 'mobile') || 'retwist';
+    selectedService = buildServicesModel().find(s => s.active && s.key !== 'mobile')?.key || 'retwist';
   }
 }
 function applyServicesToPage() {
   applyServiceOverrides();
-  const saved = parseServicesJson();
+  const menu = buildServicesModel();
   $$('[data-svc-custom-card]').forEach(el => el.remove());
-  if (!saved) return;
-  buildServicesModel().forEach(m => {
+  menu.forEach(m => {
     const dep = formatMoney(getDepositAmount(m.key));
     $$(`[data-svc-name="${m.key}"]`).forEach(el => { el.textContent = m.name; });
     $$(`[data-svc-price="${m.key}"]`).forEach(el => { el.textContent = m.price; });
@@ -424,7 +424,7 @@ function applyServicesToPage() {
       const summary = el.querySelector('.bd p');
       if (summary) summary.textContent = m.desc;
       const body = el.querySelector('.svc-card-body');
-      if (body) {
+      if (body && (getServiceOverride(m.key)?.desc != null || body.querySelector('[data-service-description]'))) {
         let desc = body.querySelector('[data-service-description]');
         if (!desc) {
           desc = document.createElement('p');
@@ -435,15 +435,19 @@ function applyServicesToPage() {
         desc.textContent = m.desc;
       }
     });
-    if (m.key === 'mobile' && $('#book-mobile-btn')) $('#book-mobile-btn').hidden = !m.active;
+    if (m.key === 'mobile' && $('#book-mobile-btn')) {
+      $('#book-mobile-btn').hidden = !m.active;
+      if (!m.active) mobileVisit = false;
+    }
   });
   // Custom services get their own card on the Services page.
   const host = $('#services .service-cards');
   if (host) {
-    buildServicesModel().filter(m => m.custom && m.active).forEach((m, i) => {
+    menu.filter(m => m.custom && m.active).forEach(m => {
       const art = document.createElement('article');
       art.className = 'svc-card';
       art.dataset.svcCustomCard = m.key;
+      art.dataset.svcCard = m.key;
       art.innerHTML = `
         <div class="svc-card-head"><span class="svc-num">New · ${escapeHtml(m.name)}</span><span class="svc-num">${escapeHtml(formatMoney(m.deposit))} Deposit</span></div>
         <div class="svc-card-body">
@@ -454,7 +458,36 @@ function applyServicesToPage() {
         </div>`;
       host.append(art);
     });
+    let position = 0;
+    for (const item of menu) {
+      const card = host.querySelector(`[data-svc-card="${item.key}"]`);
+      if (!card) continue;
+      host.append(card);
+      if (!item.active) continue;
+      card.querySelector('.svc-num').textContent = `Service ${String(++position).padStart(2, '0')} · ${item.name}`;
+    }
   }
+}
+
+// Other tabs receive only an invalidation. Read the public row again instead of
+// trusting a message, and never interrupt checkout or discard a draft in Admin.
+async function refreshPublishedMenu() {
+  const viewingMenu = () => /^#(?:book|services)(?:\?|$)/.test(location.hash) && !activeBooking;
+  if (!live || !viewingMenu()) return;
+  const previous = settings.services_json;
+  let rows;
+  try {
+    rows = await rest('site_settings?key=eq.services_json&select=value', { cache: 'no-store' });
+  } catch { return; }
+  const value = rows?.[0]?.value;
+  if (!viewingMenu() || previous !== settings.services_json || previous === value) return;
+  settings.services_json = value;
+  const selected = selectedService;
+  applyServicesToPage();
+  renderBookingChoices();
+  if (selectedService !== selected) renderBookingServiceOptions();
+  syncVisitType();
+  if (location.hash.startsWith('#book')) renderClientCalendar();
 }
 
 /* ---------------- Studio hours model (studio_hours_json) ---------------- */
@@ -715,13 +748,11 @@ function applyLogoAndPayHandles() {
   if (window.FAITH_LOGO_API) window.FAITH_LOGO_API.apply(activeLogo);
   renderLogoPicker();
 
-  const depRetwist = getDepositAmount('retwist');
   const polLine = $('#book-policy-line');
   if (polLine) {
     const bSet = getBookingSettings();
-    const depReattach = getDepositAmount('reattach');
     const custom = bSet.policyNote ? ` · ${bSet.policyNote}` : '';
-    polLine.textContent = `Deposit policy: ${formatMoney(depRetwist)} deposit for Retwist + Style, All 3, or Treatments (${formatMoney(depReattach)} for Reattachments) goes toward your total. Refundable with 24+ hours notice.${custom}`;
+    polLine.textContent = `Your deposit goes toward your total. Refundable with at least 24 hours’ notice.${custom}`;
   }
 }
 
@@ -976,7 +1007,8 @@ function wireLookbookModal() {
       bookBtn.href = `#book?service=${encodeURIComponent(item.service)}`;
       bookBtn.textContent = `Book ${SERVICES[item.service]?.name || 'this look'} →`;
       bookBtn.onclick = () => {
-        selectedService = item.service;
+        if (item.service === 'mobile') mobileVisit = isServiceActive('mobile');
+        else if (isServiceActive(item.service)) selectedService = item.service;
         activeBooking = null;
         if (dlg.open) dlg.close();
       };
@@ -1012,18 +1044,51 @@ function updateBookingStepPills(step) {
   $$('.book-step-pill').forEach(pill => {
     const n = +pill.dataset.bstep;
     pill.classList.toggle('on', n === step);
-    pill.classList.toggle('done', n < step);
+    if (n === step) pill.setAttribute('aria-current', 'step');
+    else pill.removeAttribute('aria-current');
   });
+}
+
+function wireBookingProgress() {
+  const nav = $('.book-steps-bar');
+  const sections = $$('#booking-request-form > .booking-step');
+  let scheduled = false;
+  function sync() {
+    scheduled = false;
+    if (!location.hash.startsWith('#book') || activeBooking) return;
+    const marker = nav.getBoundingClientRect().bottom + 56;
+    const current = sections.filter(el => el.getBoundingClientRect().top <= marker).length || 1;
+    if (nav.querySelector('[aria-current]')?.dataset.bstep !== String(current)) updateBookingStepPills(current);
+  }
+  function schedule() {
+    if (!scheduled && location.hash.startsWith('#book')) {
+      scheduled = true;
+      requestAnimationFrame(sync);
+    }
+  }
+  nav.addEventListener('click', event => {
+    const pill = event.target.closest('[data-bstep]');
+    if (!pill) return;
+    const section = document.getElementById(pill.getAttribute('aria-controls'));
+    section.querySelector('h2').focus({ preventScroll: true });
+    section.scrollIntoView({ block: 'start', behavior: 'instant' });
+    updateBookingStepPills(+pill.dataset.bstep);
+  });
+  window.addEventListener('scroll', schedule, { passive: true });
+  window.addEventListener('resize', schedule);
+  window.addEventListener('hashchange', schedule);
+  new ResizeObserver(schedule).observe($('#booking-request-form'));
 }
 
 function renderBookingChoices() {
   const container = $('#book-choices');
   if (container) {
-    const mainKeys = Object.keys(SERVICES).filter(k => k !== 'mobile' && isServiceActive(k));
+    // Mobile is a visit type in step 1, never a second billable service.
+    const mainKeys = buildServicesModel().filter(s => s.key !== 'mobile' && s.active).map(s => s.key);
     container.innerHTML = mainKeys.map(k => {
       const s = SERVICES[k];
       const dep = getDepositAmount(k);
-      return `<button type="button" class="book-choice ${selectedService === k ? 'on' : ''}" data-pick-service="${k}">
+      return `<button type="button" class="book-choice ${selectedService === k ? 'on' : ''}" data-pick-service="${k}" aria-pressed="${selectedService === k}">
         <div class="book-choice-top"><h3>${escapeHtml(s.name)}</h3><span class="bc-price">${escapeHtml(s.price)}</span></div>
         <p>${escapeHtml(s.meta)}</p>
         <div class="bc-meta">${formatMoney(dep)} deposit toward total</div>
@@ -1034,8 +1099,7 @@ function renderBookingChoices() {
   if (mobBtn) {
     mobBtn.classList.toggle('on', mobileVisit);
     mobBtn.setAttribute('aria-pressed', String(mobileVisit));
-    const mobDep = $('#book-mobile-dep');
-    if (mobDep) mobDep.textContent = `${formatMoney(getDepositAmount('mobile'))} deposit · +$20 under 30 min / +$35 over 30 min`;
+    mobBtn.querySelector('b').textContent = SERVICES.mobile.name;
   }
 }
 
@@ -1043,7 +1107,7 @@ function renderBookingServiceOptions() {
   const box = $('#booking-service-options');
   if (!box) return;
   const svc = SERVICES[selectedService] || SERVICES.retwist;
-  let html = `<h3>2. Optional Add-Ons</h3><p>Extras for ${escapeHtml(svc.name)} — select only what you want.</p>`;
+  let html = `<h3>${escapeHtml(svc.name)} options</h3>`;
 
   if (selectedService === 'retwist') {
     html += `
@@ -1098,28 +1162,6 @@ function renderBookingServiceOptions() {
           <option value="Deep conditioning (45 min · $70)">Deep conditioning · 45 min — $70</option>
         </select>
       </label>
-    `;
-  } else if (selectedService === 'mobile') {
-    html += `
-      <div class="manual-proof-grid">
-        <label class="m-field">
-          Service you want during your mobile visit *
-          <select id="fp-mobile-base">
-            <option value="Retwist + Style ($70)">Retwist + Style ($70)</option>
-            <option value="All 3 ($85)">All 3 ($85)</option>
-            <option value="Loc Reattachments ($10/loc+)">Loc Reattachments ($10/loc+)</option>
-            <option value="Full-Head Reattachment (From $250)">Full-Head Reattachment (From $250)</option>
-            <option value="Treatments ($30+)">Treatments ($30+)</option>
-          </select>
-        </label>
-        <label class="m-field">
-          Drive distance from Central Phoenix *
-          <select id="fp-mobile-tier">
-            <option value="Under 30 minutes away (+$20)">Under 30 min from Central Phoenix (+$20)</option>
-            <option value="Over 30 minutes away (+$35)">Over 30 min from Central Phoenix (+$35)</option>
-          </select>
-        </label>
-      </div>
     `;
   } else if (SERVICES[selectedService]?.custom) {
     html += `<p class="fp-sms-note">${escapeHtml(SERVICES[selectedService].meta || '')}${SERVICES[selectedService].meta ? ' · ' : ''}Faith confirms the exact details and total when she reviews your request.</p>`;
@@ -1180,7 +1222,6 @@ function buildBookingSelectionDetails() {
   const svc = SERVICES[selectedService] || SERVICES.retwist;
   const addons = [...document.querySelectorAll('#booking-service-options input[name="fp_addon"]:checked')].map(i => i.value);
   let detailLabel = svc.name;
-  let depositServiceKey = selectedService;
 
   if (selectedService === 'reattach') {
     const tier = $('#fp-loc-tier')?.value || '1–5 Locs ($10/loc)';
@@ -1188,18 +1229,13 @@ function buildBookingSelectionDetails() {
   } else if (selectedService === 'treatment') {
     const tr = $('#fp-treatment-type')?.value || 'Hot oil treatment ($30)';
     detailLabel = `Treatment · ${tr}`;
-  } else if (selectedService === 'mobile') {
-    const base = $('#fp-mobile-base')?.value || 'Retwist + Style ($70)';
-    const tier = $('#fp-mobile-tier')?.value || 'Under 30 minutes away (+$20)';
-    detailLabel = `Mobile Visit · ${base} · ${tier}`;
-    if (/Reattachment/i.test(base)) depositServiceKey = 'reattach';
   }
   if (addons.length) detailLabel += ` + ${addons.join(', ')}`;
   if (mobileVisit) detailLabel = `Mobile Visit · ${detailLabel} · Travel (+$${mobileFee})`;
 
   return {
     serviceDisplay: detailLabel,
-    depositAmount: getDepositAmount(depositServiceKey),
+    depositAmount: getDepositAmount(selectedService),
     addons
   };
 }
@@ -1326,8 +1362,6 @@ function renderClientCalendar() {
 function syncVisitType() {
   $('#book-mobile-btn').classList.toggle('on', mobileVisit);
   $('#book-mobile-btn').setAttribute('aria-pressed', String(mobileVisit));
-  const mobHint = $('#book-mobile-btn .visit-action-hint');
-  if (mobHint) mobHint.textContent = mobileVisit ? 'Mobile selected ✓' : 'Select mobile →';
   $('#book-studio-btn').classList.toggle('on', !mobileVisit);
   $('#book-studio-btn').setAttribute('aria-pressed', String(!mobileVisit));
   $('#mobile-visit-fields').hidden = !mobileVisit;
@@ -1387,7 +1421,7 @@ function updateHoursHintUI() {
   updateBookingSummaryStrip();
 }
 
-async function mountBookingStep2() {
+function prepareBookingForm() {
   const fpSection = $('#first-party-booking-section');
   const proofSection = $('#deposit-proof-step');
   const bSet = getBookingSettings();
@@ -1395,13 +1429,12 @@ async function mountBookingStep2() {
   if (activeBooking) {
     lockBookingFields(true);
     if (proofSection) proofSection.hidden = false;
-    updateBookingStepPills(3);
+    updateBookingStepPills(4);
     return;
   }
 
   lockBookingFields(false);
   if (proofSection) proofSection.hidden = true;
-  updateBookingStepPills(2);
   if (fpSection) fpSection.hidden = false;
 
   const submitBtn = $('#book-request-submit');
@@ -1440,14 +1473,14 @@ function renderBookingScreen() {
     const qs = location.hash.split('?')[1] || '';
     const params = new URLSearchParams(qs);
     const svcParam = params.get('service');
-    if (svcParam && SERVICES[svcParam]) {
+    if (svcParam && Object.hasOwn(SERVICES, svcParam) && isServiceActive(svcParam)) {
       if (svcParam === 'mobile') mobileVisit = true;
       else selectedService = svcParam;
     }
   }
   renderBookingChoices();
   if (location.hash.startsWith('#book')) {
-    mountBookingStep2();
+    prepareBookingForm();
   }
 }
 
@@ -1514,10 +1547,9 @@ window.FAITH_BOOKING_HOOK = {
 };
 
 function lockBookingFields(locked) {
-  for (const el of $$('#first-party-booking-section, #book-choices, #book .visit-choices')) {
-    el.inert = locked;
-    el.toggleAttribute('data-reviewing', locked);
-  }
+  const form = $('#first-party-booking-section');
+  form.inert = locked;
+  form.toggleAttribute('data-reviewing', locked);
 }
 
 function showDepositProofStep(info, record) {
@@ -1529,7 +1561,7 @@ function showDepositProofStep(info, record) {
   const isCurrent = () => activeBooking === info;
   lockBookingFields(true);
   proof.hidden = false;
-  updateBookingStepPills(3);
+  updateBookingStepPills(4);
 
   heading.textContent = 'Review your request';
   status.textContent = 'Your deposit goes toward your service total.';
@@ -1550,7 +1582,7 @@ function showDepositProofStep(info, record) {
     activeBooking = null;
     lockBookingFields(false);
     proof.hidden = true;
-    updateBookingStepPills(2);
+    updateBookingStepPills(4);
     $('#book-request-submit').focus({ preventScroll: true });
     $('#book-request-submit').scrollIntoView({ block: 'center', behavior: 'instant' });
   };
@@ -1584,7 +1616,7 @@ function showDepositProofStep(info, record) {
   });
 }
 
-/* ---------------- Pre-appointment hair photos (booking step 3 + My Account) ---------------- */
+/* ---------------- Pre-appointment hair photos (checkout + My Account) ---------------- */
 function getHairPolicy() {
   try {
     const p = settings.hair_photo_policy ? JSON.parse(settings.hair_photo_policy) : null;
@@ -1688,17 +1720,18 @@ function wireHairStep() {
 }
 
 function wireBookingInteractions() {
+  wireBookingProgress();
   document.addEventListener('click', e => {
     const bookCta = e.target.closest('[data-book-service]');
     if (bookCta) {
       const k = bookCta.dataset.bookService;
-      if (SERVICES[k]) {
+      if (SERVICES[k] && isServiceActive(k)) {
         if (k === 'mobile') mobileVisit = true;
         else selectedService = k;
         activeBooking = null;
         if (location.hash.startsWith('#book')) {
           renderBookingChoices();
-          mountBookingStep2();
+          prepareBookingForm();
         }
       }
     }
@@ -1706,11 +1739,11 @@ function wireBookingInteractions() {
     if (pickBtn) {
       const k = pickBtn.dataset.pickService;
       if (SERVICES[k]) {
-        if (k === 'mobile') { mobileVisit = !mobileVisit; syncVisitType(); return; }
         selectedService = k;
         activeBooking = null;
         renderBookingChoices();
-        mountBookingStep2();
+        prepareBookingForm();
+        $(`#book-choices [data-pick-service="${k}"]`)?.focus({ preventScroll: true });
       }
     }
   });
@@ -1718,6 +1751,7 @@ function wireBookingInteractions() {
   $('#book-date')?.addEventListener('change', updateHoursHintUI);
   $('#book-time')?.addEventListener('change', updateHoursHintUI);
   $('#book-studio-btn').addEventListener('click', () => { mobileVisit = false; syncVisitType(); });
+  $('#book-mobile-btn').addEventListener('click', () => { mobileVisit = true; syncVisitType(); });
   $('#booking-calendar').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || b.disabled) return;
     if (b.dataset.month) { bookingMonth = shiftMonth(bookingMonth, Number(b.dataset.month)); refreshAvailability(); }
@@ -1800,7 +1834,7 @@ function wireBookingInteractions() {
     resetBtn.onclick = () => {
       activeBooking = null;
       renderBookingScreen();
-      $('#book-choices').scrollIntoView({ block: 'center', behavior: 'instant' });
+      $('#step-location').scrollIntoView({ block: 'start', behavior: 'instant' });
     };
   }
 }
@@ -2300,9 +2334,10 @@ function wireClientAccount() {
 
   $('#client-book-usual-btn')?.addEventListener('click', () => {
     const pref = $('#client-prof-service')?.value || 'retwist';
-    selectedService = SERVICES[pref] ? pref : 'retwist';
+    if (pref === 'mobile') mobileVisit = isServiceActive('mobile');
+    else if (SERVICES[pref] && isServiceActive(pref)) selectedService = pref;
     activeBooking = null;
-    location.hash = `#book?service=${encodeURIComponent(selectedService)}`;
+    location.hash = `#book?service=${encodeURIComponent(mobileVisit ? 'mobile' : selectedService)}`;
   });
 
   $('#client-photo-form')?.addEventListener('submit', async e => {
@@ -3258,10 +3293,10 @@ function renderServicesEditor(model) {
   wrap.replaceChildren(...servicesDraft.map((s, i) => {
     const art = document.createElement('article');
     art.className = 'svc-edit' + (s.active ? '' : ' off');
-    art.dataset.idx = String(i);
+    art.dataset.serviceKey = s.key;
     art.innerHTML = `
       <div class="svc-edit-head">
-        <b>${escapeHtml(s.name || 'New service')}</b>
+        ${orderControls(escapeHtml(s.name || 'New service'))}
         <label class="switch" title="Show this service to clients">
           <input type="checkbox" data-f="active" ${s.active ? 'checked' : ''} aria-label="Show ${escapeHtml(s.name)} to clients">
           <span class="switch-track" aria-hidden="true"></span>
@@ -3277,21 +3312,27 @@ function renderServicesEditor(model) {
       </div>
       ${s.custom ? '<div><button type="button" class="btn-admin-ghost" data-svc-remove>Remove this service</button></div>' : ''}
     `;
+    art.querySelector('[data-move="up"]').disabled = i === 0;
+    art.querySelector('[data-move="down"]').disabled = i === servicesDraft.length - 1;
     art.querySelectorAll('[data-f]').forEach(inp => {
       inp.addEventListener('input', () => {
         const f = inp.dataset.f;
-        servicesDraft[i][f] = f === 'active' ? inp.checked : (f === 'deposit' ? Math.max(0, Number(inp.value) || 0) : inp.value);
+        s[f] = f === 'active' ? inp.checked : (f === 'deposit' ? Math.max(0, Number(inp.value) || 0) : inp.value);
         if (f === 'active') {
           art.classList.toggle('off', !inp.checked);
           art.querySelector('.switch em').textContent = inp.checked ? 'Shown to clients' : 'Hidden';
         }
-        if (f === 'name') art.querySelector('.svc-edit-head b').textContent = inp.value || 'New service';
+        if (f === 'name') {
+          const name = inp.value || 'New service';
+          art.querySelector('.svc-edit-head b').textContent = name;
+          art.querySelectorAll('[data-move]').forEach(btn => btn.setAttribute('aria-label', `Move ${name} ${btn.dataset.move}`));
+        }
         $('#services-status').textContent = 'Unsaved changes';
       });
       if (inp.type === 'checkbox') inp.addEventListener('change', () => inp.dispatchEvent(new Event('input')));
     });
     art.querySelector('[data-svc-remove]')?.addEventListener('click', () => {
-      servicesDraft.splice(i, 1);
+      servicesDraft.splice(servicesDraft.indexOf(s), 1);
       renderServicesEditor(servicesDraft);
       $('#services-status').textContent = 'Unsaved changes';
     });
@@ -3301,7 +3342,7 @@ function renderServicesEditor(model) {
 async function saveServices() {
   const st = $('#services-status');
   if (!servicesDraft) return;
-  if (!servicesDraft.some(s => s.active)) { st.textContent = 'Keep at least one service shown to clients.'; return; }
+  if (!servicesDraft.some(s => s.active && s.key !== 'mobile')) { st.textContent = 'Keep at least one service available to book.'; return; }
   const clean = servicesDraft.map(s => ({
     key: s.key,
     name: String(s.name || '').trim().slice(0, 60) || 'Service',
@@ -3320,10 +3361,19 @@ async function saveServices() {
     { key: 'deposit_mobile', value: dep('mobile') }
   ].filter(r => r.value !== '');
   st.textContent = 'Saving…';
-  const res = await saveSettingsRows(rows);
-  st.textContent = savedMsg(res, round6Ready
-    ? 'Saved! Services, Home, Booking and prices on the live site are updated.'
-    : 'Saved! New prices will appear once the booking connection is ready.');
+  const editor = $('#services-editor');
+  editor.inert = true;
+  let res;
+  try {
+    res = await saveSettingsRows(rows);
+  } catch {
+    res = { ok: false };
+  } finally {
+    editor.inert = false;
+  }
+  st.textContent = res.ok ? 'Menu saved' : !session
+    ? 'Use your studio email and password to save changes.'
+    : 'Menu not saved. Check your connection and try again.';
   if (res.ok) {
     applyServicesToPage();
     applyLogoAndPayHandles();
@@ -3961,6 +4011,11 @@ async function ensureAdminBooted() {
   $('#save-hair-policy')?.addEventListener('click', saveHairPolicy);
 
   // Services editor
+  wireServiceOrder($('#services-editor-list'), (from, to) => {
+    const [service] = servicesDraft.splice(from, 1);
+    servicesDraft.splice(to, 0, service);
+    $('#services-status').textContent = `${service.name} · ${to + 1} of ${servicesDraft.length}. Save to publish.`;
+  });
   $('#services-save')?.addEventListener('click', saveServices);
   $('#services-add')?.addEventListener('click', () => {
     const list = servicesDraft || buildServicesModel();
@@ -4460,3 +4515,6 @@ await refreshGlobalAuth();
 await syncRouteState();
 document.documentElement.dataset.faithReady = 'true';
 window.addEventListener('hashchange', syncRouteState);
+window.addEventListener('hashchange', refreshPublishedMenu);
+window.addEventListener('focus', refreshPublishedMenu);
+menuChannel?.addEventListener('message', refreshPublishedMenu);

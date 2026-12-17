@@ -83,6 +83,18 @@ async page => {
   await page.goto(origin + '/#book');
   await page.waitForFunction(() => document.documentElement.dataset.faithReady === 'true');
   check((await page.locator('#book-studio-btn').innerText()).includes('17 West Vernon Avenue, Phoenix, AZ 85003'), 'book: verified location label');
+  const steps = await page.locator('.booking-step h2').allTextContents();
+  check(steps.join('|') === '1. Location|2. Services|3. Date & Time|4. Your Info & Checkout', 'book: four numbered sections');
+  check(await page.locator('#step-location :is(#book-studio-btn,#book-mobile-btn,#estimate-travel)').count() === 3 &&
+    await page.locator('#step-location :is(.book-choice,#booking-calendar,#book-name)').count() === 0, 'book: visit and drive estimate in Location only');
+  const menuOrder = await page.locator('#services .service-cards > [data-svc-card]:not([hidden])').evaluateAll(cards => cards.map(c => c.dataset.svcCard));
+  const bookingOrder = await page.locator('#book-choices [data-pick-service]').evaluateAll(cards => cards.map(c => c.dataset.pickService));
+  check(menuOrder.filter(k => k !== 'mobile').join('|') === bookingOrder.join('|') && bookingOrder.length > 0, 'book: matches published service order');
+  for (const step of [2, 3, 4, 1]) {
+    await page.locator(`[data-bstep="${step}"]`).click();
+    await page.waitForFunction(n => document.querySelector('.book-step-pill[aria-current="step"]')?.dataset.bstep === String(n), step);
+    check(await page.locator('.booking-step h2').nth(step - 1).evaluate(el => document.activeElement === el), `book: focus follows step ${step}`);
+  }
   await page.locator('[data-pick-service="retwist"]').click();
   check(await page.locator('#booking-total').innerText() === '$70', 'book: Retwist base total $70');
   await page.locator('input[name="fp_addon"][data-price="15"]').check();
