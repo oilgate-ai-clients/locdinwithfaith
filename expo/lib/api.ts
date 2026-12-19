@@ -1,0 +1,229 @@
+import type { Busy } from "./availability";
+import { phoenixDayKey } from "./availability";
+import { BLOCK_NAME } from "./bookings";
+import { db, type BookingRow, type ClientPhotoRow, type ProfileRow, type ReviewRow, type SiteImageRow } from "./db";
+
+// Every read and write the app makes against Faith's studio database, in one place.
+
+function unwrap<T>(res: { data: T | null; error: { message: string } | null }): T {
+  if (res.error) throw new Error(res.error.message);
+  return res.data as T;
+}
+
+function check(res: { error: { message: string } | null }) {
+  if (res.error) throw new Error(res.error.message);
+}
+
+/** The schedule guard's own refusals are already in plain words; anything else gets a plain line. */
+export function plainError(error: unknown, fallback = "That could not be saved. Check your connection and try again."): string {
+  const message = error instanceof Error ? error.message : "";
+  const known = ["Choose a future appointment time.", "Studio closed on this date.", "The full service must fit within studio hours at an available start time.", "This time is already confirmed. Choose another slot."];
+  return known.find((k) => message.includes(k)) ?? fallback;
+}
+
+// ---- Anyone ------------------------------------------------------------------------------------------------------
+
+/** Every setting this person may read: the public ones for visitors, all of them for a studio admin. */
+export async function readSettings(): Promise<Record<string, string>> {
+  const rows = unwrap(await db().from("site_settings").select("key,value"));
+  return Object.fromEntries(rows.map((r) => [r.key, r.value]));
+}
+
+/** Confirmed time on Faith's calendar for this month and the next two, which covers the booking window. */
+export async function readBusy(now: number): Promise<Busy[]> {
+  const [year, month] = phoenixDayKey(now).split("-").map(Number);
+  const months = [0, 1, 2].map((i) => new Date(Date.UTC(year, month - 1 + i, 1)).toISOString().slice(0, 10));
+  const results = await Promise.all(months.map((m) => db().rpc("booking_busy_intervals", { p_month: m })));
+  const seen = new Set<string>();
+  const busy: Busy[] = [];
+  for (const res of results) {
+    for (const row of unwrap(res)) {
+      const id = `${row.starts_at}|${row.ends_at}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      busy.push({ start: Date.parse(row.starts_at), end: Date.parse(row.ends_at) });
+    }
+  }
+  return busy;
+}
+
+export async function readApprovedReviews(): Promise<ReviewRow[]> {
+  return unwrap(await db().from("reviews").select("*").eq("status", "approved").order("created_at", { ascending: false }).limit(50));
+}
+
+export async function readSiteImages(): Promise<SiteImageRow[]> {
+  return unwrap(await db().from("site_images").select("*").order("updated_at", { ascending: true }));
+}
+
+export interface NewBooking {
+  id: string;
+  client_name: string;
+  client_email: string;
+  client_phone: string;
+  service_name: string;
+  duration_minutes: number;
+  estimated_total: number;
+  appointment_time: string;
+  appointment_label: string;
+  deposit_amount: number;
+  notes: string;
+  email_updates_opt_in: boolean;
+  sms_updates_opt_in: boolean;
+  user_id?: string;
+}
+
+/** A booking request, saved awaiting Faith's confirmation and deposit, the same way her website saves one. */
+export async function createBooking(booking: NewBooking): Promise<void> {
+  check(
+    await db()
+      .from("bookings")
+      .insert({ ...booking, status: "pending_deposit", source: "site_request", sms_consent_at: booking.sms_updates_opt_in ? new Date().toISOString() : null }),
+  );
+}
+
+// ---- A signed-in client ------------------------------------------------------------------------------------------
+
+export async function readMyBookings(userId: string): Promise<BookingRow[]> {
+  return unwrap(await db().from("bookings").select("*").eq("user_id", userId).order("created_at", { ascending: false }).limit(200));
+}
+
+export async function readMyProfile(userId: string): Promise<ProfileRow | null> {
+  return unwrap(await db().from("client_profiles").select("*").eq("user_id", userId).maybeSingle());
+}
+
+export async function saveMyProfile(profile: Pick<ProfileRow, "user_id" | "full_name" | "phone" | "preferred_service" | "email_updates_opt_in" | "sms_updates_opt_in" | "sms_consent_at">): Promise<void> {
+  check(await db().from("client_profiles").upsert({ ...profile, updated_at: new Date().toISOString() }, { onConflict: "user_id" }));
+}
+
+export async function requestChange(bookingId: string, note: string): Promise<boolean> {
+  return Boolean(unwrap(await db().rpc("request_client_booking_change", { p_booking_id: bookingId, p_note: note })));
+}
+
+export async function readMyClientPhotos(userId: string): Promise<ClientPhotoRow[]> {
+  return unwrap(await db().from("client_photos").select("*").eq("user_id", userId).order("created_at", { ascending: false }).limit(50));
+}
+
+export async function uploadClientPhoto(input: { userId: string; uri: string; contentType: string; caption?: string }): Promise<ClientPhotoRow> {
+  const ext = input.contentType.includes("png") ? "png" : input.contentType.includes("webp") ? "webp" : "jpg";
+  const storagePath = `${input.userId}/${Date.now()}.${ext}`;
+  const body = await (await fetch(input.uri)).arrayBuffer();
+  check(await db().storage.from("client-photos").upload(storagePath, body, { contentType: input.contentType, upsert: false }));
+  return unwrap(await db().from("client_photos").insert({ user_id: input.userId, storage_path: storagePath, caption: (input.caption ?? "").trim().slice(0, 200) }).select("*").single());
+}
+
+export async function clientPhotoSignedUrl(path: string): Promise<string> {
+  return unwrap(await db().storage.from("client-photos").createSignedUrl(path, 300)).signedUrl;
+}
+
+// ---- Sign-in ------------------------------------------------------------------------------------------------------
+
+let googleOn: boolean | undefined;
+
+/** Whether the studio's Supabase project has Google sign-in switched on. Asked from its public auth settings. */
+export async function readGoogleSignInOn(): Promise<boolean> {
+  if (googleOn) return true;
+  const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
+  const key = process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  if (!url || !key) return false;
+  const response = await fetch(`${url}/auth/v1/settings`, { headers: { apikey: key } });
+  if (!response.ok) throw new Error("The sign-in settings could not be read.");
+  const settings = (await response.json()) as { external?: { google?: boolean } };
+  googleOn = settings.external?.google === true;
+  return googleOn;
+}
+
+// ---- A studio admin ----------------------------------------------------------------------------------------------
+
+export async function readIsAdmin(): Promise<boolean> {
+  return Boolean(unwrap(await db().rpc("is_studio_admin")));
+}
+
+export async function readAdminEmailAllowed(email: string): Promise<boolean> {
+  return Boolean(unwrap(await db().rpc("admin_email_allowed", { p_email: email })));
+}
+
+export async function readAllBookings(): Promise<BookingRow[]> {
+  return unwrap(await db().from("bookings").select("*").order("created_at", { ascending: false }).limit(1000));
+}
+
+export async function updateBooking(id: string, patch: Partial<Pick<BookingRow, "status" | "confirmed_by" | "confirmed_at" | "appointment_time" | "appointment_label" | "notes">>): Promise<void> {
+  check(await db().from("bookings").update(patch).eq("id", id));
+}
+
+export async function deleteBooking(id: string): Promise<void> {
+  check(await db().from("bookings").delete().eq("id", id));
+}
+
+/**
+ * Time Faith is not available. It is saved as a confirmed entry on her calendar, so the website and the app both
+ * leave it out of the times clients can pick. A new entry has to start as a request, then be confirmed.
+ */
+export async function createBlock(block: { id: string; adminEmail: string; start: number; label: string; minutes: number; reason: string }): Promise<void> {
+  check(
+    await db().from("bookings").insert({
+      id: block.id,
+      client_name: BLOCK_NAME,
+      client_email: block.adminEmail,
+      service_name: BLOCK_NAME,
+      appointment_time: new Date(block.start).toISOString(),
+      appointment_label: block.label,
+      duration_minutes: block.minutes,
+      deposit_amount: 0,
+      estimated_total: 0,
+      status: "pending_deposit",
+      source: "manual_proof",
+      notes: block.reason.slice(0, 500),
+      email_updates_opt_in: false,
+    }),
+  );
+  try {
+    await updateBooking(block.id, { status: "confirmed", confirmed_by: block.adminEmail, confirmed_at: new Date().toISOString() });
+  } catch (error) {
+    // An unconfirmed block would sit in the request list as a client: take it back out.
+    await deleteBooking(block.id).catch(() => undefined);
+    throw error;
+  }
+}
+
+export async function readProfiles(): Promise<ProfileRow[]> {
+  return unwrap(await db().from("client_profiles").select("*").limit(1000));
+}
+
+export async function readClientPhotos(): Promise<ClientPhotoRow[]> {
+  return unwrap(await db().from("client_photos").select("*").order("created_at", { ascending: false }).limit(500));
+}
+
+export async function deleteClientPhoto(photo: Pick<ClientPhotoRow, "id" | "storage_path">): Promise<void> {
+  check(await db().from("client_photos").delete().eq("id", photo.id));
+  await db().storage.from("client-photos").remove([photo.storage_path]);
+}
+
+export async function readAllReviews(): Promise<ReviewRow[]> {
+  return unwrap(await db().from("reviews").select("*").order("created_at", { ascending: false }).limit(500));
+}
+
+export async function setReviewStatus(id: string, status: "approved" | "rejected" | "pending", adminEmail: string): Promise<void> {
+  check(await db().from("reviews").update({ status, reviewed_by: adminEmail, reviewed_at: new Date().toISOString() }).eq("id", id));
+}
+
+export async function saveSettings(values: Record<string, string>): Promise<void> {
+  const now = new Date().toISOString();
+  check(await db().from("site_settings").upsert(Object.entries(values).map(([key, value]) => ({ key, value, updated_at: now })), { onConflict: "key" }));
+}
+
+/** Uploads a picked photo to the studio's public photo storage and returns its address. */
+export async function uploadSitePhoto(path: string, uri: string, contentType: string): Promise<string> {
+  const body = await (await fetch(uri)).arrayBuffer();
+  check(await db().storage.from("site-images").upload(path, body, { contentType, upsert: true }));
+  return db().storage.from("site-images").getPublicUrl(path).data.publicUrl;
+}
+
+export async function saveSiteImage(slot: string, url: string): Promise<void> {
+  check(await db().from("site_images").upsert({ slot, url, updated_at: new Date().toISOString() }, { onConflict: "slot" }));
+}
+
+export async function deleteSiteImage(slot: string): Promise<void> {
+  check(await db().from("site_images").delete().eq("slot", slot));
+}
+
+// Manual deposit screenshot flow removed; deposits are collected at checkout.

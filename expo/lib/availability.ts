@@ -1,0 +1,98 @@
+import { weeklyHours } from "./catalog";
+
+// Phoenix keeps Mountain Standard Time all year: UTC-7, no daylight saving.
+const PHOENIX_OFFSET_MIN = -7 * 60;
+const DAY_MS = 86_400_000;
+
+export const bookingRules = { noticeHours: 4, windowDays: 60 } as const;
+
+export interface Busy {
+  /** Epoch milliseconds. */
+  start: number;
+  end: number;
+}
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** The Phoenix calendar day an instant falls on, as YYYY-MM-DD. */
+export function phoenixDayKey(at: number): string {
+  return new Date(at + PHOENIX_OFFSET_MIN * 60_000).toISOString().slice(0, 10);
+}
+
+/** The instant a Phoenix day and minute-of-day name. */
+export function phoenixInstant(dayKey: string, minutes: number): number {
+  return Date.parse(`${dayKey}T00:00:00Z`) + (minutes - PHOENIX_OFFSET_MIN) * 60_000;
+}
+
+function weekday(dayKey: string): number {
+  return new Date(`${dayKey}T00:00:00Z`).getUTCDay();
+}
+
+export function dayParts(dayKey: string): { weekday: string; day: number; month: string } {
+  const d = new Date(`${dayKey}T00:00:00Z`);
+  return { weekday: WEEKDAYS[d.getUTCDay()], day: d.getUTCDate(), month: MONTHS[d.getUTCMonth()] };
+}
+
+/** Every Phoenix day from today through the booking window. */
+export function bookingDays(now: number, windowDays: number = bookingRules.windowDays): string[] {
+  const first = Date.parse(`${phoenixDayKey(now)}T00:00:00Z`);
+  return Array.from({ length: windowDays + 1 }, (_, i) => new Date(first + i * DAY_MS).toISOString().slice(0, 10));
+}
+
+/** Start times 30 minutes apart for services under 3 hours, hourly from 3 hours up. */
+export function slotStep(durationMinutes: number): number {
+  return durationMinutes < 180 ? 30 : 60;
+}
+
+/**
+ * Start times, in minutes after Phoenix midnight, where the whole service fits inside posted hours, is far enough
+ * ahead, falls inside the booking window and overlaps nothing already on Faith's calendar.
+ */
+export function slotsForDay(
+  dayKey: string,
+  durationMinutes: number,
+  now: number,
+  busy: Busy[] = [],
+  rules: { noticeHours: number; windowDays: number } = bookingRules,
+  week: Record<number, { open: number; close: number } | undefined> = weeklyHours,
+): number[] {
+  if (durationMinutes <= 0) return [];
+  const hours = week[weekday(dayKey)];
+  if (!hours) return [];
+  const earliest = now + rules.noticeHours * 3_600_000;
+  const latest = now + rules.windowDays * DAY_MS;
+  const slots: number[] = [];
+  for (let start = hours.open; start + durationMinutes <= hours.close; start += slotStep(durationMinutes)) {
+    const begins = phoenixInstant(dayKey, start);
+    const ends = begins + durationMinutes * 60_000;
+    if (begins < earliest || begins > latest) continue;
+    if (busy.some((b) => begins < b.end && ends > b.start)) continue;
+    slots.push(start);
+  }
+  return slots;
+}
+
+/** How an appointment is written on its booking, in Phoenix time: "Thu, Dec 17, 8:00 AM". */
+export function appointmentLabel(at: number): string {
+  const key = phoenixDayKey(at);
+  const p = dayParts(key);
+  return `${p.weekday}, ${p.month} ${p.day}, ${timeLabel(phoenixMinutes(at))}`;
+}
+
+/** Minutes after Phoenix midnight for an instant. */
+export function phoenixMinutes(at: number): number {
+  return Math.round((at - phoenixInstant(phoenixDayKey(at), 0)) / 60_000);
+}
+
+export function timeLabel(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  const hour = h % 12 === 0 ? 12 : h % 12;
+  return `${hour}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+}
+
+export function partOfDay(minutes: number): "Morning" | "Afternoon" | "Evening" {
+  if (minutes < 720) return "Morning";
+  return minutes < 1020 ? "Afternoon" : "Evening";
+}

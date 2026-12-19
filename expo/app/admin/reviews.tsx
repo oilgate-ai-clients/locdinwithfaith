@@ -1,0 +1,113 @@
+import { useState } from "react";
+import { KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { Chips, Field, LoadFailed, Loading, Nothing, Panel, Tag } from "@/components/admin";
+import { Button } from "@/components/ui/Button";
+import { Text } from "@/components/ui/Text";
+import { useToast } from "@/components/ui/Toast";
+import { useAdmin } from "@/lib/admin-context";
+import { readAllReviews, setReviewStatus } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { dayParts, phoenixDayKey } from "@/lib/availability";
+import type { ReviewRow } from "@/lib/db";
+import { readable } from "@/lib/layout";
+import { parseJson } from "@/lib/studio";
+import { type ReviewMeta, SETTING } from "@/lib/studio-context";
+import { useLoad } from "@/lib/use-load";
+
+type Filter = "pending" | "approved" | "featured" | "hidden";
+
+function dateOf(iso: string): string {
+  const p = dayParts(phoenixDayKey(Date.parse(iso)));
+  return `${p.month} ${p.day}, ${iso.slice(0, 4)}`;
+}
+
+export default function ReviewsScreen() {
+  const insets = useSafeAreaInsets();
+  const admin = useAdmin();
+  const auth = useAuth();
+  const toast = useToast();
+  const reviews = useLoad(readAllReviews, []);
+  const meta = parseJson<ReviewMeta>(admin.settings[SETTING.reviewMeta], {});
+  const [filter, setFilter] = useState<Filter>("pending");
+  const [replying, setReplying] = useState<string | undefined>();
+  const [reply, setReply] = useState("");
+
+  const all = reviews.data ?? [];
+  const groups: Record<Filter, ReviewRow[]> = {
+    pending: all.filter((r) => r.status === "pending"),
+    approved: all.filter((r) => r.status === "approved"),
+    featured: all.filter((r) => r.status === "approved" && meta[r.id]?.featured),
+    hidden: all.filter((r) => r.status === "rejected"),
+  };
+
+  async function attempt(action: () => Promise<void>, done: string) {
+    try {
+      await action();
+      toast.show({ message: done, symbol: "checkmark.circle" });
+    } catch {
+      toast.show({ message: "That could not be saved. Try again.", symbol: "exclamationmark.triangle" });
+    }
+  }
+
+  const setStatus = (r: ReviewRow, status: "approved" | "rejected") =>
+    attempt(async () => {
+      await setReviewStatus(r.id, status, auth.email);
+      reviews.setData(all.map((x) => (x.id === r.id ? { ...x, status } : x)));
+    }, status === "approved" ? "Review approved" : "Review hidden");
+
+  const setMeta = (id: string, patch: { featured?: boolean; reply?: string }, done: string) =>
+    attempt(() => admin.saveSetting({ [SETTING.reviewMeta]: JSON.stringify({ ...meta, [id]: { ...meta[id], ...patch } }) }), done);
+
+  return (
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+      <ScrollView className="flex-1 bg-background" keyboardShouldPersistTaps="handled" contentContainerStyle={[readable, { paddingHorizontal: 20, paddingTop: 8, paddingBottom: insets.bottom + 32, gap: 12 }]}>
+        <Chips
+          label="Show"
+          value={filter}
+          onChange={setFilter}
+          options={(["pending", "approved", "featured", "hidden"] as const).map((f) => ({ value: f, label: `${f[0].toUpperCase()}${f.slice(1)} ${groups[f].length}` }))}
+        />
+        {reviews.loading || admin.loading ? (
+          <Loading />
+        ) : reviews.failed ? (
+          <LoadFailed what="Reviews" onRetry={reviews.reload} />
+        ) : groups[filter].length ? (
+          groups[filter].map((r) => (
+            <Panel key={r.id} className="gap-stack py-inset">
+              <View className="flex-row items-start justify-between gap-item">
+                <Text className="flex-1 font-body-semibold text-[17px] leading-[22px] text-card-foreground">{r.author_name}</Text>
+                <Text accessibilityLabel={`${r.rating} out of 5 stars`} className="font-body-semibold text-[15px] text-primary">
+                  {r.rating} / 5
+                </Text>
+              </View>
+              <Text className="text-[13px] leading-[18px] text-muted-foreground">{[r.service_name, dateOf(r.created_at)].filter(Boolean).join(" · ")}</Text>
+              {meta[r.id]?.featured ? <Tag strong label="Featured" /> : null}
+              {r.comment ? <Text className="text-[15px] leading-[21px] text-card-foreground">{r.comment}</Text> : <Text className="text-[15px] text-muted-foreground">Rating only, no words.</Text>}
+              {meta[r.id]?.reply && replying !== r.id ? <Text className="text-[13px] leading-[18px] text-muted-foreground">Your reply: {meta[r.id]?.reply}</Text> : null}
+              {replying === r.id ? (
+                <View className="gap-stack">
+                  <Field label="Your reply" value={reply} onChangeText={setReply} multiline className="min-h-[72px]" textAlignVertical="top" maxLength={600} />
+                  <View className="flex-row gap-stack">
+                    <Button onPress={() => { setMeta(r.id, { reply: reply.trim() }, "Reply saved"); setReplying(undefined); }}>Save reply</Button>
+                    <Button variant="ghost" onPress={() => setReplying(undefined)}>Cancel</Button>
+                  </View>
+                </View>
+              ) : (
+                <View className="flex-row flex-wrap gap-stack">
+                  {r.status !== "approved" ? <Button onPress={() => setStatus(r, "approved")}>Approve</Button> : null}
+                  {r.status === "approved" ? <Button variant="tinted" onPress={() => setMeta(r.id, { featured: !meta[r.id]?.featured }, meta[r.id]?.featured ? "No longer featured" : "Review featured")}>{meta[r.id]?.featured ? "Unfeature" : "Feature"}</Button> : null}
+                  <Button variant="tinted" onPress={() => { setReply(meta[r.id]?.reply ?? ""); setReplying(r.id); }}>{meta[r.id]?.reply ? "Edit reply" : "Reply"}</Button>
+                  {r.status !== "rejected" ? <Button variant="ghost" onPress={() => setStatus(r, "rejected")}>Hide</Button> : null}
+                </View>
+              )}
+            </Panel>
+          ))
+        ) : (
+          <Nothing>{filter === "pending" ? "No reviews are waiting on you." : `No ${filter} reviews.`}</Nothing>
+        )}
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
