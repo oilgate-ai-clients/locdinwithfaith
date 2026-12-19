@@ -76,7 +76,9 @@ export function buildMenu(saved: SavedService[], settings: Record<string, string
       ordered.push({ key: sv.key, name: sv.name || "New service", price: sv.price ?? "", duration: sv.duration ?? "", desc: sv.desc ?? "", deposit: Number(sv.deposit ?? 20), active: sv.active !== false, custom: true });
     }
   }
-  return [...ordered, ...baseEntries.values()];
+  const combined = [...ordered, ...baseEntries.values()];
+  const all3 = combined.filter((m) => m.key === "all3");
+  return [...combined.filter((m) => m.key !== "all3"), ...all3];
 }
 
 /** What gets saved to services_json: every entry, in order, with all its fields. */
