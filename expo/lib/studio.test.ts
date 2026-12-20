@@ -4,9 +4,9 @@ import { slotsForDay, phoenixInstant, timeLabel } from "./availability";
 import { quote, tierForSeconds, travelFee } from "./pricing";
 import { buildMenu, hoursSummary, hoursToSaved, liveServices, menuToSaved, moveEntry, parseClock, parseDuration, parseHours, parsePrice, parseRules, parseSavedServices } from "./studio";
 
-test("With only the saved order, the menu keeps Faith's six published services and prices", () => {
+test("With only the saved order, the menu keeps Faith's six published services with All 3 pinned last", () => {
   const menu = buildMenu(parseSavedServices('[{"key":"all3"},{"key":"retwist"}]'));
-  expect(menu.map((m) => m.key)).toEqual(["all3", "retwist", "reattach", "fullhead", "treatment", "mobile"]);
+  expect(menu.map((m) => m.key)).toEqual(["retwist", "reattach", "fullhead", "treatment", "mobile", "all3"]);
   expect(menu.find((m) => m.key === "retwist")).toMatchObject({ price: "$70", duration: "2 hr", deposit: 20, active: true });
   expect(menu.find((m) => m.key === "fullhead")).toMatchObject({ price: "From $250", deposit: 50 });
 });

@@ -5,15 +5,16 @@ import { useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { Chips, Field, IconButton, LoadFailed, Loading, Nothing, Panel, Problem, Tag } from "@/components/admin";
+import { Chips, Field, Group, IconButton, LoadFailed, Loading, Nothing, Panel, Problem, Tag } from "@/components/admin";
 import { PillButton } from "@/components/brand";
 import { SegmentedControl } from "@/components/native";
 import { Button } from "@/components/ui/Button";
 import { Text } from "@/components/ui/Text";
 import { useToast } from "@/components/ui/Toast";
 import { useAdmin } from "@/lib/admin-context";
-import { deleteClientPhoto, deleteSiteImage, readClientPhotos, readSiteImages, saveSiteImage, uploadSitePhoto } from "@/lib/api";
-import { readable } from "@/lib/layout";
+import { clientPhotoSignedUrl, deleteClientPhoto, deleteSiteImage, readClientPhotos, readSiteImages, saveSiteImage, uploadSitePhoto } from "@/lib/api";
+import { useWideStyle } from "@/lib/layout";
+import { gallery } from "@/lib/photos";
 import { canPickPhoto, pickPhoto } from "@/lib/pick-photo";
 import { moveEntry } from "@/lib/studio";
 import { PORTFOLIO_PREFIX, portfolioFrom, type PortfolioPhoto, SETTING, useStudio } from "@/lib/studio-context";
@@ -24,18 +25,27 @@ export default function PhotosScreen() {
   const admin = useAdmin();
   const studio = useStudio();
   const toast = useToast();
+  const wide = useWideStyle(960);
   const [tab, setTab] = useState<"portfolio" | "clients">("portfolio");
   const images = useLoad(readSiteImages, []);
-  const clientPhotos = useLoad(readClientPhotos, []);
+  const clientPhotos = useLoad(async () => {
+    const rows = await readClientPhotos();
+    return Promise.all(
+      rows.map(async (r) => ({
+        ...r,
+        displayUrl: r.public_url || (await clientPhotoSignedUrl(r.storage_path).catch(() => "")),
+      })),
+    );
+  }, []);
+
   const [open, setOpen] = useState<string | undefined>();
   const [draft, setDraft] = useState({ caption: "", instagram: "", service: "" });
   const [adding, setAdding] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
 
   const portfolio = portfolioFrom(admin.settings, images.data ?? []);
-  const serviceOptions = [{ label: "None", value: "" }, ...studio.menu.filter((m) => m.active).map((m) => ({ label: m.name, value: m.key }))];
+  const serviceOptions = [{ label: "None", value: "" }, ...studio.menu.filter((m) => m.active && m.key !== "mobile").map((m) => ({ label: m.name, value: m.key }))];
 
-  /** Saves the portfolio's order and details; a photo's row in site_images is what makes it visible to visitors. */
   async function persist(next: PortfolioPhoto[], done: string) {
     setProblem(undefined);
     try {
@@ -95,7 +105,7 @@ export default function PhotosScreen() {
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
-      <ScrollView className="flex-1 bg-background" keyboardShouldPersistTaps="handled" contentContainerStyle={[readable, { paddingHorizontal: 20, paddingTop: 8, paddingBottom: insets.bottom + 32, gap: 16 }]}>
+      <ScrollView className="flex-1 bg-background" keyboardShouldPersistTaps="handled" contentContainerStyle={[wide, { paddingHorizontal: 20, paddingTop: 12, paddingBottom: insets.bottom + 32, gap: 20 }]}>
         <SegmentedControl
           value={tab}
           onChange={setTab}
@@ -107,54 +117,69 @@ export default function PhotosScreen() {
         <Problem>{problem}</Problem>
         {tab === "portfolio" ? (
           <>
-            <PillButton label={adding ? "Adding photo…" : "Add a photo"} disabled={adding || !canPickPhoto} onPress={add} />
+            <PillButton label={adding ? "Adding photo…" : "Add a photo to live gallery"} disabled={adding || !canPickPhoto} onPress={add} />
             {canPickPhoto ? null : <Text className="text-[13px] leading-[18px] text-muted-foreground">Adding photos needs the newest version of this app on your phone.</Text>}
-            {images.loading || admin.loading ? (
-              <Loading />
-            ) : images.failed ? (
-              <LoadFailed what="The portfolio" onRetry={images.reload} />
-            ) : portfolio.length ? (
-              portfolio.map((p, i) => (
-                <Panel key={p.slot} className="gap-stack py-item">
-                  <View className="flex-row items-center gap-item">
-                    <Image source={{ uri: p.url }} style={{ width: 64, height: 80 }} className="rounded-control" contentFit="cover" accessibilityLabel={p.caption || "Portfolio photo"} />
-                    <View className="flex-1 gap-inline">
-                      <Text className="font-body-semibold text-[15px] leading-[20px] text-card-foreground">{p.caption || "No caption yet"}</Text>
-                      <Text className="text-[13px] leading-[18px] text-muted-foreground">{studio.menu.find((m) => m.key === p.service)?.name ?? "No service linked"}</Text>
-                      <View className="flex-row gap-stack">
-                        {p.featured ? <Tag strong label="Featured" /> : null}
-                        {p.hidden ? <Tag label="Hidden" /> : null}
+
+            <Group title="Uploaded live photos">
+              {images.loading || admin.loading ? (
+                <Loading />
+              ) : images.failed ? (
+                <LoadFailed what="The portfolio" onRetry={images.reload} />
+              ) : portfolio.length ? (
+                portfolio.map((p, i) => (
+                  <Panel key={p.slot} className="gap-stack py-item">
+                    <View className="flex-row items-center gap-item">
+                      <Image source={{ uri: p.url }} style={{ width: 64, height: 80 }} className="rounded-control" contentFit="cover" accessibilityLabel={p.caption || "Portfolio photo"} />
+                      <View className="flex-1 gap-inline">
+                        <Text className="font-body-semibold text-[15px] leading-[20px] text-card-foreground">{p.caption || p.slot}</Text>
+                        <Text className="text-[13px] leading-[18px] text-muted-foreground">{studio.menu.find((m) => m.key === p.service)?.name ?? "No service linked"}</Text>
+                        <View className="flex-row gap-stack">
+                          {p.featured ? <Tag strong label="Featured" /> : null}
+                          {p.hidden ? <Tag label="Hidden" /> : null}
+                        </View>
                       </View>
+                      <IconButton icon="chevron.up" label="Move photo up" disabled={i === 0} onPress={() => persist(moveEntry(portfolio, i, i - 1), "Order saved")} />
+                      <IconButton icon="chevron.down" label="Move photo down" disabled={i === portfolio.length - 1} onPress={() => persist(moveEntry(portfolio, i, i + 1), "Order saved")} />
                     </View>
-                    <IconButton icon="chevron.up" label="Move photo up" disabled={i === 0} onPress={() => persist(moveEntry(portfolio, i, i - 1), "Order saved")} />
-                    <IconButton icon="chevron.down" label="Move photo down" disabled={i === portfolio.length - 1} onPress={() => persist(moveEntry(portfolio, i, i + 1), "Order saved")} />
-                  </View>
-                  {open === p.slot ? (
-                    <View className="gap-item">
-                      <Field label="Caption" value={draft.caption} onChangeText={(t) => setDraft({ ...draft, caption: t })} maxLength={120} />
-                      <View className="gap-stack">
-                        <Text className="font-body-medium text-[13px] leading-[18px] text-muted-foreground">Book This Look opens</Text>
-                        <Chips label="Service" options={serviceOptions} value={draft.service} onChange={(v) => setDraft({ ...draft, service: v })} />
+                    {open === p.slot ? (
+                      <View className="gap-item">
+                        <Field label="Caption" value={draft.caption} onChangeText={(t) => setDraft({ ...draft, caption: t })} maxLength={120} />
+                        <View className="gap-stack">
+                          <Text className="font-body-medium text-[13px] leading-[18px] text-muted-foreground">Book This Look opens</Text>
+                          <Chips label="Service" options={serviceOptions} value={draft.service} onChange={(v) => setDraft({ ...draft, service: v })} />
+                        </View>
+                        <Field label="Instagram post link (optional)" value={draft.instagram} onChangeText={(t) => setDraft({ ...draft, instagram: t })} autoCapitalize="none" keyboardType="url" placeholder={`https://www.instagram.com/${studio.business.instagram}/`} />
+                        <View className="flex-row gap-stack">
+                          <Button onPress={() => saveDraft(p)}>Save details</Button>
+                          <Button variant="ghost" onPress={() => setOpen(undefined)}>Cancel</Button>
+                        </View>
                       </View>
-                      <Field label="Instagram post link (optional)" value={draft.instagram} onChangeText={(t) => setDraft({ ...draft, instagram: t })} autoCapitalize="none" keyboardType="url" placeholder={`https://www.instagram.com/${studio.business.instagram}/`} />
-                      <View className="flex-row gap-stack">
-                        <Button onPress={() => saveDraft(p)}>Save details</Button>
-                        <Button variant="ghost" onPress={() => setOpen(undefined)}>Cancel</Button>
+                    ) : (
+                      <View className="flex-row flex-wrap gap-stack">
+                        <Button variant="tinted" onPress={() => { setDraft({ caption: p.caption, instagram: p.instagram, service: p.service }); setOpen(p.slot); }}>Edit</Button>
+                        <Button variant="tinted" onPress={() => persist(portfolio.map((x) => (x.slot === p.slot ? { ...x, featured: !x.featured } : x)), p.featured ? "No longer featured" : "Photo featured")}>{p.featured ? "Unfeature" : "Feature"}</Button>
+                        <Button variant="tinted" onPress={() => setHidden(p, !p.hidden)}>{p.hidden ? "Show" : "Hide"}</Button>
+                        <Button variant="ghost" onPress={() => remove(p)}>Remove</Button>
                       </View>
-                    </View>
-                  ) : (
-                    <View className="flex-row flex-wrap gap-stack">
-                      <Button variant="tinted" onPress={() => { setDraft({ caption: p.caption, instagram: p.instagram, service: p.service }); setOpen(p.slot); }}>Edit</Button>
-                      <Button variant="tinted" onPress={() => persist(portfolio.map((x) => (x.slot === p.slot ? { ...x, featured: !x.featured } : x)), p.featured ? "No longer featured" : "Photo featured")}>{p.featured ? "Unfeature" : "Feature"}</Button>
-                      <Button variant="tinted" onPress={() => setHidden(p, !p.hidden)}>{p.hidden ? "Show" : "Hide"}</Button>
-                      <Button variant="ghost" onPress={() => remove(p)}>Remove</Button>
-                    </View>
-                  )}
-                </Panel>
-              ))
-            ) : (
-              <Nothing>Photos you add here lead the Gallery, ahead of the ones the app came with.</Nothing>
-            )}
+                    )}
+                  </Panel>
+                ))
+              ) : (
+                <Nothing>No custom photos uploaded to Supabase yet. Your built-in studio gallery photos below are live right now — tap &quot;Add a photo to live gallery&quot; to upload more.</Nothing>
+              )}
+            </Group>
+
+            <Group title="Live studio gallery (bundled)">
+              <View className="flex-row flex-wrap gap-item">
+                {gallery.map((g) => (
+                  <Panel key={g.id} className="w-[160px] gap-stack p-stack">
+                    <Image source={g.source} style={{ width: 144, height: 170 }} className="rounded-control" contentFit="cover" accessibilityLabel={g.caption} />
+                    <Text className="font-body-semibold text-[14px] text-card-foreground">{g.caption}</Text>
+                    <Tag label="Live on Gallery" />
+                  </Panel>
+                ))}
+              </View>
+            </Group>
           </>
         ) : clientPhotos.loading ? (
           <Loading />
@@ -163,7 +188,7 @@ export default function PhotosScreen() {
         ) : clientPhotos.data?.length ? (
           clientPhotos.data.map((p) => (
             <Panel key={p.id} className="flex-row items-center gap-item py-item">
-              <Image source={{ uri: p.public_url }} style={{ width: 64, height: 80 }} className="rounded-control" contentFit="cover" accessibilityLabel={p.caption || "Client photo"} />
+              {p.displayUrl ? <Image source={{ uri: p.displayUrl }} style={{ width: 64, height: 80 }} className="rounded-control" contentFit="cover" accessibilityLabel={p.caption || "Client photo"} /> : null}
               <View className="flex-1 gap-inline">
                 <Text className="font-body-semibold text-[15px] leading-[20px] text-card-foreground">{p.user_email || "Client"}</Text>
                 <Text className="text-[13px] leading-[18px] text-muted-foreground">{{ consultation: "Consultation", current_locs: "Current locs", inspo: "Inspiration" }[p.category] ?? p.category}</Text>
@@ -176,7 +201,7 @@ export default function PhotosScreen() {
             </Panel>
           ))
         ) : (
-          <Nothing>Photos clients upload from their accounts on the website show here.</Nothing>
+          <Nothing>Photos clients upload from their accounts show here.</Nothing>
         )}
       </ScrollView>
     </KeyboardAvoidingView>

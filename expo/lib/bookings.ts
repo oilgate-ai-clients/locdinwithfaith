@@ -1,8 +1,7 @@
 import { phoenixDayKey, phoenixInstant, phoenixMinutes } from "./availability";
 
 // What the studio reads out of its bookings: who is coming today, what is still owed, how the business is doing.
-// Faith's bookings table stores two statuses only (awaiting deposit, confirmed), so how a visit ended
-// (completed, cancelled, no-show) is kept beside it in the studio's own settings and laid over the row here.
+// Outcomes are kept in `app_booking_outcomes_json` and also mirrored onto `bookings.status` when permitted.
 
 export interface Booking {
   id: string;
@@ -22,6 +21,8 @@ export interface Booking {
   confirmed_at: string | null;
   proof_path: string | null;
   client_change_request: string;
+  email_updates_opt_in?: boolean;
+  sms_updates_opt_in?: boolean;
 }
 
 export type Outcome = "completed" | "cancelled" | "no_show";
@@ -43,7 +44,10 @@ export function isBlock(b: Pick<Booking, "service_name">): boolean {
 }
 
 export function stateOf(b: Booking, outcomes: Outcomes = {}): State {
-  return outcomes[b.id]?.outcome ?? (b.status === "confirmed" ? "confirmed" : "pending");
+  const fromOutcomes = outcomes[b.id]?.outcome;
+  if (fromOutcomes) return fromOutcomes;
+  if (b.status === "completed" || b.status === "cancelled" || b.status === "no_show") return b.status;
+  return b.status === "confirmed" ? "confirmed" : "pending";
 }
 
 export function startOf(b: Booking): number | undefined {
@@ -68,7 +72,10 @@ export function travelFeeOf(b: Pick<Booking, "notes">): number | undefined {
 
 /** The client's own note, without the mobile-visit line. */
 export function clientNote(b: Pick<Booking, "notes">): string {
-  return b.notes.replace(/mobile address:.*$/ims, "").trim();
+  return b.notes
+    .replace(/mobile address:.*$/ims, "")
+    .replace(/\[Payment preference:[^\]]*\]/gi, "")
+    .trim();
 }
 
 /** "Retwist + Style with Wash, Detox" is the service "Retwist + Style" and the add-ons Wash and Detox. */
@@ -81,13 +88,21 @@ export function serviceLine(lineLabel: string, addOns: string[]): string {
   return (addOns.length ? `${lineLabel} with ${addOns.join(", ")}` : lineLabel).slice(0, 160);
 }
 
-/** The note saved on a booking: the client's words, then the mobile-visit line the studio reads the address and fee from. */
-export function bookingNote(note: string, mobile?: { address: string; fee: number; driveMinutes?: number }): string {
-  const line = mobile
-    ? `Mobile address: ${mobile.address.trim()}. ${mobile.driveMinutes !== undefined ? `About ${mobile.driveMinutes} min drive` : "Client-estimated drive tier"} · +$${mobile.fee}; Faith will verify.`
-    : "";
-  const room = 500 - (line ? line.length + 1 : 0);
-  return [note.trim().slice(0, Math.max(0, room)), line].filter(Boolean).join("\n").slice(0, 500);
+/** The note saved on a booking: the client's words, payment mode, then the mobile-visit line the studio reads. */
+export function bookingNote(
+  note: string,
+  mobile?: { address: string; fee: number; driveMinutes?: number },
+  paymentTag?: string,
+): string {
+  const parts = [
+    paymentTag ? `[Payment preference: ${paymentTag}]` : "",
+    mobile
+      ? `Mobile address: ${mobile.address.trim()}. ${mobile.driveMinutes !== undefined ? `About ${mobile.driveMinutes} min drive` : "Client-estimated drive tier"} · +$${mobile.fee}; Faith will verify.`
+      : "",
+  ].filter(Boolean);
+  const suffix = parts.join("\n");
+  const room = 500 - (suffix ? suffix.length + 1 : 0);
+  return [note.trim().slice(0, Math.max(0, room)), suffix].filter(Boolean).join("\n").slice(0, 500);
 }
 
 export function totalOf(b: Booking): number {
@@ -96,14 +111,14 @@ export function totalOf(b: Booking): number {
 
 /** A deposit counts as collected once Faith has confirmed the booking. */
 export function depositPaid(b: Booking): boolean {
-  return b.status === "confirmed" || Boolean(b.confirmed_at);
+  return b.status === "confirmed" || b.status === "completed" || Boolean(b.confirmed_at);
 }
 
 export function depositOf(b: Booking): number {
   return depositPaid(b) ? Number(b.deposit_amount) : 0;
 }
 
-/** What is still owed on a visit: the total less a collected deposit. A completed visit is settled. */
+/** What is still owed on a visit: the total less a collected deposit. A completed or cancelled visit is settled. */
 export function balanceOf(b: Booking, state: State): number {
   if (state === "completed" || state === "cancelled") return 0;
   return Math.max(0, totalOf(b) - depositOf(b));
@@ -132,6 +147,7 @@ export function monthStart(at: number): number {
 export interface Overview {
   today: Booking[];
   pending: Booking[];
+  completedCount: number;
   weekRevenue: number;
   monthRevenue: number;
   depositsCollected: number;
@@ -150,10 +166,12 @@ export function overview(all: Booking[], outcomes: Outcomes, now: number): Overv
   let monthRevenue = 0;
   let depositsCollected = 0;
   let balancesDue = 0;
+  let completedCount = 0;
   const visits = new Map<string, number>();
   for (const b of rows) {
     const state = stateOf(b, outcomes);
     const at = startOf(b);
+    if (state === "completed") completedCount += 1;
     if (state !== "cancelled") {
       depositsCollected += depositOf(b);
       visits.set(clientKey(b), (visits.get(clientKey(b)) ?? 0) + 1);
@@ -173,6 +191,7 @@ export function overview(all: Booking[], outcomes: Outcomes, now: number): Overv
       })
       .sort((a, b) => (startOf(a) ?? 0) - (startOf(b) ?? 0)),
     pending: rows.filter((b) => stateOf(b, outcomes) === "pending").sort((a, b) => (startOf(a) ?? Infinity) - (startOf(b) ?? Infinity)),
+    completedCount,
     weekRevenue,
     monthRevenue,
     depositsCollected,
@@ -187,6 +206,7 @@ export interface Analytics {
   deposits: number;
   balanceDue: number;
   averageTicket: number;
+  repeatRate: number;
   topServices: { name: string; count: number }[];
   topAddOns: { name: string; count: number }[];
   studio: number;
@@ -195,14 +215,18 @@ export interface Analytics {
   repeatClients: number;
   /** Cancelled and no-show visits over all bookings in the period, 0 to 1. */
   lostRate: number;
+  /** All 7 days of the week ranked by count. */
   busiestDays: { name: string; count: number }[];
+  /** All observed start hours ranked by count. */
   busiestHours: { name: string; count: number }[];
 }
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const WEEKDAYS_ORDERED = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
-function ranked(counts: Map<string, number>, limit = 5): { name: string; count: number }[] {
-  return [...counts.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)).slice(0, limit);
+function ranked(counts: Map<string, number>, limit?: number): { name: string; count: number }[] {
+  const sorted = [...counts.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  return limit === undefined ? sorted : sorted.slice(0, limit);
 }
 
 function hourName(hour: number): string {
@@ -220,9 +244,10 @@ export function analytics(all: Booking[], outcomes: Outcomes, now: number, days?
 
   const services = new Map<string, number>();
   const addOns = new Map<string, number>();
-  const dayCounts = new Map<string, number>();
+  const dayCounts = new Map<string, number>(WEEKDAYS_ORDERED.map((d) => [d, 0]));
   const hourCounts = new Map<string, number>();
   const clients = new Set<string>();
+  const visitCounts = new Map<string, number>();
   let gross = 0;
   let deposits = 0;
   let balanceDue = 0;
@@ -231,9 +256,13 @@ export function analytics(all: Booking[], outcomes: Outcomes, now: number, days?
   let mobile = 0;
   for (const b of period) {
     const state = stateOf(b, outcomes);
-    clients.add(clientKey(b));
+    const ck = clientKey(b);
+    clients.add(ck);
     if (state === "cancelled" || state === "no_show") lost += 1;
-    if (state !== "cancelled") deposits += depositOf(b);
+    if (state !== "cancelled") {
+      deposits += depositOf(b);
+      visitCounts.set(ck, (visitCounts.get(ck) ?? 0) + 1);
+    }
     if (state === "confirmed") balanceDue += balanceOf(b, state);
     if (visitKind(b) === "mobile") mobile += 1;
     const parts = serviceParts(b.service_name);
@@ -252,21 +281,24 @@ export function analytics(all: Booking[], outcomes: Outcomes, now: number, days?
     }
   }
   const fresh = [...clients].filter((c) => (firstSeen.get(c) ?? 0) >= since).length;
+  const repeatCount = [...visitCounts.values()].filter((v) => v > 1).length;
   return {
     bookings: period.length,
     gross,
     deposits,
     balanceDue,
     averageTicket: earning ? Math.round(gross / earning) : 0,
-    topServices: ranked(services),
-    topAddOns: ranked(addOns),
+    repeatRate: visitCounts.size ? repeatCount / visitCounts.size : 0,
+    topServices: ranked(services, 5),
+    topAddOns: ranked(addOns, 5),
     studio: period.length - mobile,
     mobile,
     newClients: days === undefined ? clients.size : fresh,
-    repeatClients: days === undefined ? 0 : clients.size - fresh,
+    repeatClients: days === undefined ? repeatCount : clients.size - fresh,
     lostRate: period.length ? lost / period.length : 0,
-    busiestDays: ranked(dayCounts, 3),
-    busiestHours: ranked(hourCounts, 3),
+    // Always return all 7 days of the week, sorted busiest first.
+    busiestDays: WEEKDAYS_ORDERED.map((name) => ({ name, count: dayCounts.get(name) ?? 0 })).sort((a, b) => b.count - a.count || WEEKDAYS_ORDERED.indexOf(a.name) - WEEKDAYS_ORDERED.indexOf(b.name)),
+    busiestHours: ranked(hourCounts),
   };
 }
 
@@ -278,6 +310,8 @@ export interface ClientProfile {
   email_updates_opt_in: boolean;
   sms_updates_opt_in: boolean;
 }
+
+export type ClientPrefsMap = Record<string, { emailUpdates?: boolean; smsUpdates?: boolean; updatedAt?: string } | undefined>;
 
 export interface ClientRecord {
   /** Lower-cased email, or the account id for a profile with no booking yet. */
@@ -297,8 +331,8 @@ export interface ClientRecord {
   smsUpdates: boolean;
 }
 
-/** One record per client: bookings grouped by email, joined to the client's own profile through their account. */
-export function roster(all: Booking[], profiles: ClientProfile[], outcomes: Outcomes, now: number): ClientRecord[] {
+/** One record per client: bookings grouped by email, joined to the client's profile and admin prefs overrides. */
+export function roster(all: Booking[], profiles: ClientProfile[], outcomes: Outcomes, now: number, clientPrefs: ClientPrefsMap = {}): ClientRecord[] {
   const byKey = new Map<string, ClientRecord>();
   const profileById = new Map(profiles.map((p) => [p.user_id, p]));
   const claimed = new Set<string>();
@@ -307,7 +341,19 @@ export function roster(all: Booking[], profiles: ClientProfile[], outcomes: Outc
     const key = clientKey(b);
     let record = byKey.get(key);
     if (!record) {
-      record = { key, name: b.client_name, email: b.client_email, phone: b.client_phone, bookings: [], visits: 0, spent: 0, preferredService: "", prefers: "studio", emailUpdates: false, smsUpdates: false };
+      record = {
+        key,
+        name: b.client_name,
+        email: b.client_email,
+        phone: b.client_phone,
+        bookings: [],
+        visits: 0,
+        spent: 0,
+        preferredService: "",
+        prefers: "studio",
+        emailUpdates: Boolean(b.email_updates_opt_in),
+        smsUpdates: Boolean(b.sms_updates_opt_in),
+      };
       byKey.set(key, record);
     }
     record.bookings.push(b);
@@ -342,10 +388,29 @@ export function roster(all: Booking[], profiles: ClientProfile[], outcomes: Outc
       record.emailUpdates = profile.email_updates_opt_in;
       record.smsUpdates = profile.sms_updates_opt_in;
     }
+    const override = clientPrefs[record.key] ?? (record.userId ? clientPrefs[record.userId] : undefined);
+    if (override) {
+      if (typeof override.emailUpdates === "boolean") record.emailUpdates = override.emailUpdates;
+      if (typeof override.smsUpdates === "boolean") record.smsUpdates = override.smsUpdates;
+    }
   }
   for (const p of profiles) {
     if (claimed.has(p.user_id)) continue;
-    byKey.set(p.user_id, { key: p.user_id, name: p.full_name, email: "", phone: p.phone, userId: p.user_id, bookings: [], visits: 0, spent: 0, preferredService: "", prefers: "studio", emailUpdates: p.email_updates_opt_in, smsUpdates: p.sms_updates_opt_in });
+    const override = clientPrefs[p.user_id];
+    byKey.set(p.user_id, {
+      key: p.user_id,
+      name: p.full_name,
+      email: "",
+      phone: p.phone,
+      userId: p.user_id,
+      bookings: [],
+      visits: 0,
+      spent: 0,
+      preferredService: "",
+      prefers: "studio",
+      emailUpdates: typeof override?.emailUpdates === "boolean" ? override.emailUpdates : p.email_updates_opt_in,
+      smsUpdates: typeof override?.smsUpdates === "boolean" ? override.smsUpdates : p.sms_updates_opt_in,
+    });
   }
   return [...byKey.values()].sort((a, b) => (b.lastVisit ?? 0) - (a.lastVisit ?? 0) || a.name.localeCompare(b.name));
 }

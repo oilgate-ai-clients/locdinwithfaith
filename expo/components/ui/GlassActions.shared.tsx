@@ -1,4 +1,5 @@
-import { SymbolView, type SymbolViewProps } from "expo-symbols";
+import type { SymbolViewProps } from "expo-symbols";
+import { SymbolIcon as SymbolView } from "@/components/symbol-icon";
 import { useState } from "react";
 import { Pressable, View, type ViewStyle } from "react-native";
 import Animated, { LinearTransition, ZoomIn, ZoomOut } from "react-native-reanimated";

@@ -4,14 +4,15 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Group, LoadFailed, Loading, Nothing, percent, StatGrid, usd } from "@/components/admin";
 import { BookingRowCard } from "@/components/admin-booking";
+import { openLink } from "@/components/brand";
 import { Button } from "@/components/ui/Button";
 import { Text } from "@/components/ui/Text";
 import { useToast } from "@/components/ui/Toast";
 import { useAdmin } from "@/lib/admin-context";
-import { plainError } from "@/lib/api";
+import { dialNumber, plainError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { type Booking, isBlock, overview } from "@/lib/bookings";
-import { readable } from "@/lib/layout";
+import { type Booking, isBlock, type Outcome, overview, stateLabel, stateOf } from "@/lib/bookings";
+import { useWideStyle } from "@/lib/layout";
 
 function ago(iso: string, now: number): string {
   const minutes = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
@@ -25,6 +26,7 @@ export default function OverviewScreen() {
   const admin = useAdmin();
   const auth = useAuth();
   const toast = useToast();
+  const wide = useWideStyle(960);
   const now = Date.now();
   const o = overview(admin.bookings, admin.outcomes, now);
 
@@ -37,13 +39,26 @@ export default function OverviewScreen() {
     }
   }
 
-  async function decline(b: Booking) {
+  async function markOutcome(b: Booking, outcome: Outcome) {
     try {
-      await admin.setOutcome(b.id, "cancelled");
-      toast.show({ message: `${b.client_name || "Request"} declined`, action: { label: "Undo", onPress: () => admin.setOutcome(b.id, undefined).catch(() => undefined) } });
-    } catch {
-      toast.show({ message: "The request could not be declined. Try again.", symbol: "exclamationmark.triangle" });
+      await admin.setOutcome(b.id, outcome);
+      toast.show({
+        message: `${b.client_name || "Booking"} marked ${stateLabel[outcome].toLowerCase()}`,
+        symbol: "checkmark.circle",
+        action: { label: "Undo", onPress: () => admin.setOutcome(b.id, undefined).catch(() => undefined) },
+      });
+    } catch (error) {
+      toast.show({ message: plainError(error, "That status could not be saved. Try again."), symbol: "exclamationmark.triangle" });
     }
+  }
+
+  function callClient(phone: string) {
+    const num = dialNumber(phone);
+    if (!num) {
+      toast.show({ message: "No phone number on file for this client", symbol: "exclamationmark.triangle" });
+      return;
+    }
+    openLink(`tel:${num}`);
   }
 
   const activity = admin.bookings
@@ -57,29 +72,45 @@ export default function OverviewScreen() {
     .slice(0, 8);
 
   return (
-    <ScrollView className="flex-1 bg-background" contentContainerStyle={[readable, { paddingHorizontal: 20, paddingTop: 8, paddingBottom: insets.bottom + 32, gap: 32 }]}>
+    <ScrollView className="flex-1 bg-background" contentContainerStyle={[wide, { paddingHorizontal: 20, paddingTop: 12, paddingBottom: insets.bottom + 32, gap: 24 }]}>
       {admin.loading ? (
         <Loading rows={6} />
       ) : admin.failed ? (
         <LoadFailed what="The studio's bookings" onRetry={admin.reload} />
       ) : (
         <>
-          <View className="gap-item">
-            <StatGrid
-              stats={[
-                { label: "Today's bookings", value: String(o.today.length) },
-                { label: "Pending requests", value: String(o.pending.length) },
-                { label: "Revenue this week", value: usd(o.weekRevenue) },
-                { label: "Revenue this month", value: usd(o.monthRevenue) },
-                { label: "Deposits collected", value: usd(o.depositsCollected) },
-                { label: "Balances due", value: usd(o.balancesDue) },
-              ]}
-            />
-            <Text className="text-[13px] leading-[18px] text-muted-foreground">Repeat client rate {percent(o.repeatRate)}</Text>
-          </View>
+          <StatGrid
+            stats={[
+              { label: "Today's bookings", value: String(o.today.length) },
+              { label: "Pending requests", value: String(o.pending.length) },
+              { label: "Revenue this week", value: usd(o.weekRevenue) },
+              { label: "Revenue this month", value: usd(o.monthRevenue) },
+              { label: "Deposits collected", value: usd(o.depositsCollected) },
+              { label: "Balances due", value: usd(o.balancesDue) },
+              { label: "Repeat client rate", value: percent(o.repeatRate) },
+              { label: "Completed visits", value: String(o.completedCount) },
+            ]}
+          />
 
           <Group title="Today" action={{ label: "Calendar", onPress: () => router.replace("/admin/calendar") }}>
-            {o.today.length ? o.today.map((b) => <BookingRowCard key={b.id} booking={b} outcomes={admin.outcomes} timeOnly />) : <Nothing>No appointments today, Phoenix time.</Nothing>}
+            {o.today.length ? (
+              o.today.map((b) => {
+                const st = stateOf(b, admin.outcomes);
+                return (
+                  <View key={b.id} className="gap-stack">
+                    <BookingRowCard booking={b} outcomes={admin.outcomes} timeOnly />
+                    <View className="flex-row flex-wrap gap-stack">
+                      {b.client_phone ? <Button variant="tinted" onPress={() => callClient(b.client_phone)}>Call</Button> : null}
+                      {st !== "completed" ? <Button onPress={() => markOutcome(b, "completed")}>Completed</Button> : null}
+                      {st !== "no_show" ? <Button variant="tinted" onPress={() => markOutcome(b, "no_show")}>No-show</Button> : null}
+                      <Button variant="ghost" onPress={() => markOutcome(b, "cancelled")}>Cancel</Button>
+                    </View>
+                  </View>
+                );
+              })
+            ) : (
+              <Nothing>No appointments today, Phoenix time.</Nothing>
+            )}
           </Group>
 
           <Group title="Pending requests">
@@ -89,10 +120,11 @@ export default function OverviewScreen() {
                   <BookingRowCard booking={b} outcomes={admin.outcomes} />
                   <View className="flex-row flex-wrap gap-stack">
                     <Button onPress={() => approve(b)}>Approve</Button>
+                    {b.client_phone ? <Button variant="tinted" onPress={() => callClient(b.client_phone)}>Call</Button> : null}
                     <Button variant="tinted" onPress={() => router.push({ pathname: "/admin/booking", params: { id: b.id, reschedule: "1" } })}>
                       Reschedule
                     </Button>
-                    <Button variant="ghost" onPress={() => decline(b)}>
+                    <Button variant="ghost" onPress={() => markOutcome(b, "cancelled")}>
                       Decline
                     </Button>
                   </View>
@@ -106,9 +138,9 @@ export default function OverviewScreen() {
           <Group title="Recent activity">
             {activity.length ? (
               activity.map((a) => (
-                <View key={a.key} className="gap-inline">
-                  <Text className="text-[15px] leading-[21px] text-foreground">{a.text}</Text>
-                  <Text className="text-[13px] leading-[18px] text-muted-foreground">{ago(a.at, now)}</Text>
+                <View key={a.key} className="gap-inline rounded-card bg-card px-inset py-item">
+                  <Text className="text-[14px] leading-[20px] text-card-foreground">{a.text}</Text>
+                  <Text className="text-[12px] leading-[16px] text-muted-foreground">{ago(a.at, now)}</Text>
                 </View>
               ))
             ) : (

@@ -1,7 +1,7 @@
 import { createContext, type ReactNode, useCallback, useContext, useMemo } from "react";
 
-import { deleteBooking, readAllBookings, readProfiles, readSettings, saveSettings, updateBooking } from "./api";
-import type { Outcome, Outcomes } from "./bookings";
+import { deleteBooking, readAllBookings, readProfiles, readSettings, saveClientProfileAdmin, saveSettings, updateBooking } from "./api";
+import type { ClientPrefsMap, ClientRecord, Outcome, Outcomes } from "./bookings";
 import type { BookingRow, ProfileRow } from "./db";
 import { parseJson } from "./studio";
 import { SETTING, useStudio } from "./studio-context";
@@ -18,10 +18,13 @@ interface Admin {
   /** Every studio setting, private ones included. */
   settings: Record<string, string>;
   outcomes: Outcomes;
+  clientPrefs: ClientPrefsMap;
   patchBooking: (id: string, patch: BookingPatch) => Promise<void>;
   removeBooking: (id: string) => Promise<void>;
-  /** Records how a visit ended, or clears it with `undefined`. */
+  /** Records how a visit ended (or clears it with `undefined`), optimistically and persistently. */
   setOutcome: (id: string, outcome: Outcome | undefined) => Promise<void>;
+  /** Saves client email/SMS update toggles permanently (profile table + studio settings fallback). */
+  saveClientPrefs: (client: ClientRecord, prefs: { emailUpdates: boolean; smsUpdates: boolean }) => Promise<void>;
   saveSetting: (values: Record<string, string>) => Promise<void>;
 }
 
@@ -37,15 +40,17 @@ export function AdminProvider({ children }: { children: ReactNode }) {
   const saveSetting = useCallback(
     async (values: Record<string, string>) => {
       await saveSettings(values);
-      if (data) setData({ ...data, settings: { ...data.settings, ...values } });
+      setData((prev) => (prev ? { ...prev, settings: { ...prev.settings, ...values } } : prev));
       studio.reload();
     },
-    [data, setData, studio],
+    [setData, studio],
   );
 
   const value = useMemo<Admin>(() => {
     const settings = data?.settings ?? {};
     const outcomes = parseJson<Outcomes>(settings[SETTING.outcomes], {});
+    const clientPrefs = parseJson<ClientPrefsMap>(settings[SETTING.clientPrefs], {});
+
     return {
       loading,
       failed,
@@ -54,23 +59,109 @@ export function AdminProvider({ children }: { children: ReactNode }) {
       profiles: data?.profiles ?? [],
       settings,
       outcomes,
+      clientPrefs,
       async patchBooking(id, patch) {
         await updateBooking(id, patch);
-        if (data) setData({ ...data, bookings: data.bookings.map((b) => (b.id === id ? { ...b, ...patch } : b)) });
+        setData((prev) =>
+          prev ? { ...prev, bookings: prev.bookings.map((b) => (b.id === id ? { ...b, ...patch } : b)) } : prev,
+        );
       },
       async removeBooking(id) {
         await deleteBooking(id);
-        if (data) setData({ ...data, bookings: data.bookings.filter((b) => b.id !== id) });
+        setData((prev) =>
+          prev ? { ...prev, bookings: prev.bookings.filter((b) => b.id !== id) } : prev,
+        );
       },
       async setOutcome(id, outcome) {
+        const previousSettings = data?.settings[SETTING.outcomes];
+        const previousBooking = data?.bookings.find((b) => b.id === id);
         const next: Outcomes = { ...outcomes };
         if (outcome) next[id] = { outcome, at: new Date().toISOString() };
         else delete next[id];
-        await saveSetting({ [SETTING.outcomes]: JSON.stringify(next) });
+        const serialized = JSON.stringify(next);
+        const nextStatus = outcome ?? (previousBooking?.confirmed_at ? "confirmed" : "pending_deposit");
+
+        // Optimistic UI update immediately so Completed / No-show / Cancelled feel instant.
+        setData((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            settings: { ...prev.settings, [SETTING.outcomes]: serialized },
+            bookings: prev.bookings.map((b) => (b.id === id ? { ...b, status: nextStatus } : b)),
+          };
+        });
+
+        try {
+          await saveSettings({ [SETTING.outcomes]: serialized });
+          // Mirror directly onto bookings.status when the DB check constraint allows it.
+          await updateBooking(id, { status: nextStatus }).catch(() => undefined);
+          studio.reload();
+        } catch (err) {
+          // Roll back optimistic state on real write failure.
+          setData((prev) => {
+            if (!prev) return prev;
+            const restored = { ...prev.settings };
+            if (previousSettings === undefined) delete restored[SETTING.outcomes];
+            else restored[SETTING.outcomes] = previousSettings;
+            return {
+              ...prev,
+              settings: restored,
+              bookings: previousBooking
+                ? prev.bookings.map((b) => (b.id === id ? previousBooking : b))
+                : prev.bookings,
+            };
+          });
+          throw err;
+        }
+      },
+      async saveClientPrefs(client, prefs) {
+        const now = new Date().toISOString();
+        const nextPrefs: ClientPrefsMap = {
+          ...clientPrefs,
+          [client.key]: { emailUpdates: prefs.emailUpdates, smsUpdates: prefs.smsUpdates, updatedAt: now },
+        };
+        const serialized = JSON.stringify(nextPrefs);
+        const previousPrefsRaw = data?.settings[SETTING.clientPrefs];
+
+        setData((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            settings: { ...prev.settings, [SETTING.clientPrefs]: serialized },
+            profiles: client.userId
+              ? prev.profiles.map((p) =>
+                  p.user_id === client.userId
+                    ? { ...p, email_updates_opt_in: prefs.emailUpdates, sms_updates_opt_in: prefs.smsUpdates }
+                    : p,
+                )
+              : prev.profiles,
+          };
+        });
+
+        try {
+          await saveSettings({ [SETTING.clientPrefs]: serialized });
+          if (client.userId) {
+            await saveClientProfileAdmin(client.userId, {
+              email_updates_opt_in: prefs.emailUpdates,
+              sms_updates_opt_in: prefs.smsUpdates,
+              sms_consent_at: prefs.smsUpdates ? now : null,
+            }).catch(() => undefined);
+          }
+          studio.reload();
+        } catch (err) {
+          setData((prev) => {
+            if (!prev) return prev;
+            const restored = { ...prev.settings };
+            if (previousPrefsRaw === undefined) delete restored[SETTING.clientPrefs];
+            else restored[SETTING.clientPrefs] = previousPrefsRaw;
+            return { ...prev, settings: restored };
+          });
+          throw err;
+        }
       },
       saveSetting,
     };
-  }, [data, loading, failed, reload, setData, saveSetting]);
+  }, [data, loading, failed, reload, setData, saveSetting, studio]);
 
   return <AdminContext.Provider value={value}>{children}</AdminContext.Provider>;
 }

@@ -6,15 +6,22 @@ import { useState } from "react";
 import { FlatList, Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { PillButton, SectionTitle, useTabBottomPadding } from "@/components/brand";
+import { PillButton, SectionTitle, StarRow, useTabBottomPadding } from "@/components/brand";
 import { SiteFooter } from "@/components/brand-footer";
 import { TOP_BAR_HEIGHT, TopBar } from "@/components/top-bar";
 import { Text } from "@/components/ui/Text";
+import { useAuth } from "@/lib/auth";
 import type { Service } from "@/lib/catalog";
-import { useStudio } from "@/lib/studio-context";
 import { useWideStyle } from "@/lib/layout";
 import { photos, servicePhoto } from "@/lib/photos";
+import { useStudio } from "@/lib/studio-context";
 import { night } from "@/lib/theme";
+
+function displayAuthor(name: string): string {
+  const clean = name.trim();
+  if (!clean) return "Verified client";
+  return clean.charAt(0).toUpperCase() + clean.slice(1);
+}
 
 function MenuCard({ service }: { service: Service }) {
   return (
@@ -38,10 +45,14 @@ function MenuCard({ service }: { service: Service }) {
 export default function FaithScreen() {
   const insets = useSafeAreaInsets();
   const studio = useStudio();
+  const auth = useAuth();
   const bookable = studio.services.filter((s) => s.key !== "mobile");
+  const mobileOffered = studio.menu.find((m) => m.key === "mobile")?.active !== false;
   const lead = bookable.find((s) => s.key === "retwist") ?? bookable[0];
   // Featured reviews first, then the newest.
-  const reviews = [...studio.reviews].sort((a, b) => Number(Boolean(studio.reviewMeta[b.id]?.featured)) - Number(Boolean(studio.reviewMeta[a.id]?.featured))).slice(0, 6);
+  const reviews = [...studio.reviews]
+    .sort((a, b) => Number(Boolean(studio.reviewMeta[b.id]?.featured)) - Number(Boolean(studio.reviewMeta[a.id]?.featured)))
+    .slice(0, 6);
   const { height } = useWindowDimensions();
   const wide = useWideStyle();
   const heroHeight = Math.max(480, Math.round(height * 0.66));
@@ -54,112 +65,141 @@ export default function FaithScreen() {
 
   return (
     <View className="flex-1 bg-background">
-    <TopBar floating onNight={!pastHero} />
-    <ScrollView
-      className="flex-1 bg-background"
-      contentInsetAdjustmentBehavior="never"
-      scrollEventThrottle={16}
-      onScroll={(e) => {
-        const past = e.nativeEvent.contentOffset.y >= barEnd;
-        if (past !== pastHero) setPastHero(past);
-      }}
-      contentContainerStyle={{ paddingBottom: bottom }}
-    >
-      {pastHero ? <StatusBar style="auto" /> : <StatusBar style="light" />}
-      <View style={{ height: heroHeight, backgroundColor: night.solid }}>
-        <Image source={photos.hero} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} contentFit="cover" contentPosition="top" accessibilityLabel="Faith retwisting a client's locs" />
-        <LinearGradient colors={[night.veil, night.clear, night.clear, night.solid]} locations={[0, 0.22, 0.45, 0.96]} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} />
-        <View style={[wide, { flex: 1, paddingHorizontal: 20, paddingBottom: 20, justifyContent: "flex-end" }]}>
-          <View className="gap-inset">
-            <View className="gap-stack">
-              <Text accessibilityRole="header" className="font-display-italic text-[52px] leading-[56px] text-white">
-                Lock in your chair.
-              </Text>
-              <Text className="text-[15px] leading-[21px] text-white">
-                Retwists, styles and loc reattachments in Central Phoenix. At the studio, or Faith comes to you.
-              </Text>
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => router.push({ pathname: "/book", params: lead ? { service: lead.key } : {} })}
-              className="min-h-[52px] items-center justify-center rounded-full bg-[#FF6BB5] px-margin active:opacity-80"
-            >
-              <Text className="font-body-semibold text-base text-black">{lead ? `Book ${lead.key === "retwist" ? "a " : ""}${lead.name} · ${lead.price}` : "Book with Faith"}</Text>
-            </Pressable>
-          </View>
-        </View>
-      </View>
-
-      <View style={wide} className="gap-group pt-group">
-        <View className="gap-item">
-          <View className="flex-row items-end justify-between px-margin">
-            <SectionTitle>The menu</SectionTitle>
-            <Pressable accessibilityRole="link" onPress={() => router.navigate("/services")} className="min-h-[44px] justify-end active:opacity-60">
-              <Text className="font-body-medium text-[15px] text-primary">Prices and add-ons</Text>
-            </Pressable>
-          </View>
-          <FlatList
-            horizontal
-            data={bookable}
-            keyExtractor={(s) => s.key}
-            renderItem={({ item }) => <MenuCard service={item} />}
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}
-          />
-          <Text className="px-margin text-[13px] leading-[18px] text-muted-foreground">
-            $20 deposit, $50 for reattachments. It goes toward your total.
-          </Text>
-        </View>
-
-        <View className="gap-item px-margin">
-          <SectionTitle>Faith comes to you</SectionTitle>
-          <View className="flex-row gap-inset">
-            <View className="flex-1">
-              <Text className="font-display text-[34px] leading-[40px] text-primary">+${studio.rules.travelUnder}</Text>
-              <Text className="text-[13px] leading-[18px] text-muted-foreground">Under 30 minutes from Central Phoenix</Text>
-            </View>
-            <View className="flex-1">
-              <Text className="font-display text-[34px] leading-[40px] text-primary">+${studio.rules.travelOver}</Text>
-              <Text className="text-[13px] leading-[18px] text-muted-foreground">30 minutes or more</Text>
-            </View>
-          </View>
-          <PillButton quiet label="Book a mobile visit" onPress={() => router.push({ pathname: "/book", params: { location: "mobile" } })} />
-        </View>
-
-        <Pressable accessibilityRole="button" accessibilityLabel="About Faith" onPress={() => router.push("/about")} className="mx-margin flex-row items-center gap-inset rounded-card bg-card p-inset active:opacity-70">
-          <Image source={photos.avatar} style={{ width: 72, height: 72, borderRadius: 36 }} contentFit="cover" accessibilityLabel="Faith Cordero" />
-          <View className="flex-1 gap-inline">
-            <Text className="font-display-italic text-[22px] leading-[26px] text-card-foreground">Hey, I'm Faith, your PHX Loctician</Text>
-            <Text className="font-body-medium text-[13px] text-primary">Meet Faith</Text>
-          </View>
-        </Pressable>
-
-        {reviews.length ? (
-          <View className="gap-item px-margin">
-            <SectionTitle>From the chair</SectionTitle>
-            {reviews.map((r) => (
-              <View key={r.id} className="gap-stack rounded-card bg-card p-inset">
-                <View className="flex-row items-center justify-between gap-item">
-                  <Text className="flex-1 font-body-semibold text-[15px] text-card-foreground">{r.author_name}</Text>
-                  <Text accessibilityLabel={`${r.rating} out of 5 stars`} className="font-body-semibold text-[15px] text-primary">
-                    {r.rating} / 5
-                  </Text>
-                </View>
-                {r.comment ? <Text className="text-[15px] leading-[21px] text-card-foreground">{r.comment}</Text> : null}
-                {studio.reviewMeta[r.id]?.reply ? (
-                  <Text className="text-[13px] leading-[18px] text-muted-foreground">Faith: {studio.reviewMeta[r.id]?.reply}</Text>
-                ) : null}
+      <TopBar floating onNight={!pastHero} />
+      <ScrollView
+        className="flex-1 bg-background"
+        contentInsetAdjustmentBehavior="never"
+        scrollEventThrottle={16}
+        onScroll={(e) => {
+          const past = e.nativeEvent.contentOffset.y >= barEnd;
+          if (past !== pastHero) setPastHero(past);
+        }}
+        contentContainerStyle={{ paddingBottom: bottom }}
+      >
+        {pastHero ? <StatusBar style="auto" /> : <StatusBar style="light" />}
+        <View style={{ height: heroHeight, backgroundColor: night.solid }}>
+          <Image source={photos.hero} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} contentFit="cover" contentPosition="top" accessibilityLabel="Faith retwisting a client's locs" />
+          <LinearGradient colors={[night.veil, night.clear, night.clear, night.solid]} locations={[0, 0.22, 0.45, 0.96]} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} />
+          <View style={[wide, { flex: 1, paddingHorizontal: 20, paddingBottom: 20, justifyContent: "flex-end" }]}>
+            <View className="gap-inset">
+              <View className="gap-stack">
+                <Text accessibilityRole="header" className="font-display-italic text-[52px] leading-[56px] text-white">
+                  Lock in your chair.
+                </Text>
+                <Text className="text-[15px] leading-[21px] text-white">
+                  Retwists, styles and loc reattachments in Central Phoenix. At the studio, or Faith comes to you.
+                </Text>
               </View>
-            ))}
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => router.push({ pathname: "/book", params: lead ? { service: lead.key } : {} })}
+                className="min-h-[52px] items-center justify-center rounded-full bg-[#FF6BB5] px-margin active:opacity-80"
+              >
+                <Text className="font-body-semibold text-base text-black">{lead ? `Book ${lead.key === "retwist" ? "a " : ""}${lead.name} · ${lead.price}` : "Book with Faith"}</Text>
+              </Pressable>
+            </View>
           </View>
-        ) : null}
-
-        <View className="gap-item px-margin">
-          <SectionTitle>Visit</SectionTitle>
-          <SiteFooter />
         </View>
-      </View>
-    </ScrollView>
+
+        <View style={wide} className="gap-group pt-group">
+          <View className="gap-item">
+            <View className="flex-row items-end justify-between px-margin">
+              <SectionTitle>The menu</SectionTitle>
+              <Pressable accessibilityRole="link" onPress={() => router.navigate("/services")} className="min-h-[44px] justify-end active:opacity-60">
+                <Text className="font-body-medium text-[15px] text-primary">Prices and add-ons</Text>
+              </Pressable>
+            </View>
+            <FlatList
+              horizontal
+              data={bookable}
+              keyExtractor={(s) => s.key}
+              renderItem={({ item }) => <MenuCard service={item} />}
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}
+            />
+            <Text className="px-margin text-[13px] leading-[18px] text-muted-foreground">
+              $20 deposit, $50 for reattachments. It goes toward your total.
+            </Text>
+          </View>
+
+          {mobileOffered ? (
+            <View className="gap-item px-margin">
+              <SectionTitle>Faith comes to you</SectionTitle>
+              <View className="flex-row gap-inset">
+                <View className="flex-1">
+                  <Text className="font-display text-[34px] leading-[40px] text-primary">+${studio.rules.travelUnder}</Text>
+                  <Text className="text-[13px] leading-[18px] text-muted-foreground">Under 30 minutes from Central Phoenix</Text>
+                </View>
+                <View className="flex-1">
+                  <Text className="font-display text-[34px] leading-[40px] text-primary">+${studio.rules.travelOver}</Text>
+                  <Text className="text-[13px] leading-[18px] text-muted-foreground">30 minutes or more</Text>
+                </View>
+              </View>
+              <PillButton quiet label="Book a mobile visit" onPress={() => router.push({ pathname: "/book", params: { location: "mobile" } })} />
+            </View>
+          ) : null}
+
+          <Pressable accessibilityRole="button" accessibilityLabel="About Faith" onPress={() => router.push("/about")} className="mx-margin flex-row items-center gap-inset rounded-card bg-card p-inset active:opacity-70">
+            <Image source={photos.avatar} style={{ width: 72, height: 72, borderRadius: 36 }} contentFit="cover" accessibilityLabel="Faith Cordero" />
+            <View className="flex-1 gap-inline">
+              <Text className="font-display-italic text-[22px] leading-[26px] text-card-foreground">Hey, I&apos;m Faith, your PHX Loctician</Text>
+              <Text className="font-body-medium text-[13px] text-primary">Meet Faith</Text>
+            </View>
+          </Pressable>
+
+          {!auth.loading && !auth.session ? (
+            <View className="mx-margin gap-item rounded-card border-hairline border-primary/25 bg-card p-inset">
+              <View className="gap-inline">
+                <Text className="font-display text-[24px] leading-[28px] text-card-foreground">Create an account</Text>
+                <Text className="text-[14px] leading-[20px] text-muted-foreground">
+                  Save your info for faster booking, view upcoming appointments, upload loc photos, and rebook in one tap.
+                </Text>
+              </View>
+              <View className="flex-row flex-wrap gap-stack">
+                <PillButton label="Create free account" onPress={() => router.push({ pathname: "/sign-in", params: { mode: "up" } })} />
+                <PillButton quiet label="Sign in" onPress={() => router.push("/sign-in")} />
+              </View>
+            </View>
+          ) : null}
+
+          {reviews.length ? (
+            <View className="gap-item px-margin">
+              <SectionTitle>From the chair</SectionTitle>
+              {reviews.map((r) => {
+                const rawRating = Number(r.rating);
+                const validRating = Number.isFinite(rawRating) && rawRating >= 1 && rawRating <= 5 ? Math.round(rawRating) : null;
+                const comment = (r.comment ?? "").trim();
+                return (
+                  <View key={r.id} className="gap-stack rounded-card bg-card p-inset">
+                    <View className="flex-row items-center justify-between gap-item">
+                      <Text className="flex-1 font-body-semibold text-[16px] text-card-foreground">{displayAuthor(r.author_name)}</Text>
+                      {validRating !== null ? (
+                        <View className="flex-row items-center gap-[6px]">
+                          <StarRow rating={validRating} size={14} />
+                          <Text className="font-body-semibold text-[13px] text-primary">{validRating}/5</Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    {comment ? (
+                      <Text className="text-[15px] leading-[21px] text-card-foreground">{comment}</Text>
+                    ) : validRating !== null ? (
+                      <Text className="text-[14px] italic leading-[20px] text-muted-foreground">{validRating}-star rating</Text>
+                    ) : null}
+                    {studio.reviewMeta[r.id]?.reply ? (
+                      <Text className="text-[13px] leading-[18px] text-muted-foreground">Faith: {studio.reviewMeta[r.id]?.reply}</Text>
+                    ) : null}
+                  </View>
+                );
+              })}
+            </View>
+          ) : null}
+
+          <View className="gap-item px-margin">
+            <SectionTitle>Visit</SectionTitle>
+            <SiteFooter />
+          </View>
+        </View>
+      </ScrollView>
     </View>
   );
 }

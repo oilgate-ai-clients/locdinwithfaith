@@ -1,5 +1,5 @@
 import { router } from "expo-router";
-import { SymbolView } from "expo-symbols";
+import { SymbolIcon as SymbolView } from "@/components/symbol-icon";
 import { Pressable } from "react-native";
 
 import { useMaterial } from "@/lib/material";

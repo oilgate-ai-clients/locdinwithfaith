@@ -1,5 +1,5 @@
 import { router } from "expo-router";
-import { SymbolView } from "expo-symbols";
+import { SymbolIcon as SymbolView } from "@/components/symbol-icon";
 import { useState } from "react";
 import { Modal, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -21,14 +21,19 @@ function AccountCircle() {
   const auth = useAuth();
   const [open, setOpen] = useState(false);
   const signedIn = Boolean(auth.session);
-  const go = (path: "/sign-in" | "/account" | "/admin") => {
+  const go = (path: "/sign-in" | "/account" | "/admin" | "/admin/decisions") => {
     setOpen(false);
     router.push(path);
   };
   const items: { label: string; onPress: () => void }[] = signedIn
     ? [
         { label: "My Locs & Bookings", onPress: () => go("/account") },
-        ...(auth.isAdmin ? [{ label: "Studio Admin", onPress: () => go("/admin") }] : []),
+        ...(auth.isAdmin
+          ? [
+              { label: "Studio Admin", onPress: () => go("/admin") },
+              { label: "Decisions", onPress: () => go("/admin/decisions") },
+            ]
+          : []),
         {
           label: "Sign out",
           onPress: () => {

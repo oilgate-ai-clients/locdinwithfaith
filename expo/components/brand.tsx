@@ -1,11 +1,12 @@
 import { Image } from "expo-image";
-import { type SFSymbol, SymbolView } from "expo-symbols";
+import type { SFSymbol } from "expo-symbols";
+import { SymbolIcon as SymbolView } from "@/components/symbol-icon";
 import type { ReactNode } from "react";
 import { Linking, Platform, Pressable, View } from "react-native";
 
 import { useTabBarClearance } from "@/components/floating-tab-bar";
-
 import { Text } from "@/components/ui/Text";
+import { dialNumber } from "@/lib/api";
 import { business as published } from "@/lib/catalog";
 import { useStudio } from "@/lib/studio-context";
 import { symbolProps } from "@/lib/symbols";
@@ -17,9 +18,68 @@ const logoDark = require("../assets/brand/logo-faith-dark.png");
 const logoLight = require("../assets/brand/logo-faith-light-small.png");
 const instagramMark = require("../assets/brand/instagram.svg");
 
-/** Faith's signature. `onNight` keeps the white-lettered version, for the photograph and other always-dark surfaces. */
-export function Signature({ height = 38, onNight = false }: { height?: number; onNight?: boolean }) {
+export interface LogoChoice {
+  id: string;
+  name: string;
+  group: string;
+  note: string;
+}
+
+export const LOGO_CHOICES: LogoChoice[] = [
+  { id: "faith-studio-signature", name: "Faith Studio Signature", group: "Official Signature", note: "Original glossy bubblegum calligraphy lockup with sparkle & bow." },
+  { id: "editorial-serif", name: "Editorial Serif", group: "Luxury & Minimal", note: "High-contrast serif wordmark paired with italic 'with Faith'." },
+  { id: "pink-pill-crest", name: "Pink Foil Pill", group: "Modern & Bold", note: "Crisp high-contrast pill lockup inspired by Faith's booking flyers." },
+  { id: "monogram-lf-seal", name: "LF Monogram Seal", group: "Emblem", note: "Circular LF crest paired with stacked Loc'd In with Faith wordmark." },
+  { id: "minimal-caps", name: "Clean Studio Caps", group: "Luxury & Minimal", note: "Tracked architectural caps with pink dot divider." },
+];
+
+/** Renders a chosen brand logo lockup cleanly for headers and the Decisions preview. */
+export function LogoMark({ logoId, height = 38, onNight = false }: { logoId: string; height?: number; onNight?: boolean }) {
   const dark = useAppColorScheme() === "dark" || onNight;
+  const ink = dark ? "#FFFFFF" : "#12080D";
+  const accent = dark ? "#FF6BB5" : "#9E1457";
+
+  if (logoId === "editorial-serif") {
+    return (
+      <View accessibilityLabel="Loc'd In with Faith" className="flex-row items-baseline gap-[5px]" style={{ height, justifyContent: "center" }}>
+        <Text style={{ color: ink }} className="font-display text-[21px] leading-[24px]">Loc&apos;d In</Text>
+        <Text style={{ color: accent }} className="font-display-italic text-[20px] leading-[24px]">with Faith</Text>
+      </View>
+    );
+  }
+  if (logoId === "pink-pill-crest") {
+    return (
+      <View accessibilityLabel="Loc'd In with Faith" className="flex-row items-center gap-[6px]" style={{ height }}>
+        <View style={{ backgroundColor: accent, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3 }}>
+          <Text style={{ color: dark ? "#12080D" : "#FFFFFF" }} className="font-body-bold text-[12px] tracking-[1px]">LOC&apos;D IN</Text>
+        </View>
+        <Text style={{ color: ink }} className="font-display-italic text-[19px] leading-[22px]">with Faith</Text>
+      </View>
+    );
+  }
+  if (logoId === "monogram-lf-seal") {
+    return (
+      <View accessibilityLabel="Loc'd In with Faith" className="flex-row items-center gap-[8px]" style={{ height }}>
+        <View style={{ width: 28, height: 28, borderRadius: 14, borderWidth: 1.5, borderColor: accent, alignItems: "center", justifyContent: "center" }}>
+          <Text style={{ color: accent }} className="font-display-italic text-[14px] leading-[16px]">LF</Text>
+        </View>
+        <View>
+          <Text style={{ color: ink }} className="font-body-bold text-[11px] leading-[13px] tracking-[1.2px]">LOC&apos;D IN</Text>
+          <Text style={{ color: accent }} className="font-body-semibold text-[10px] leading-[12px] tracking-[0.8px]">WITH FAITH</Text>
+        </View>
+      </View>
+    );
+  }
+  if (logoId === "minimal-caps") {
+    return (
+      <View accessibilityLabel="Loc'd In with Faith" className="flex-row items-center gap-[6px]" style={{ height }}>
+        <Text style={{ color: ink }} className="font-body-bold text-[13px] tracking-[1.4px]">LOC&apos;D IN</Text>
+        <View style={{ width: 5, height: 5, borderRadius: 2.5, backgroundColor: accent }} />
+        <Text style={{ color: accent }} className="font-body-semibold text-[13px] tracking-[1.2px]">FAITH</Text>
+      </View>
+    );
+  }
+
   return (
     <Image
       source={dark ? logoDark : logoLight}
@@ -27,6 +87,30 @@ export function Signature({ height = 38, onNight = false }: { height?: number; o
       contentFit="contain"
       accessibilityLabel="Loc'd In with Faith"
     />
+  );
+}
+
+/** Faith's active studio signature (respects the Logo Decision saved by studio admins). */
+export function Signature({ height = 38, onNight = false }: { height?: number; onNight?: boolean }) {
+  const { activeLogo } = useStudio();
+  return <LogoMark logoId={activeLogo} height={height} onNight={onNight} />;
+}
+
+/** Crisp inline SVG star row for reviews. */
+export function StarRow({ rating, size = 14 }: { rating: number; size?: number }) {
+  const colors = useThemeColors();
+  const safe = Math.max(0, Math.min(5, Math.round(Number(rating) || 0)));
+  return (
+    <View accessibilityLabel={`${safe} out of 5 stars`} className="flex-row items-center gap-[2px]">
+      {[1, 2, 3, 4, 5].map((i) => (
+        <SymbolView
+          key={i}
+          {...symbolProps(i <= safe ? "star.fill" : "star")}
+          size={size}
+          tintColor={i <= safe ? colors.primary : colors.mutedForeground}
+        />
+      ))}
+    </View>
   );
 }
 
@@ -121,50 +205,59 @@ export const contact = {
   personalInstagram: () => openLink(`https://www.instagram.com/${published.personalInstagram}/`),
 };
 
-function dial(phone: string): string {
-  const digits = phone.replace(/\D/g, "");
-  return digits.length === 10 ? `+1${digits}` : `+${digits}`;
-}
-
-/** Location and Hours, side by side, with the Instagram mark beside the handle. */
+/** Location and Hours, side by side, respecting public visibility settings. */
 export function VisitBlock({ children }: { children?: ReactNode }) {
   const colors = useThemeColors();
-  const { business, hoursLines } = useStudio();
+  const { business, hoursLines, visibility } = useStudio();
   const map = () => openLink(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${business.street} ${business.city}`)}`);
+  const igs = [
+    visibility.showBusinessInstagram && business.instagram ? { handle: business.instagram, open: () => openLink(`https://www.instagram.com/${business.instagram}/`) } : null,
+    visibility.showPersonalInstagram && business.personalInstagram ? { handle: business.personalInstagram, open: () => openLink(`https://www.instagram.com/${business.personalInstagram}/`) } : null,
+  ].filter(Boolean) as { handle: string; open: () => void }[];
+
   return (
     <View className="gap-inset">
-      <View className="flex-row gap-inset">
-        <View className="flex-1 gap-stack">
-          <Text className="font-body-semibold text-[13px] text-muted-foreground">Location</Text>
-          <Pressable accessibilityRole="link" accessibilityLabel={`Open map for ${business.street}, ${business.city}`} onPress={map} className="min-h-[44px] active:opacity-60">
-            <Text className="text-[15px] leading-[21px] text-foreground">{business.street}</Text>
-            <Text className="text-[15px] leading-[21px] text-foreground">{business.city}</Text>
-          </Pressable>
-          <Pressable accessibilityRole="link" accessibilityLabel={`Call ${business.phone}`} onPress={() => openLink(`tel:${dial(business.phone)}`)} className="min-h-[44px] justify-center active:opacity-60">
-            <Text className="font-body-medium text-[15px] text-primary">{business.phone}</Text>
-          </Pressable>
-        </View>
-        <View className="flex-1 gap-stack">
-          <Text className="font-body-semibold text-[13px] text-muted-foreground">Hours</Text>
-          {hoursLines.map((line) => (
-            <View key={line.days}>
-              <Text className="text-[15px] leading-[21px] text-foreground">{line.days}</Text>
-              <Text className="text-[13px] leading-[18px] text-muted-foreground">{line.time}</Text>
+      {visibility.showAddress || visibility.showPhone || visibility.showHours ? (
+        <View className="flex-row gap-inset">
+          {visibility.showAddress || visibility.showPhone ? (
+            <View className="flex-1 gap-stack">
+              <Text className="font-body-semibold text-[13px] text-muted-foreground">Location</Text>
+              {visibility.showAddress ? (
+                <Pressable accessibilityRole="link" accessibilityLabel={`Open map for ${business.street}, ${business.city}`} onPress={map} className="min-h-[44px] active:opacity-60">
+                  <Text className="text-[15px] leading-[21px] text-foreground">{business.street}</Text>
+                  <Text className="text-[15px] leading-[21px] text-foreground">{business.city}</Text>
+                </Pressable>
+              ) : null}
+              {visibility.showPhone ? (
+                <Pressable accessibilityRole="link" accessibilityLabel={`Call ${business.phone}`} onPress={() => openLink(`tel:${dialNumber(business.phone)}`)} className="min-h-[44px] justify-center active:opacity-60">
+                  <Text className="font-body-medium text-[15px] text-primary">{business.phone}</Text>
+                </Pressable>
+              ) : null}
             </View>
+          ) : null}
+          {visibility.showHours ? (
+            <View className="flex-1 gap-stack">
+              <Text className="font-body-semibold text-[13px] text-muted-foreground">Hours</Text>
+              {hoursLines.map((line) => (
+                <View key={line.days}>
+                  <Text className="text-[15px] leading-[21px] text-foreground">{line.days}</Text>
+                  <Text className="text-[13px] leading-[18px] text-muted-foreground">{line.time}</Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+      {igs.length ? (
+        <View className="flex-row flex-wrap gap-x-inset">
+          {igs.map((ig) => (
+            <Pressable key={ig.handle} accessibilityRole="link" accessibilityLabel={`Instagram @${ig.handle}`} onPress={ig.open} className="min-h-[44px] flex-row items-center gap-stack active:opacity-60">
+              <Image source={instagramMark} style={{ width: 21, height: 21 }} tintColor={colors.foreground} contentFit="contain" />
+              <Text className="font-body-medium text-[15px] text-foreground">@{ig.handle}</Text>
+            </Pressable>
           ))}
         </View>
-      </View>
-      <View className="flex-row flex-wrap gap-x-inset">
-        {[
-          { handle: business.instagram, open: () => openLink(`https://www.instagram.com/${business.instagram}/`) },
-          { handle: business.personalInstagram, open: () => openLink(`https://www.instagram.com/${business.personalInstagram}/`) },
-        ].map((ig) => (
-          <Pressable key={ig.handle} accessibilityRole="link" accessibilityLabel={`Instagram @${ig.handle}`} onPress={ig.open} className="min-h-[44px] flex-row items-center gap-stack active:opacity-60">
-            <Image source={instagramMark} style={{ width: 21, height: 21 }} tintColor={colors.foreground} contentFit="contain" />
-            <Text className="font-body-medium text-[15px] text-foreground">@{ig.handle}</Text>
-          </Pressable>
-        ))}
-      </View>
+      ) : null}
       {children}
     </View>
   );

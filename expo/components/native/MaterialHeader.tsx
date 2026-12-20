@@ -1,5 +1,5 @@
 import type { NativeStackHeaderProps } from "expo-router/native-stack";
-import { SymbolView } from "expo-symbols";
+import { SymbolIcon as SymbolView } from "@/components/symbol-icon";
 import { type ComponentRef, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import {
   type ColorValue,

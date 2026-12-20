@@ -20,6 +20,7 @@
     --destructive-foreground: 255 255 255;
     --border: 255 227 238;
     --input: 255 255 255;
+    color-scheme: light;
   }
 
   .dark:root {
@@ -37,7 +38,41 @@
     --destructive-foreground: 0 0 0;
     --border: 29 21 27;
     --input: 29 21 27;
+    color-scheme: dark;
   }
+
+  ::selection {
+    background-color: rgba(255, 107, 181, 0.35);
+    color: inherit;
+  }
+}
+
+/* Remove harsh default browser black focus boxes on interactive controls; keep a soft pink ring on keyboard nav. */
+[role="tab"]:focus,
+[role="tab"]:focus-visible,
+[role="switch"]:focus,
+[role="radio"]:focus,
+[role="checkbox"]:focus,
+[role="button"]:focus {
+  outline: none !important;
+}
+
+[role="switch"]:focus-visible,
+[role="radio"]:focus-visible,
+[role="checkbox"]:focus-visible,
+[role="button"]:focus-visible {
+  box-shadow: 0 0 0 2px rgba(255, 107, 181, 0.55);
+}
+
+input,
+textarea {
+  caret-color: rgb(var(--primary));
+}
+
+input:focus,
+textarea:focus {
+  outline: none !important;
+  border-color: rgb(var(--primary)) !important;
 }
 
 /* react-native-web lets Text flex-shrink (native Yoga does not), so a one-line

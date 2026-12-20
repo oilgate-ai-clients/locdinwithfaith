@@ -3,22 +3,26 @@ import { useMemo, useState } from "react";
 import { FlatList, KeyboardAvoidingView, Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { Chips, LoadFailed, Loading, Nothing, usd } from "@/components/admin";
+import { Chips, LoadFailed, Loading, Nothing, Tag, usd } from "@/components/admin";
 import { Input } from "@/components/ui/Input";
 import { Text } from "@/components/ui/Text";
 import { useAdmin } from "@/lib/admin-context";
 import { appointmentLabel } from "@/lib/availability";
 import { roster } from "@/lib/bookings";
-import { readable } from "@/lib/layout";
+import { useWideStyle } from "@/lib/layout";
 
 type Filter = "all" | "repeat" | "mobile" | "email" | "sms";
 
 export default function ClientsScreen() {
   const insets = useSafeAreaInsets();
   const admin = useAdmin();
+  const wide = useWideStyle(960);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
-  const all = useMemo(() => roster(admin.bookings, admin.profiles, admin.outcomes, Date.now()), [admin.bookings, admin.profiles, admin.outcomes]);
+  const all = useMemo(
+    () => roster(admin.bookings, admin.profiles, admin.outcomes, Date.now(), admin.clientPrefs),
+    [admin.bookings, admin.profiles, admin.outcomes, admin.clientPrefs],
+  );
   const term = search.trim().toLowerCase();
   const digits = term.replace(/\D/g, "");
   const shown = all.filter((c) => {
@@ -37,7 +41,7 @@ export default function ClientsScreen() {
         keyboardShouldPersistTaps="handled"
         data={admin.loading || admin.failed ? [] : shown}
         keyExtractor={(c) => c.key}
-        contentContainerStyle={[readable, { paddingHorizontal: 20, paddingTop: 8, paddingBottom: insets.bottom + 32, gap: 12 }]}
+        contentContainerStyle={[wide, { paddingHorizontal: 20, paddingTop: 12, paddingBottom: insets.bottom + 32, gap: 12 }]}
         ListHeaderComponent={
           <View className="gap-item pb-stack">
             <Input value={search} onChangeText={setSearch} placeholder="Search name, phone or email" autoCapitalize="none" autoCorrect={false} accessibilityLabel="Search clients" />
@@ -57,15 +61,21 @@ export default function ClientsScreen() {
         }
         ListEmptyComponent={admin.loading ? <Loading /> : admin.failed ? <LoadFailed what="The client list" onRetry={admin.reload} /> : <Nothing>{all.length ? "No client matches that." : "Clients appear here with their first booking request."}</Nothing>}
         renderItem={({ item }) => (
-          <Pressable accessibilityRole="button" accessibilityLabel={`${item.name || item.email}, open record`} onPress={() => router.push({ pathname: "/admin/client", params: { key: item.key } })} className="gap-inline rounded-card bg-card p-inset active:opacity-70">
-            <Text className="font-body-semibold text-[17px] leading-[22px] text-card-foreground">{item.name || item.email || "Client"}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={`${item.name || item.email}, open record`} onPress={() => router.push({ pathname: "/admin/client", params: { key: item.key } })} className="gap-stack rounded-card bg-card p-inset active:opacity-70">
+            <View className="flex-row items-start justify-between gap-item">
+              <Text className="flex-1 font-body-semibold text-[17px] leading-[22px] text-card-foreground">{item.name || item.email || "Client"}</Text>
+              <Text className="font-body-semibold text-[15px] text-primary">{usd(item.spent)}</Text>
+            </View>
             <Text className="text-[13px] leading-[18px] text-muted-foreground">{[item.phone, item.email].filter(Boolean).join(" · ")}</Text>
-            <Text className="text-[15px] leading-[21px] text-card-foreground">
-              {item.visits} {item.visits === 1 ? "visit" : "visits"} · {usd(item.spent)} spent
-            </Text>
+            <View className="flex-row flex-wrap items-center gap-[6px]">
+              <Tag label={`${item.visits} ${item.visits === 1 ? "visit" : "visits"}`} />
+              <Tag label={item.prefers === "mobile" ? "Mobile" : "Studio"} />
+              <Tag strong={item.emailUpdates} label={item.emailUpdates ? "Email on" : "Email off"} />
+              <Tag strong={item.smsUpdates} label={item.smsUpdates ? "SMS on" : "SMS off"} />
+            </View>
             <Text className="text-[13px] leading-[18px] text-muted-foreground">
-              {item.lastVisit ? `Last visit ${appointmentLabel(item.lastVisit)}` : "No visit yet"}
-              {item.preferredService ? ` · ${item.preferredService}` : ""} · {item.prefers === "mobile" ? "Mobile" : "Studio"}
+              {item.lastVisit ? `Last visit ${appointmentLabel(item.lastVisit)}` : "No completed visit yet"}
+              {item.preferredService ? ` · ${item.preferredService}` : ""}
             </Text>
           </Pressable>
         )}

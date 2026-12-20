@@ -1,4 +1,5 @@
-import { type SFSymbol, SymbolView } from "expo-symbols";
+import type { SFSymbol } from "expo-symbols";
+import { SymbolIcon as SymbolView } from "@/components/symbol-icon";
 import type { ReactNode } from "react";
 import { Pressable, type TextInputProps, View } from "react-native";
 

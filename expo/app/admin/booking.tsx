@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/Button";
 import { Text } from "@/components/ui/Text";
 import { useToast } from "@/components/ui/Toast";
 import { useAdmin } from "@/lib/admin-context";
-import { plainError } from "@/lib/api";
+import { dialNumber, plainError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { appointmentLabel, bookingDays, phoenixInstant, slotsForDay } from "@/lib/availability";
 import { balanceOf, clientNote, depositPaid, isBlock, mobileAddress, type Outcome, serviceParts, startOf, stateLabel, stateOf, totalOf, travelFeeOf, visitKind } from "@/lib/bookings";
@@ -150,8 +150,8 @@ export default function BookingScreen() {
 
           <Group title="Contact">
             <View className="flex-row flex-wrap gap-stack">
-              {booking.client_phone ? <Button variant="tinted" onPress={() => openLink(`tel:${booking.client_phone}`)}>Call</Button> : null}
-              {booking.client_phone ? <Button variant="tinted" onPress={() => openLink(`sms:${booking.client_phone}`)}>Text</Button> : null}
+              {booking.client_phone ? <Button variant="tinted" onPress={() => openLink(`tel:${dialNumber(booking.client_phone)}`)}>Call</Button> : null}
+              {booking.client_phone ? <Button variant="tinted" onPress={() => openLink(`sms:${dialNumber(booking.client_phone)}`)}>Text</Button> : null}
               <Button variant="tinted" onPress={() => openLink(`mailto:${booking.client_email}`)}>Email</Button>
               <Button variant="ghost" onPress={() => router.push({ pathname: "/admin/client", params: { key: booking.client_email.trim().toLowerCase() } })}>Client record</Button>
             </View>

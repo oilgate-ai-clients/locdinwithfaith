@@ -1,0 +1,136 @@
+// Stripe Checkout Session Edge Function for Loc'd In with Faith
+// Security-hardened:
+//   - Accepts ONLY `{ bookingId, paymentChoice, saveCardOnFile, returnOrigin }`
+//   - Loads booking amount & email SERVER-SIDE via SUPABASE_SERVICE_ROLE_KEY (never trusts client amounts!)
+//   - Strictly allowlists redirect origin against SITE_URL env var
+//   - Returns `{ mode: "pending_setup" }` (HTTP 200) if STRIPE_SECRET_KEY is not configured yet
+//   - Returns `{ mode: "error" }` with generic message on Stripe API error (logs detail server-side only)
+
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
+
+  let payload: {
+    bookingId?: string;
+    paymentChoice?: "deposit" | "full";
+    saveCardOnFile?: boolean;
+  };
+  try {
+    payload = await req.json();
+  } catch {
+    return json({ error: "Invalid JSON body" }, 400);
+  }
+
+  const bookingId = String(payload.bookingId ?? "").trim();
+  if (!UUID_RE.test(bookingId)) {
+    return json({ error: "Valid bookingId is required" }, 400);
+  }
+
+  const stripeKey = Deno.env.get("STRIPE_SECRET_KEY") ?? "";
+  if (!stripeKey) {
+    return json({
+      mode: "pending_setup",
+      message: "Your booking request is saved! Online card checkout activates once the studio connects its Stripe account. No card was charged.",
+    });
+  }
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  if (!supabaseUrl || !serviceKey) {
+    return json({ error: "Server configuration incomplete" }, 500);
+  }
+
+  const adminClient = createClient(supabaseUrl, serviceKey);
+  const { data: booking, error: loadErr } = await adminClient
+    .from("bookings")
+    .select("id, service_name, client_email, deposit_amount, estimated_total, status")
+    .eq("id", bookingId)
+    .maybeSingle();
+
+  if (loadErr || !booking) {
+    return json({ error: "Booking not found" }, 404);
+  }
+  if (booking.status !== "pending_deposit") {
+    return json({ error: "Booking is not awaiting payment" }, 409);
+  }
+
+  const isFull = payload.paymentChoice === "full";
+  const serverDollars = isFull ? Number(booking.estimated_total ?? 0) : Number(booking.deposit_amount ?? 0);
+  const amountCents = Math.round(serverDollars * 100);
+  if (!Number.isFinite(amountCents) || amountCents < 100 || amountCents > 500000) {
+    return json({ error: "Invalid booking payment amount" }, 400);
+  }
+
+  // Strictly allowlist redirect origin from server env (no open redirect).
+  const siteUrl = (Deno.env.get("SITE_URL") ?? "https://locdinwithfaith.oilgateai.com").replace(/\/+$/, "");
+  const returnUrl = `${siteUrl}/book`;
+  const saveCard = !isFull && Boolean(payload.saveCardOnFile);
+  const label = isFull ? `Full payment — ${booking.service_name || "Appointment"}` : `Chair deposit — ${booking.service_name || "Appointment"}`;
+
+  const params = new URLSearchParams();
+  params.set("mode", "payment");
+  params.set("success_url", `${returnUrl}?checkout=success&booking=${encodeURIComponent(bookingId)}`);
+  params.set("cancel_url", `${returnUrl}?checkout=cancelled&booking=${encodeURIComponent(bookingId)}`);
+  if (booking.client_email) params.set("customer_email", booking.client_email);
+  params.set("line_items[0][price_data][currency]", "usd");
+  params.set("line_items[0][price_data][product_data][name]", label.slice(0, 120));
+  params.set("line_items[0][price_data][unit_amount]", String(amountCents));
+  params.set("line_items[0][quantity]", "1");
+  params.set("metadata[booking_id]", bookingId);
+  params.set("metadata[payment_choice]", isFull ? "full" : "deposit");
+  params.set("metadata[save_card]", saveCard ? "true" : "false");
+
+  if (saveCard) {
+    params.set("payment_intent_data[setup_future_usage]", "off_session");
+    params.set("customer_creation", "always");
+  }
+
+  try {
+    const res = await fetch("https://api.stripe.com/v1/checkout/sessions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${stripeKey}`,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: params.toString(),
+    });
+    const session = (await res.json()) as { id?: string; url?: string; error?: { message?: string } };
+    if (!res.ok || !session.url) {
+      console.error("Stripe checkout creation failed:", res.status, session.error?.message);
+      return json(
+        {
+          mode: "error",
+          message: "Unable to open card checkout right now. Your booking request is saved with Faith — no card was charged.",
+        },
+        502,
+      );
+    }
+    return json({ mode: "stripe_redirect", sessionId: session.id, url: session.url });
+  } catch (err) {
+    console.error("Stripe checkout exception:", err);
+    return json(
+      {
+        mode: "error",
+        message: "Unable to reach card checkout right now. Your booking request is saved with Faith — no card was charged.",
+      },
+      502,
+    );
+  }
+});

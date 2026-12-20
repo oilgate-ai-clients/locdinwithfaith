@@ -1,6 +1,6 @@
-import { useLocalSearchParams } from "expo-router";
-import { SymbolView } from "expo-symbols";
 import { randomUUID } from "expo-crypto";
+import { router, useLocalSearchParams } from "expo-router";
+import { SymbolIcon as SymbolView } from "@/components/symbol-icon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -18,22 +18,24 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { contact, Hairline, PaymentMarks, PillButton } from "@/components/brand";
-import { TopBar } from "@/components/top-bar";
 import { Toggle } from "@/components/native";
+import { TopBar } from "@/components/top-bar";
 import { Input } from "@/components/ui/Input";
 import { Text } from "@/components/ui/Text";
-import { createBooking, plainError, readBusy, readMyProfile } from "@/lib/api";
+import { createBooking, plainError, readBusy, readMyProfile, sendBookingNotification, startBookingCheckout } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { appointmentLabel, bookingDays, type Busy, dayParts, partOfDay, phoenixInstant, slotsForDay, timeLabel } from "@/lib/availability";
 import { bookingNote, serviceLine } from "@/lib/bookings";
 import { findService } from "@/lib/catalog";
-import { useStudio } from "@/lib/studio-context";
 import { tick } from "@/lib/haptics";
 import { readable } from "@/lib/layout";
 import { durationLabel, money, quote, tierForSeconds, toggleAddOn, travelFee, type Location, type TravelTier } from "@/lib/pricing";
+import { locationForDate, useStudio } from "@/lib/studio-context";
 import { symbolProps } from "@/lib/symbols";
 import { useThemeColors } from "@/lib/theme";
 import { cn } from "@/lib/utils";
+
+declare const window: { location: { origin: string; assign: (url: string) => void } } | undefined;
 
 const STEPS = ["Location", "Services", "Date & Time", "Checkout"] as const;
 const PROGRESS_HEIGHT = 56;
@@ -41,8 +43,9 @@ const PROGRESS_HEIGHT = 56;
 const STUDIO_ORIGIN = { lat: 33.4484, lon: -112.074 };
 
 type Estimate = { status: "idle" } | { status: "loading" } | { status: "done"; seconds: number } | { status: "failed" };
+type PaymentChoice = "deposit" | "full";
 
-/** One selectable option: a radio or a checkbox row in a charcoal box, pink when picked. */
+/** One selectable option: a radio or a checkbox row in a card box, pink when picked. */
 function Option({
   title,
   detail,
@@ -112,7 +115,7 @@ function SummaryRow({ label, value, strong = false }: { label: string; value: st
 }
 
 export default function BookScreen() {
-  const params = useLocalSearchParams<{ service?: string; location?: string }>();
+  const params = useLocalSearchParams<{ service?: string; location?: string; checkout?: string }>();
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
   const studio = useStudio();
@@ -142,13 +145,16 @@ export default function BookScreen() {
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [notes, setNotes] = useState("");
-  const [emailUpdates, setEmailUpdates] = useState(false);
+  const [emailUpdates, setEmailUpdates] = useState(true);
   const [smsUpdates, setSmsUpdates] = useState(false);
+
+  const [paymentChoice, setPaymentChoice] = useState<PaymentChoice>("deposit");
+  const [saveCardOnFile, setSaveCardOnFile] = useState(false);
 
   const [checked, setChecked] = useState(false);
   const [reviewing, setReviewing] = useState(false);
-  // "sent" once Faith's studio has the request; "previewed" only while the studio cannot be reached at all.
   const [sent, setSent] = useState<"no" | "sending" | "sent" | "previewed">("no");
+  const [checkoutNote, setCheckoutNote] = useState<string | undefined>();
   const [sendProblem, setSendProblem] = useState<string | undefined>();
   const previewed = sent === "sent" || sent === "previewed";
   const [formHeight, setFormHeight] = useState(0);
@@ -186,7 +192,7 @@ export default function BookScreen() {
     };
   }, [userId, auth.email]);
 
-  // The menu can change once Faith's saved one has been read: keep the pick on something that can be booked.
+  // Keep selected service valid if the saved menu updates after mount.
   useEffect(() => {
     if (bookable.length && !findService(serviceKey, bookable)) setServiceKey(bookable[0].key);
   }, [bookable, serviceKey]);
@@ -203,6 +209,15 @@ export default function BookScreen() {
   const groups = (["Morning", "Afternoon", "Evening"] as const)
     .map((part) => ({ part, slots: day?.slots.filter((s) => partOfDay(s) === part) ?? [] }))
     .filter((g) => g.slots.length);
+
+  const originKind = locationForDate(locationSchedule, dayKey);
+  const originAddress =
+    originKind === "home" && locationSchedule.homeAddress.trim()
+      ? locationSchedule.homeAddress.trim()
+      : locationSchedule.studioAddress || `${business.street}, ${business.city}`;
+
+  const dueNow = q ? (paymentChoice === "full" ? q.total : q.deposit) : 0;
+  const remainingAfter = q ? (paymentChoice === "full" ? 0 : q.balance) : 0;
 
   const problems = {
     address: location === "mobile" && address.trim().length < 6 ? "Enter the street address Faith is coming to." : undefined,
@@ -242,10 +257,6 @@ export default function BookScreen() {
     setReviewing(false);
   }
 
-  const selectedWeekday = dayKey ? new Date(`${dayKey}T12:00:00Z`).getUTCDay() : undefined;
-  const originKind = selectedWeekday !== undefined ? locationSchedule.dayLocations[selectedWeekday] ?? "studio" : "studio";
-  const originAddress = originKind === "home" && locationSchedule.homeAddress.trim() ? locationSchedule.homeAddress.trim() : `${business.street}, ${business.city}`;
-
   async function estimateDrive() {
     if (problems.address) {
       setChecked(true);
@@ -254,8 +265,9 @@ export default function BookScreen() {
     setEstimate({ status: "loading" });
     try {
       let origin = STUDIO_ORIGIN;
-      if (originKind === "home" && locationSchedule.homeAddress.trim()) {
-        const og = await fetch(`https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&maxLocations=1&singleLine=${encodeURIComponent(locationSchedule.homeAddress.trim())}`);
+      const originQuery = originKind === "home" && locationSchedule.homeAddress.trim() ? locationSchedule.homeAddress.trim() : locationSchedule.studioAddress;
+      if (originQuery && originQuery !== `${business.street}, ${business.city}`) {
+        const og = await fetch(`https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&maxLocations=1&singleLine=${encodeURIComponent(originQuery)}`);
         const oPlace = (await og.json())?.candidates?.[0]?.location;
         if (typeof oPlace?.x === "number" && typeof oPlace?.y === "number") origin = { lat: oPlace.y, lon: oPlace.x };
       }
@@ -265,7 +277,6 @@ export default function BookScreen() {
       const route = await fetch(`https://router.project-osrm.org/route/v1/driving/${origin.lon},${origin.lat};${place.x},${place.y}?overview=false`);
       const seconds = (await route.json())?.routes?.[0]?.duration;
       if (typeof seconds !== "number") throw new Error("no route");
-      // The exact seconds decide the tier; minutes are rounded only for display.
       setEstimate({ status: "done", seconds });
       setTier(tierForSeconds(seconds));
     } catch {
@@ -274,6 +285,7 @@ export default function BookScreen() {
   }
 
   function review() {
+    // Never reset the mobile travel estimate or tier on validation failure!
     setChecked(true);
     setNow(Date.now());
     if (problems.address || problems.tier) return goTo(0);
@@ -281,7 +293,6 @@ export default function BookScreen() {
     if (problems.time) return goTo(2);
     if (problems.name || problems.email || problems.phone) return;
     setReviewing(true);
-    // Keep the step's own heading in view so the review opens where the form was.
     goTo(3);
   }
 
@@ -290,10 +301,20 @@ export default function BookScreen() {
     if (!auth.available) return setSent("previewed");
     setSent("sending");
     setSendProblem(undefined);
+    setCheckoutNote(undefined);
     const start = phoenixInstant(day.key, slot);
+    const label = appointmentLabel(start);
+    const bookingId = randomUUID();
+    const paymentTag =
+      paymentChoice === "full"
+        ? `Pay in full upfront (${money(q.total)})`
+        : saveCardOnFile
+          ? `Deposit now (${money(q.deposit)}) + save card on file`
+          : `Deposit now (${money(q.deposit)}), balance after appointment`;
+
     try {
       await createBooking({
-        id: randomUUID(),
+        id: bookingId,
         client_name: name.trim().slice(0, 160),
         client_email: email.trim(),
         client_phone: phone.trim().slice(0, 40),
@@ -301,18 +322,42 @@ export default function BookScreen() {
         duration_minutes: q.minutes,
         estimated_total: q.total,
         appointment_time: new Date(start).toISOString(),
-        appointment_label: appointmentLabel(start),
+        appointment_label: label,
         deposit_amount: q.deposit,
-        notes: bookingNote(notes, location === "mobile" && tier ? { address, fee: travelFee(tier, rules), driveMinutes: estimate.status === "done" ? Math.round(estimate.seconds / 60) : undefined } : undefined),
+        notes: bookingNote(
+          notes,
+          location === "mobile" && tier
+            ? { address, fee: travelFee(tier, rules), driveMinutes: estimate.status === "done" ? Math.round(estimate.seconds / 60) : undefined }
+            : undefined,
+          paymentTag,
+        ),
         email_updates_opt_in: emailUpdates,
         sms_updates_opt_in: smsUpdates,
         user_id: userId,
       });
+
+      const checkout = await startBookingCheckout({
+        bookingId,
+        paymentChoice,
+        saveCardOnFile: paymentChoice === "deposit" && saveCardOnFile,
+      });
+
+      // Best-effort initial booking-received notification (server verifies bookingId + opt-ins).
+      sendBookingNotification({
+        bookingId,
+        type: "booking_received",
+      }).catch(() => undefined);
+
+      if (checkout.mode === "stripe_redirect" && checkout.url && Platform.OS === "web" && typeof window !== "undefined" && window) {
+        window.location.assign(checkout.url);
+        return;
+      }
+
+      setCheckoutNote(checkout.message);
       setSent("sent");
     } catch (error) {
       setSent("no");
       setSendProblem(plainError(error, "Your request could not be sent. Check your connection and try again."));
-      // The time may have just been taken: read the calendar again.
       setNow(Date.now());
     }
   }
@@ -337,6 +382,21 @@ export default function BookScreen() {
           <Text accessibilityRole="header" className="font-display-italic text-[44px] leading-[50px] text-foreground">
             Lock in your chair.
           </Text>
+          {params.checkout === "success" ? (
+            <View className="mt-stack rounded-card border-hairline border-primary/40 bg-card p-inset">
+              <Text className="font-body-semibold text-[15px] text-primary">Payment received — thank you!</Text>
+              <Text className="text-[14px] leading-[20px] text-card-foreground">
+                Your booking is locked in with Faith. After your appointment, you&apos;ll receive a quick tip &amp; review prompt.
+              </Text>
+            </View>
+          ) : params.checkout === "cancelled" ? (
+            <View className="mt-stack rounded-card border-hairline border-foreground/20 bg-card p-inset">
+              <Text className="font-body-semibold text-[15px] text-foreground">Checkout paused</Text>
+              <Text className="text-[14px] leading-[20px] text-muted-foreground">
+                Your booking request is still saved. No card was charged. Text Faith at {business.phone} if you need help.
+              </Text>
+            </View>
+          ) : null}
         </View>
 
         <View className="bg-background">
@@ -369,7 +429,7 @@ export default function BookScreen() {
         <View style={readable} onLayout={onSection(0)} className="gap-item px-margin pt-group">
           <StepHeading number={1} title="Location" />
           <View accessibilityRole="radiogroup" className="gap-stack">
-            <Option title="Studio visit" detail={`${business.street}, ${business.city}`} selected={location === "studio"} onPress={() => setLocation("studio")} />
+            <Option title="Studio visit" detail={locationSchedule.studioAddress || `${business.street}, ${business.city}`} selected={location === "studio"} onPress={() => setLocation("studio")} />
             {mobileOffered ? <Option title="Mobile visit" detail="Faith comes to you" trailing={`+${money(rules.travelUnder)} / +${money(rules.travelOver)}`} selected={location === "mobile"} onPress={() => setLocation("mobile")} /> : null}
           </View>
           {location === "mobile" ? (
@@ -380,7 +440,6 @@ export default function BookScreen() {
                   value={address}
                   onChangeText={(t) => {
                     setAddress(t);
-                    // A quote belongs to the address it was made for: a changed address clears it.
                     setEstimate({ status: "idle" });
                     setTier(undefined);
                   }}
@@ -393,7 +452,7 @@ export default function BookScreen() {
               </View>
               <PillButton quiet label="Estimate drive & travel fee" disabled={estimate.status === "loading"} onPress={estimateDrive} />
               <Text className="text-[13px] leading-[18px] text-muted-foreground">
-                Estimates start from {originKind === "home" && locationSchedule.homeAddress.trim() ? "Faith's scheduled home studio for that day" : originAddress}. Changing your address clears the quote.
+                Estimates start from {originKind === "home" && locationSchedule.homeAddress.trim() ? "Faith's scheduled home studio for that date" : originAddress}. Changing your address clears the quote.
               </Text>
               <View accessibilityLiveRegion="polite" className="min-h-[22px] flex-row items-center gap-stack">
                 {estimate.status === "loading" ? <ActivityIndicator color={colors.primary} /> : null}
@@ -404,7 +463,9 @@ export default function BookScreen() {
                       ? `About ${Math.round(estimate.seconds / 60)} minutes away. Travel fee ${money(travelFee(tierForSeconds(estimate.seconds), rules))}. Faith verifies travel.`
                       : estimate.status === "failed"
                         ? "The drive could not be estimated right now. Choose your drive tier below."
-                        : "Not estimated yet. You can also choose your drive tier."}
+                        : tier
+                          ? `Selected travel fee: ${money(travelFee(tier, rules))}.`
+                          : "Not estimated yet. You can also choose your drive tier."}
                 </Text>
               </View>
               <View accessibilityRole="radiogroup" className="gap-stack">
@@ -474,9 +535,15 @@ export default function BookScreen() {
                       disabled={closed}
                       onPress={() => {
                         tick();
+                        const prevOrigin = locationForDate(locationSchedule, dayKey);
+                        const nextOrigin = locationForDate(locationSchedule, item.key);
                         setDayKey(item.key);
                         setSlot(undefined);
-                        if (location === "mobile") { setEstimate({ status: "idle" }); setTier(undefined); }
+                        // Preserve travel fee estimate unless the scheduled studio origin actually changed for this date.
+                        if (location === "mobile" && dayKey !== undefined && prevOrigin !== nextOrigin) {
+                          setEstimate({ status: "idle" });
+                          setTier(undefined);
+                        }
                       }}
                       className={cn("min-h-[76px] w-[60px] items-center justify-center rounded-card border-hairline active:opacity-70", selected ? "border-primary bg-primary" : "border-foreground/15 bg-card", closed && "opacity-40")}
                     >
@@ -529,11 +596,23 @@ export default function BookScreen() {
 
         <View style={readable} onLayout={onSection(3)} className="gap-item px-margin pt-group">
           <StepHeading number={4} title="Your Info & Checkout" />
+          {!auth.session ? (
+            <View className="flex-row items-center justify-between gap-item rounded-card border-hairline border-primary/25 bg-card px-inset py-item">
+              <View className="flex-1 gap-inline">
+                <Text className="font-body-semibold text-[14px] text-card-foreground">Create a free account</Text>
+                <Text className="text-[12px] leading-[17px] text-muted-foreground">Save your contact info, upload loc photos, and rebook in one tap.</Text>
+              </View>
+              <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: "/sign-in", params: { mode: "up" } })} className="min-h-[38px] items-center justify-center rounded-full bg-primary/15 px-item active:opacity-70">
+                <Text className="font-body-semibold text-[13px] text-primary">Sign up</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
           {reviewing && q ? (
             <View style={{ minHeight: formHeight }} className="gap-item">
               <View className="flex-row items-center justify-between">
                 <Text accessibilityRole="header" className="font-body-semibold text-[17px] text-foreground">
-                  {sent === "sent" ? "Request sent" : previewed ? "Request preview" : "Review your request"}
+                  {sent === "sent" ? "Request sent!" : previewed ? "Request preview" : "Review your booking"}
                 </Text>
                 {previewed ? null : (
                   <Pressable accessibilityRole="button" accessibilityLabel="Edit your request" onPress={() => setReviewing(false)} className="min-h-[44px] min-w-[44px] items-end justify-center active:opacity-60">
@@ -553,15 +632,18 @@ export default function BookScreen() {
                 <SummaryRow label="Time reserved" value={durationLabel(q.minutes)} />
                 <Hairline />
                 <SummaryRow strong label="Estimated total" value={`${q.from ? "From " : ""}${money(q.total)}`} />
-                <SummaryRow label="Deposit, credited to your total" value={money(q.deposit)} />
-                <SummaryRow label="Balance at your appointment" value={`${q.from ? "From " : ""}${money(q.balance)}`} />
+                <SummaryRow label={paymentChoice === "full" ? "Paying in full now" : "Deposit due now (credited)"} value={money(dueNow)} />
+                <SummaryRow label={paymentChoice === "full" ? "Balance at appointment" : saveCardOnFile ? "Balance (saved card after visit)" : "Balance at appointment"} value={`${q.from && remainingAfter > 0 ? "From " : ""}${money(remainingAfter)}`} />
               </View>
               {previewed ? (
                 <View accessibilityLiveRegion="polite" className="gap-item">
                   <Text className="font-body-semibold text-base leading-[23px] text-foreground">
                     {sent === "sent"
-                      ? `Faith has your request. It stays pending until she confirms your appointment and your ${money(q.deposit)} deposit. No money has been taken.`
+                      ? checkoutNote || `Faith has your request! It stays pending until your ${money(dueNow)} ${paymentChoice === "full" ? "payment" : "deposit"} is confirmed. No money has been taken yet.`
                       : "This is a preview. Nothing was sent to Faith, no appointment was created and no money was taken."}
+                  </Text>
+                  <Text className="text-[13px] leading-[18px] text-muted-foreground">
+                    After your appointment, you&apos;ll automatically get a quick prompt to leave a tip or review for Faith.
                   </Text>
                   <PillButton quiet label={`Text Faith at ${business.phone}`} onPress={contact.text} />
                   <PillButton
@@ -578,11 +660,24 @@ export default function BookScreen() {
               ) : (
                 <View className="gap-item">
                   <Text className="text-[13px] leading-[18px] text-muted-foreground">
-                    A {money(q.deposit)} deposit is required at checkout to lock in your chair (credited toward your total). Cancel or reschedule at least 24 hours ahead and your deposit may qualify for a refund.
+                    {paymentChoice === "full"
+                      ? `Paying ${money(q.total)} upfront locks in your chair with $0 remaining at your visit. Cancel or reschedule 24+ hours ahead for refund eligibility.`
+                      : `A ${money(q.deposit)} deposit locks in your chair (credited toward your total). Cancel or reschedule at least 24 hours ahead for refund eligibility.`}{" "}
+                    A post-appointment tip &amp; review prompt follows every visit.
                   </Text>
                   <PaymentMarks />
                   <Problem>{sendProblem}</Problem>
-                  <PillButton label={sent === "sending" ? "Sending your request…" : "Submit appointment request"} disabled={sent === "sending"} onPress={submit} />
+                  <PillButton
+                    label={
+                      sent === "sending"
+                        ? "Locking in your request…"
+                        : paymentChoice === "full"
+                          ? `Continue & pay ${money(q.total)}`
+                          : `Continue & pay ${money(q.deposit)} deposit`
+                    }
+                    disabled={sent === "sending"}
+                    onPress={submit}
+                  />
                 </View>
               )}
             </View>
@@ -597,10 +692,48 @@ export default function BookScreen() {
                 <Problem>{show(problems.phone)}</Problem>
                 <Input value={notes} onChangeText={setNotes} placeholder="Notes for Faith (optional)" multiline className="min-h-[88px]" textAlignVertical="top" accessibilityLabel="Notes for Faith, optional" />
               </View>
+
+              {q && !q.needsChoice ? (
+                <View className="gap-stack">
+                  <Text className="font-body-semibold text-[16px] text-foreground">How would you like to pay?</Text>
+                  <View accessibilityRole="radiogroup" className="gap-stack">
+                    <Option
+                      title="Pay deposit now"
+                      detail="Required to lock in your chair; goes toward your total"
+                      trailing={money(q.deposit)}
+                      selected={paymentChoice === "deposit"}
+                      onPress={() => setPaymentChoice("deposit")}
+                    />
+                    <Option
+                      title="Pay in full upfront"
+                      detail="Nothing owed at your appointment"
+                      trailing={money(q.total)}
+                      selected={paymentChoice === "full"}
+                      onPress={() => {
+                        setPaymentChoice("full");
+                        setSaveCardOnFile(false);
+                      }}
+                    />
+                  </View>
+                  {paymentChoice === "deposit" ? (
+                    <Toggle
+                      label="Save card on file for balance"
+                      detail="Pay remaining balance easily after your appointment."
+                      value={saveCardOnFile}
+                      onChange={setSaveCardOnFile}
+                    />
+                  ) : null}
+                  <Text className="text-[12px] leading-[17px] text-muted-foreground">
+                    Tip &amp; review prompts are sent automatically after your appointment whether you pay a deposit or pay in full.
+                  </Text>
+                </View>
+              ) : null}
+
               <View>
                 <Toggle label="Email me about my appointment" value={emailUpdates} onChange={setEmailUpdates} />
                 <Toggle label="Text me about my appointment" detail="Message and data rates may apply." value={smsUpdates} onChange={setSmsUpdates} />
               </View>
+
               {q ? (
                 <View className="rounded-card bg-card px-inset py-stack">
                   {q.needsChoice ? (
@@ -614,13 +747,13 @@ export default function BookScreen() {
                     <>
                       <Hairline />
                       <SummaryRow strong label="Estimated total" value={`${q.from ? "From " : ""}${money(q.total)}`} />
-                      <SummaryRow label="Deposit, credited to your total" value={money(q.deposit)} />
-                      <SummaryRow label="Balance at your appointment" value={`${q.from ? "From " : ""}${money(q.balance)}`} />
+                      <SummaryRow label={paymentChoice === "full" ? "Due now (in full)" : "Deposit due now"} value={money(dueNow)} />
+                      <SummaryRow label="Balance after visit" value={`${q.from && remainingAfter > 0 ? "From " : ""}${money(remainingAfter)}`} />
                     </>
                   )}
                 </View>
               ) : null}
-              <PillButton label="Review appointment & deposit" onPress={review} />
+              <PillButton label={paymentChoice === "full" ? "Review appointment & full payment" : "Review appointment & deposit"} onPress={review} />
             </View>
           )}
         </View>

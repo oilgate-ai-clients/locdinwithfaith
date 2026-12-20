@@ -1,5 +1,5 @@
 import { Stack } from "expo-router";
-import { SymbolView } from "expo-symbols";
+import { SymbolIcon as SymbolView } from "@/components/symbol-icon";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 

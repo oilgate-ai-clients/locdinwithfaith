@@ -1,3 +1,4 @@
+import type { Json } from "@/integrations/supabase/types";
 import type { Busy } from "./availability";
 import { phoenixDayKey } from "./availability";
 import { BLOCK_NAME } from "./bookings";
@@ -19,6 +20,15 @@ export function plainError(error: unknown, fallback = "That could not be saved. 
   const message = error instanceof Error ? error.message : "";
   const known = ["Choose a future appointment time.", "Studio closed on this date.", "The full service must fit within studio hours at an available start time.", "This time is already confirmed. Choose another slot."];
   return known.find((k) => message.includes(k)) ?? fallback;
+}
+
+/** Formats a phone string cleanly into E.164 for `tel:` / `sms:` dialing. */
+export function dialNumber(phone: string): string {
+  const digits = phone.replace(/\D/g, "");
+  if (!digits) return "";
+  if (digits.length === 10) return `+1${digits}`;
+  if (digits.length === 11 && digits.startsWith("1")) return `+${digits}`;
+  return `+${digits}`;
 }
 
 // ---- Anyone ------------------------------------------------------------------------------------------------------
@@ -81,6 +91,56 @@ export async function createBooking(booking: NewBooking): Promise<void> {
   );
 }
 
+export interface CheckoutSessionResult {
+  mode: "stripe_redirect" | "pending_setup";
+  url?: string;
+  sessionId?: string;
+  message?: string;
+}
+
+/** Starts a real Stripe Checkout Session via Edge Function; degrades gracefully if live Stripe secret isn't set yet. */
+export async function startBookingCheckout(input: {
+  bookingId: string;
+  paymentChoice: "deposit" | "full";
+  saveCardOnFile: boolean;
+}): Promise<CheckoutSessionResult> {
+  try {
+    const { data, error } = await db().functions.invoke("create-booking-checkout", { body: input });
+    if (error) {
+      return { mode: "pending_setup", message: "Online card checkout is finalizing setup. Your request is saved with Faith." };
+    }
+    const res = data as Partial<CheckoutSessionResult> | null;
+    if (res?.url && typeof res.url === "string") {
+      return { mode: "stripe_redirect", url: res.url, sessionId: res.sessionId };
+    }
+    return {
+      mode: "pending_setup",
+      message: res?.message || "Online card checkout is not live yet. Your booking request is saved — no card was charged.",
+    };
+  } catch {
+    return { mode: "pending_setup", message: "Online card checkout is not live yet. Your booking request is saved — no card was charged." };
+  }
+}
+
+export interface NotificationResult {
+  email: "sent" | "skipped_unconfigured" | "skipped_opt_out" | "error";
+  sms: "sent" | "skipped_unconfigured" | "skipped_opt_out" | "error";
+}
+
+/** Best-effort confirmation email/SMS trigger via Edge Function. Only sends bookingId + type; server reads recipient & opt-ins. */
+export async function sendBookingNotification(input: {
+  bookingId: string;
+  type: "booking_received" | "booking_confirmed" | "paid_in_full" | "tip_and_review" | "reschedule";
+}): Promise<NotificationResult> {
+  try {
+    const { data, error } = await db().functions.invoke("send-booking-notification", { body: input });
+    if (error || !data) return { email: "skipped_unconfigured", sms: "skipped_unconfigured" };
+    return data as NotificationResult;
+  } catch {
+    return { email: "skipped_unconfigured", sms: "skipped_unconfigured" };
+  }
+}
+
 // ---- A signed-in client ------------------------------------------------------------------------------------------
 
 export async function readMyBookings(userId: string): Promise<BookingRow[]> {
@@ -103,12 +163,24 @@ export async function readMyClientPhotos(userId: string): Promise<ClientPhotoRow
   return unwrap(await db().from("client_photos").select("*").eq("user_id", userId).order("created_at", { ascending: false }).limit(50));
 }
 
-export async function uploadClientPhoto(input: { userId: string; uri: string; contentType: string; caption?: string }): Promise<ClientPhotoRow> {
+export async function uploadClientPhoto(input: { userId: string; userEmail?: string; uri: string; contentType: string; caption?: string }): Promise<ClientPhotoRow> {
   const ext = input.contentType.includes("png") ? "png" : input.contentType.includes("webp") ? "webp" : "jpg";
   const storagePath = `${input.userId}/${Date.now()}.${ext}`;
   const body = await (await fetch(input.uri)).arrayBuffer();
   check(await db().storage.from("client-photos").upload(storagePath, body, { contentType: input.contentType, upsert: false }));
-  return unwrap(await db().from("client_photos").insert({ user_id: input.userId, storage_path: storagePath, caption: (input.caption ?? "").trim().slice(0, 200) }).select("*").single());
+  return unwrap(
+    await db()
+      .from("client_photos")
+      .insert({
+        user_id: input.userId,
+        user_email: input.userEmail ?? "",
+        storage_path: storagePath,
+        public_url: "",
+        caption: (input.caption ?? "").trim().slice(0, 200),
+      })
+      .select("*")
+      .single(),
+  );
 }
 
 export async function clientPhotoSignedUrl(path: string): Promise<string> {
@@ -122,8 +194,8 @@ let googleOn: boolean | undefined;
 /** Whether the studio's Supabase project has Google sign-in switched on. Asked from its public auth settings. */
 export async function readGoogleSignInOn(): Promise<boolean> {
   if (googleOn) return true;
-  const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
-  const key = process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  const url = process.env.EXPO_PUBLIC_SUPABASE_URL || "https://ibialnlmhcdinleajkud.supabase.co";
+  const key = process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "sb_publishable_Uu6KTW2t7ptj-xUihW2YnQ_PpdlOSzF";
   if (!url || !key) return false;
   const response = await fetch(`${url}/auth/v1/settings`, { headers: { apikey: key } });
   if (!response.ok) throw new Error("The sign-in settings could not be read.");
@@ -189,6 +261,10 @@ export async function readProfiles(): Promise<ProfileRow[]> {
   return unwrap(await db().from("client_profiles").select("*").limit(1000));
 }
 
+export async function saveClientProfileAdmin(userId: string, patch: Partial<Pick<ProfileRow, "email_updates_opt_in" | "sms_updates_opt_in" | "sms_consent_at">>): Promise<void> {
+  check(await db().from("client_profiles").update({ ...patch, updated_at: new Date().toISOString() }).eq("user_id", userId));
+}
+
 export async function readClientPhotos(): Promise<ClientPhotoRow[]> {
   return unwrap(await db().from("client_photos").select("*").order("created_at", { ascending: false }).limit(500));
 }
@@ -211,6 +287,19 @@ export async function saveSettings(values: Record<string, string>): Promise<void
   check(await db().from("site_settings").upsert(Object.entries(values).map(([key, value]) => ({ key, value, updated_at: now })), { onConflict: "key" }));
 }
 
+export async function readDecisionAnswers(): Promise<Record<string, unknown>> {
+  const rows = unwrap(await db().from("decision_answers").select("question_key,answer"));
+  return Object.fromEntries(rows.map((r) => [r.question_key, r.answer]));
+}
+
+export async function saveDecisionAnswer(questionKey: string, answer: NonNullable<Json>, updatedBy: string): Promise<void> {
+  check(
+    await db()
+      .from("decision_answers")
+      .upsert({ question_key: questionKey, answer, updated_by: updatedBy, updated_at: new Date().toISOString() }, { onConflict: "question_key" }),
+  );
+}
+
 /** Uploads a picked photo to the studio's public photo storage and returns its address. */
 export async function uploadSitePhoto(path: string, uri: string, contentType: string): Promise<string> {
   const body = await (await fetch(uri)).arrayBuffer();
@@ -226,4 +315,23 @@ export async function deleteSiteImage(slot: string): Promise<void> {
   check(await db().from("site_images").delete().eq("slot", slot));
 }
 
-// Manual deposit screenshot flow removed; deposits are collected at checkout.
+export interface PolishMessageResult {
+  polished: string;
+  source: "ai" | "local_fallback";
+  model?: string;
+}
+
+/** Calls Faith's portable FREE-tier `polish-client-message` Edge Function (admin-only). */
+export async function polishClientMessage(input: {
+  templateKey: string;
+  channel: "email" | "sms";
+  message: string;
+  toneHint?: string;
+}): Promise<PolishMessageResult> {
+  const { data, error } = await db().functions.invoke("polish-client-message", { body: input });
+  if (error || !data || typeof (data as { polished?: unknown }).polished !== "string") {
+    throw new Error(error?.message || "polish_unavailable");
+  }
+  const res = data as { polished: string; model?: string; source?: string };
+  return { polished: res.polished, source: "ai", model: res.model };
+}

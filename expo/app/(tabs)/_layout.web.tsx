@@ -1,5 +1,5 @@
 import { Tabs } from "expo-router/js-tabs";
-import { SymbolView } from "expo-symbols";
+import { SymbolIcon as SymbolView } from "@/components/symbol-icon";
 
 import { FloatingTabBar } from "@/components/floating-tab-bar";
 import { tabs } from "@/lib/tabs";

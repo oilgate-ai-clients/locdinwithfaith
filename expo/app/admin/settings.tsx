@@ -1,8 +1,9 @@
+import { router } from "expo-router";
 import { useEffect, useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { Field, Group, LoadFailed, Loading, Nothing, Problem } from "@/components/admin";
+import { Field, Group, LoadFailed, Loading, Nothing, Panel, Problem } from "@/components/admin";
 import { Toggle } from "@/components/native";
 import { Button } from "@/components/ui/Button";
 import { Text } from "@/components/ui/Text";
@@ -10,41 +11,49 @@ import { useToast } from "@/components/ui/Toast";
 import { useAdmin } from "@/lib/admin-context";
 import { readAdminEmailAllowed } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { useWideStyle } from "@/lib/layout";
-import { clockLabel, DAY_NAMES, DAY_ORDER, hoursToSaved, parseClock, parseHours, parseJson, parseRules, type WeekHours } from "@/lib/studio";
-import { type Business, businessFrom, DEFAULT_LOCATION_SCHEDULE, type LocationSchedule, locationScheduleFrom, PAYMENT_METHODS, paymentsFrom, SETTING } from "@/lib/studio-context";
 import { weeklyHours } from "@/lib/catalog";
-
-const TEMPLATES = [
-  { key: "emailConfirmed", label: "Email: appointment confirmed", initial: "Hi {name}, your {service} with Faith is confirmed for {time}. Your {deposit} deposit goes toward your total. See you at {address}." },
-  { key: "emailReminder", label: "Email: reminder", initial: "Hi {name}, a reminder of your {service} with Faith on {time}. Need to change it? Reply at least 24 hours ahead." },
-  { key: "smsConfirmed", label: "Text: appointment confirmed", initial: "Loc'd In with Faith: {name}, you're confirmed for {service} on {time}." },
-  { key: "smsReminder", label: "Text: reminder", initial: "Loc'd In with Faith: reminder of your {service} on {time}. Reply to this number with any changes." },
-] as const;
-type TemplateKey = (typeof TEMPLATES)[number]["key"];
+import { useWideStyle } from "@/lib/layout";
+import { clockLabel, DAY_NAMES, DAY_ORDER, hoursToSaved, parseHours, parseRules, type WeekHours } from "@/lib/studio";
+import {
+  type AdminNotificationsConfig,
+  adminNotificationsFrom,
+  type Business,
+  businessFrom,
+  DEFAULT_ADMIN_NOTIFICATIONS,
+  DEFAULT_VISIBILITY,
+  PAYMENT_METHODS,
+  paymentsFrom,
+  type PublicVisibility,
+  SETTING,
+  visibilityFrom,
+} from "@/lib/studio-context";
+import { cn } from "@/lib/utils";
 
 const BUSINESS_FIELDS: { key: keyof Business; label: string }[] = [
   { key: "name", label: "Business name" },
-  { key: "street", label: "Street address" },
+  { key: "street", label: "Main studio street address" },
   { key: "city", label: "City, state and ZIP" },
   { key: "phone", label: "Phone and Zelle number" },
   { key: "instagram", label: "Business Instagram" },
   { key: "personalInstagram", label: "Personal Instagram" },
 ];
 
+const HOUR_SLOTS = Array.from({ length: 32 }, (_, i) => 480 + i * 30).filter((m) => m <= 1425);
+
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const admin = useAdmin();
   const auth = useAuth();
   const toast = useToast();
-  const wide = useWideStyle();
+  const wide = useWideStyle(960);
+
   const [business, setBusiness] = useState<Business>(businessFrom({}));
-  const [locSched, setLocSched] = useState<LocationSchedule>(DEFAULT_LOCATION_SCHEDULE);
-  const [days, setDays] = useState<Record<number, { open: boolean; start: string; end: string }>>({});
+  const [visibility, setVisibility] = useState<PublicVisibility>(DEFAULT_VISIBILITY);
+  const [notif, setNotif] = useState<AdminNotificationsConfig>(DEFAULT_ADMIN_NOTIFICATIONS);
+  const [week, setWeek] = useState<WeekHours>({});
   const [notice, setNotice] = useState("4");
   const [windowDays, setWindowDays] = useState("60");
   const [payments, setPayments] = useState<string[]>([...PAYMENT_METHODS]);
-  const [templates, setTemplates] = useState<Record<TemplateKey, string>>(Object.fromEntries(TEMPLATES.map((t) => [t.key, t.initial])) as Record<TemplateKey, string>);
   const [check, setCheck] = useState("");
   const [checked, setChecked] = useState<string | undefined>();
   const [problems, setProblems] = useState<Record<string, string | undefined>>({});
@@ -53,15 +62,13 @@ export default function SettingsScreen() {
     if (admin.loading || admin.failed) return;
     const s = admin.settings;
     setBusiness(businessFrom(s));
-    setLocSched(locationScheduleFrom(s));
-    const week = parseHours(s[SETTING.hours]);
-    setDays(Object.fromEntries(DAY_ORDER.map((d) => [d, { open: Boolean(week[d]), start: clockLabel((week[d] ?? weeklyHours[d]).open), end: clockLabel((week[d] ?? weeklyHours[d]).close) }])));
+    setVisibility(visibilityFrom(s));
+    setNotif(adminNotificationsFrom(s));
+    setWeek(parseHours(s[SETTING.hours]));
     const rules = parseRules(s[SETTING.rules]);
     setNotice(String(rules.noticeHours));
     setWindowDays(String(rules.windowDays));
     setPayments(paymentsFrom(s));
-    const saved = parseJson<Partial<Record<TemplateKey, string>>>(s[SETTING.templates], {});
-    setTemplates(Object.fromEntries(TEMPLATES.map((t) => [t.key, saved[t.key] ?? t.initial])) as Record<TemplateKey, string>);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [admin.loading, admin.failed]);
 
@@ -74,24 +81,6 @@ export default function SettingsScreen() {
     } catch {
       setProblems((p) => ({ ...p, [section]: "That could not be saved. Check your connection and try again." }));
     }
-  }
-
-  function hoursValues(): Record<string, string> | string {
-    const week: WeekHours = {};
-    for (const d of DAY_ORDER) {
-      const day = days[d];
-      const open = parseClock(day?.start ?? "");
-      const close = parseClock(day?.end ?? "");
-      if (!day?.open) {
-        week[d] = undefined;
-        continue;
-      }
-      if (open === undefined || close === undefined) return `Write ${DAY_NAMES[d]}'s times like 8:00 AM and 11:30 PM.`;
-      if (close <= open) return `${DAY_NAMES[d]} has to close after it opens.`;
-      if (open % 15 || close % 15) return `${DAY_NAMES[d]}'s times have to fall on a quarter hour.`;
-      week[d] = { open, close };
-    }
-    return { [SETTING.hours]: hoursToSaved(week) };
   }
 
   function rulesValues(): Record<string, string> | string {
@@ -117,8 +106,17 @@ export default function SettingsScreen() {
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
-      <ScrollView className="flex-1 bg-background" keyboardShouldPersistTaps="handled" contentContainerStyle={[wide, { paddingHorizontal: 20, paddingTop: 8, paddingBottom: insets.bottom + 32, gap: 32 }]}>
-        <Group title="Business">
+      <ScrollView className="flex-1 bg-background" keyboardShouldPersistTaps="handled" contentContainerStyle={[wide, { paddingHorizontal: 20, paddingTop: 12, paddingBottom: insets.bottom + 32, gap: 24 }]}>
+        <Panel className="gap-stack py-item">
+          <Text className="font-body-semibold text-[15px] text-card-foreground">Moved to dedicated tabs</Text>
+          <View className="flex-row flex-wrap gap-stack">
+            <Button variant="tinted" onPress={() => router.replace("/admin/calendar")}>Location Schedule (Calendar)</Button>
+            <Button variant="tinted" onPress={() => router.replace("/admin/communications")}>Message Templates (Communications)</Button>
+            <Button variant="tinted" onPress={() => router.push("/admin/decisions")}>Logo & Decisions</Button>
+          </View>
+        </Panel>
+
+        <Group title="Business Info">
           {BUSINESS_FIELDS.map((f) => (
             <Field key={f.key} label={f.label} value={business[f.key]} onChangeText={(t) => setBusiness({ ...business, [f.key]: f.key.includes("nstagram") ? t.replace(/^@/, "").trim() : t })} autoCapitalize={f.key.includes("nstagram") ? "none" : "words"} />
           ))}
@@ -128,49 +126,82 @@ export default function SettingsScreen() {
           </Button>
         </Group>
 
-        <Group title="Hours">
-          <Text className="text-[13px] leading-[18px] text-muted-foreground">Phoenix time. A service has to fit in full inside the day's hours.</Text>
-          {DAY_ORDER.map((d) => {
-            const day = days[d] ?? { open: false, start: "", end: "" };
-            const set = (patch: Partial<typeof day>) => setDays({ ...days, [d]: { ...day, ...patch } });
-            return (
-              <View key={d} className="gap-stack">
-                <Toggle label={DAY_NAMES[d]} detail={day.open ? undefined : "Closed"} value={day.open} onChange={(v) => set({ open: v })} />
-                {day.open ? (
-                  <View className="flex-row gap-item">
-                    <View className="flex-1">
-                      <Field label={`${DAY_NAMES[d]} opens`} value={day.start} onChangeText={(t) => set({ start: t })} autoCapitalize="characters" />
-                    </View>
-                    <View className="flex-1">
-                      <Field label={`${DAY_NAMES[d]} closes`} value={day.end} onChangeText={(t) => set({ end: t })} autoCapitalize="characters" />
-                    </View>
-                  </View>
-                ) : null}
-              </View>
-            );
-          })}
-          <Problem>{problems.hours}</Problem>
-          <Button variant="tinted" onPress={() => save("hours", hoursValues(), "Hours saved")}>
-            Save hours
+        <Group title="Public visibility">
+          <Panel>
+            <Toggle label="Show street address publicly" value={visibility.showAddress} onChange={(v) => setVisibility({ ...visibility, showAddress: v })} />
+            <Toggle label="Show phone number publicly" value={visibility.showPhone} onChange={(v) => setVisibility({ ...visibility, showPhone: v })} />
+            <Toggle label="Show hours publicly" value={visibility.showHours} onChange={(v) => setVisibility({ ...visibility, showHours: v })} />
+            <Toggle label="Show business Instagram" value={visibility.showBusinessInstagram} onChange={(v) => setVisibility({ ...visibility, showBusinessInstagram: v })} />
+            <Toggle label="Show personal Instagram" value={visibility.showPersonalInstagram} onChange={(v) => setVisibility({ ...visibility, showPersonalInstagram: v })} />
+          </Panel>
+          <Problem>{problems.visibility}</Problem>
+          <Button variant="tinted" onPress={() => save("visibility", { [SETTING.visibility]: JSON.stringify(visibility) }, "Visibility settings saved")}>
+            Save visibility
           </Button>
         </Group>
 
-        <Group title="Location schedule (Studio vs. Home)">
-          <Text className="text-[13px] leading-[18px] text-muted-foreground">Default studio: {business.street}, {business.city}. Toggle a weekday on for Home studio to route mobile travel estimates from your home address below.</Text>
-          <Field label="Home studio address (optional until set)" value={locSched.homeAddress} onChangeText={(t) => setLocSched({ ...locSched, homeAddress: t })} placeholder="Leave blank to default to Central Phoenix Studio" autoComplete="street-address" />
+        <Group title="Admin notifications">
+          <Panel className="gap-stack py-item">
+            <Toggle label="Email me on new booking" value={notif.emailOnNewBooking} onChange={(v) => setNotif({ ...notif, emailOnNewBooking: v })} />
+            <Toggle label="Text me on new booking" value={notif.smsOnNewBooking} onChange={(v) => setNotif({ ...notif, smsOnNewBooking: v })} />
+            <Toggle label="Email me on new review" value={notif.emailOnReview} onChange={(v) => setNotif({ ...notif, emailOnReview: v })} />
+            <Toggle label="Daily morning schedule summary" value={notif.dailyDigest} onChange={(v) => setNotif({ ...notif, dailyDigest: v })} />
+            <Field label="Alert email address" value={notif.notifyEmail} onChangeText={(t) => setNotif({ ...notif, notifyEmail: t })} keyboardType="email-address" autoCapitalize="none" placeholder={auth.email || "you@example.com"} />
+            <Field label="Alert phone number" value={notif.notifyPhone} onChangeText={(t) => setNotif({ ...notif, notifyPhone: t })} keyboardType="phone-pad" />
+          </Panel>
+          <Problem>{problems.notifications}</Problem>
+          <Button variant="tinted" onPress={() => save("notifications", { [SETTING.adminNotifications]: JSON.stringify(notif) }, "Notification settings saved")}>
+            Save notification settings
+          </Button>
+        </Group>
+
+        <Group title="Hours (tap to pick)">
+          <Text className="text-[13px] leading-[18px] text-muted-foreground">Phoenix time. A service has to fit in full inside the day&apos;s hours.</Text>
           {DAY_ORDER.map((d) => {
-            const isHome = locSched.dayLocations[d] === "home";
-            return <Toggle key={`loc-${d}`} label={DAY_NAMES[d]} detail={isHome ? (locSched.homeAddress.trim() || "Home studio (address not set yet)") : `${business.street}, ${business.city}`} value={isHome} onChange={(v) => setLocSched({ ...locSched, dayLocations: { ...locSched.dayLocations, [d]: v ? "home" : "studio" } })} />;
+            const h = week[d];
+            const openVal = h?.open ?? weeklyHours[d].open;
+            const closeVal = h?.close ?? weeklyHours[d].close;
+            return (
+              <Panel key={d} className="gap-stack py-item">
+                <Toggle
+                  label={DAY_NAMES[d]}
+                  detail={h ? `${clockLabel(openVal)} – ${clockLabel(closeVal)}` : "Closed"}
+                  value={Boolean(h)}
+                  onChange={(v) => setWeek({ ...week, [d]: v ? { open: openVal, close: closeVal } : undefined })}
+                />
+                {h ? (
+                  <View className="gap-stack">
+                    <Text className="text-[12px] text-muted-foreground">Open: {clockLabel(openVal)}</Text>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                      {HOUR_SLOTS.filter((m) => m < closeVal).map((m) => (
+                        <Pressable key={`so-${d}-${m}`} onPress={() => setWeek({ ...week, [d]: { open: m, close: closeVal } })} className={cn("min-h-[34px] items-center justify-center rounded-full border-hairline px-item", openVal === m ? "border-primary bg-primary" : "border-foreground/20 bg-background")}>
+                          <Text className={cn("text-[12px] font-body-medium", openVal === m ? "text-primary-foreground" : "text-foreground")}>{clockLabel(m, true)}</Text>
+                        </Pressable>
+                      ))}
+                    </ScrollView>
+                    <Text className="text-[12px] text-muted-foreground">Close: {clockLabel(closeVal)}</Text>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                      {HOUR_SLOTS.filter((m) => m > openVal).map((m) => (
+                        <Pressable key={`sc-${d}-${m}`} onPress={() => setWeek({ ...week, [d]: { open: openVal, close: m } })} className={cn("min-h-[34px] items-center justify-center rounded-full border-hairline px-item", closeVal === m ? "border-primary bg-primary" : "border-foreground/20 bg-background")}>
+                          <Text className={cn("text-[12px] font-body-medium", closeVal === m ? "text-primary-foreground" : "text-foreground")}>{clockLabel(m, true)}</Text>
+                        </Pressable>
+                      ))}
+                    </ScrollView>
+                  </View>
+                ) : null}
+              </Panel>
+            );
           })}
-          <Problem>{problems.locationSchedule}</Problem>
-          <Button variant="tinted" onPress={() => save("locationSchedule", { [SETTING.locationSchedule]: JSON.stringify(locSched) }, "Location schedule saved")}>Save location schedule</Button>
+          <Problem>{problems.hours}</Problem>
+          <Button variant="tinted" onPress={() => save("hours", { [SETTING.hours]: hoursToSaved(week) }, "Hours saved")}>
+            Save hours
+          </Button>
         </Group>
 
         <Group title="Booking rules">
           <Field label="Minimum notice, in hours" value={notice} onChangeText={setNotice} keyboardType="number-pad" />
           <Field label="How far ahead clients can book, in days" value={windowDays} onChangeText={setWindowDays} keyboardType="number-pad" />
-          <Nothing>Start times are 30 minutes apart for services under 3 hours and on the hour from 3 hours up. Deposits are set per service under Services, and go toward the client's total.</Nothing>
-          <Nothing>Mobile travel: a drive under 1,800 seconds from Central Phoenix is the lower fee, 1,800 seconds or more the higher one, decided before the time is rounded. Changing the address clears the quote, and a client can always pick their own tier. The two fees are set under Services, on Mobile Visit.</Nothing>
+          <Nothing>Deposits are set per service under Services, and Mobile Visit travel fees live at the bottom of Services.</Nothing>
           <Problem>{problems.rules}</Problem>
           <Button variant="tinted" onPress={() => save("rules", rulesValues(), "Booking rules saved")}>
             Save booking rules
@@ -178,25 +209,14 @@ export default function SettingsScreen() {
         </Group>
 
         <Group title="Payment methods">
-          <View>
+          <Panel>
             {PAYMENT_METHODS.map((m) => (
               <Toggle key={m} label={m} value={payments.includes(m)} onChange={(v) => setPayments(v ? [...payments, m] : payments.filter((x) => x !== m))} />
             ))}
-          </View>
+          </Panel>
           <Problem>{problems.payments}</Problem>
           <Button variant="tinted" onPress={() => save("payments", payments.length ? { [SETTING.payments]: JSON.stringify(payments) } : "Keep at least one way to pay.", "Payment methods saved")}>
             Save payment methods
-          </Button>
-        </Group>
-
-        <Group title="Messages to clients">
-          <Text className="text-[13px] leading-[18px] text-muted-foreground">Your wording for each message. {"{name}"}, {"{service}"}, {"{time}"}, {"{deposit}"} and {"{address}"} are filled in for each client. Nothing is sent from this app.</Text>
-          {TEMPLATES.map((t) => (
-            <Field key={t.key} label={t.label} value={templates[t.key]} onChangeText={(v) => setTemplates({ ...templates, [t.key]: v })} multiline className="min-h-[96px]" textAlignVertical="top" maxLength={t.key.startsWith("sms") ? 320 : 1200} />
-          ))}
-          <Problem>{problems.templates}</Problem>
-          <Button variant="tinted" onPress={() => save("templates", { [SETTING.templates]: JSON.stringify(templates) }, "Messages saved")}>
-            Save messages
           </Button>
         </Group>
 

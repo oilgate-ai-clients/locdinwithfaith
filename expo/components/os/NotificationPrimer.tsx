@@ -1,4 +1,4 @@
-import { SymbolView } from "expo-symbols";
+import { SymbolIcon as SymbolView } from "@/components/symbol-icon";
 import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { symbolProps } from "@/lib/symbols";

@@ -31,6 +31,40 @@ export interface PortfolioPhoto {
 
 export type ReviewMeta = Record<string, { featured?: boolean; reply?: string } | undefined>;
 
+export interface PublicVisibility {
+  showAddress: boolean;
+  showPhone: boolean;
+  showHours: boolean;
+  showBusinessInstagram: boolean;
+  showPersonalInstagram: boolean;
+}
+
+export const DEFAULT_VISIBILITY: PublicVisibility = {
+  showAddress: true,
+  showPhone: true,
+  showHours: true,
+  showBusinessInstagram: true,
+  showPersonalInstagram: true,
+};
+
+export interface AdminNotificationsConfig {
+  emailOnNewBooking: boolean;
+  smsOnNewBooking: boolean;
+  emailOnReview: boolean;
+  dailyDigest: boolean;
+  notifyEmail: string;
+  notifyPhone: string;
+}
+
+export const DEFAULT_ADMIN_NOTIFICATIONS: AdminNotificationsConfig = {
+  emailOnNewBooking: true,
+  smsOnNewBooking: true,
+  emailOnReview: true,
+  dailyDigest: false,
+  notifyEmail: "",
+  notifyPhone: publishedBusiness.phone,
+};
+
 export const SETTING = {
   services: "services_json",
   hours: "studio_hours_json",
@@ -43,25 +77,77 @@ export const SETTING = {
   stylistNotes: "app_stylist_notes_json",
   templates: "app_templates_json",
   locationSchedule: "app_location_schedule_json",
+  activeLogo: "active_logo",
+  visibility: "app_visibility_json",
+  adminNotifications: "app_admin_notifications_json",
+  clientPrefs: "app_client_prefs_json",
 } as const;
 
 export type DayLocationKind = "studio" | "home";
-export interface LocationSchedule { homeAddress: string; dayLocations: Record<number, DayLocationKind>; }
-export const DEFAULT_LOCATION_SCHEDULE: LocationSchedule = { homeAddress: "", dayLocations: { 0: "studio", 1: "studio", 2: "studio", 3: "studio", 4: "studio", 5: "studio", 6: "studio" } };
+
+export interface LocationSchedule {
+  studioAddress: string;
+  homeAddress: string;
+  dayLocations: Record<number, DayLocationKind>;
+  /** Real date overrides keyed by YYYY-MM-DD (Phoenix date). */
+  dateLocations: Record<string, DayLocationKind>;
+}
+
+export const DEFAULT_STUDIO_ADDRESS = `${publishedBusiness.street}, ${publishedBusiness.city}`;
+
+export const DEFAULT_LOCATION_SCHEDULE: LocationSchedule = {
+  studioAddress: DEFAULT_STUDIO_ADDRESS,
+  homeAddress: "",
+  dayLocations: { 0: "studio", 1: "studio", 2: "studio", 3: "studio", 4: "studio", 5: "studio", 6: "studio" },
+  dateLocations: {},
+};
+
 export function locationScheduleFrom(settings: Record<string, string>): LocationSchedule {
   const saved = parseJson<Partial<LocationSchedule>>(settings[SETTING.locationSchedule], {});
   const dayLocations: Record<number, DayLocationKind> = { ...DEFAULT_LOCATION_SCHEDULE.dayLocations };
   if (saved.dayLocations && typeof saved.dayLocations === "object") {
-    for (let d = 0; d < 7; d++) { const v = (saved.dayLocations as Record<string, unknown>)[String(d)]; if (v === "home" || v === "studio") dayLocations[d] = v; }
+    for (let d = 0; d < 7; d++) {
+      const v = (saved.dayLocations as Record<string, unknown>)[String(d)];
+      if (v === "home" || v === "studio") dayLocations[d] = v;
+    }
   }
-  return { homeAddress: typeof saved.homeAddress === "string" ? saved.homeAddress.trim() : "", dayLocations };
+  const dateLocations: Record<string, DayLocationKind> = {};
+  if (saved.dateLocations && typeof saved.dateLocations === "object") {
+    for (const [k, v] of Object.entries(saved.dateLocations)) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(k) && (v === "home" || v === "studio")) {
+        dateLocations[k] = v;
+      }
+    }
+  }
+  return {
+    studioAddress: typeof saved.studioAddress === "string" && saved.studioAddress.trim() ? saved.studioAddress.trim() : DEFAULT_STUDIO_ADDRESS,
+    homeAddress: typeof saved.homeAddress === "string" ? saved.homeAddress.trim() : "",
+    dayLocations,
+    dateLocations,
+  };
+}
+
+/** Resolves whether a given Phoenix date (`YYYY-MM-DD`) is at Studio or Home Studio. Real date override wins over weekday default. */
+export function locationForDate(schedule: LocationSchedule, dayKey: string | undefined): DayLocationKind {
+  if (!dayKey) return "studio";
+  const exact = schedule.dateLocations[dayKey];
+  if (exact === "home" || exact === "studio") return exact;
+  const weekday = new Date(`${dayKey}T12:00:00Z`).getUTCDay();
+  return schedule.dayLocations[weekday] ?? "studio";
 }
 
 export const PAYMENT_METHODS = ["Visa", "Mastercard", "American Express", "Apple Pay", "Google Pay", "Cash App Pay", "PayPal", "Venmo", "Zelle"] as const;
 export const PORTFOLIO_PREFIX = "portfolio-";
 
 export function businessFrom(settings: Record<string, string>): Business {
-  const base: Business = { name: publishedBusiness.name, street: publishedBusiness.street, city: publishedBusiness.city, phone: publishedBusiness.phone, instagram: publishedBusiness.instagram, personalInstagram: publishedBusiness.personalInstagram };
+  const base: Business = {
+    name: publishedBusiness.name,
+    street: publishedBusiness.street,
+    city: publishedBusiness.city,
+    phone: publishedBusiness.phone,
+    instagram: publishedBusiness.instagram,
+    personalInstagram: publishedBusiness.personalInstagram,
+  };
   const saved = parseJson<Partial<Business>>(settings[SETTING.business], {});
   for (const key of Object.keys(base) as (keyof Business)[]) {
     const value = saved[key];
@@ -70,18 +156,59 @@ export function businessFrom(settings: Record<string, string>): Business {
   return base;
 }
 
+export function visibilityFrom(settings: Record<string, string>): PublicVisibility {
+  const saved = parseJson<Partial<PublicVisibility>>(settings[SETTING.visibility], {});
+  return {
+    showAddress: saved.showAddress !== false,
+    showPhone: saved.showPhone !== false,
+    showHours: saved.showHours !== false,
+    showBusinessInstagram: saved.showBusinessInstagram !== false,
+    showPersonalInstagram: saved.showPersonalInstagram !== false,
+  };
+}
+
+export function adminNotificationsFrom(settings: Record<string, string>): AdminNotificationsConfig {
+  const saved = parseJson<Partial<AdminNotificationsConfig>>(settings[SETTING.adminNotifications], {});
+  return {
+    emailOnNewBooking: saved.emailOnNewBooking !== false,
+    smsOnNewBooking: saved.smsOnNewBooking !== false,
+    emailOnReview: saved.emailOnReview !== false,
+    dailyDigest: saved.dailyDigest === true,
+    notifyEmail: typeof saved.notifyEmail === "string" ? saved.notifyEmail.trim() : "",
+    notifyPhone: typeof saved.notifyPhone === "string" && saved.notifyPhone.trim() ? saved.notifyPhone.trim() : publishedBusiness.phone,
+  };
+}
+
 export function paymentsFrom(settings: Record<string, string>): string[] {
   const saved = parseJson<string[] | null>(settings[SETTING.payments], null);
   return Array.isArray(saved) ? PAYMENT_METHODS.filter((m) => saved.includes(m)) : [...PAYMENT_METHODS];
 }
 
-/** The portfolio as visitors see it: every photo in site_images that is not hidden, in Faith's order when it can be read. */
+/**
+ * The portfolio as visitors see it: merges metadata from `app_portfolio_json` with ALL rows in `site_images`
+ * (including legacy slots like `gallery-1`, `hero`, `svc-*` as well as `portfolio-*`).
+ */
 export function portfolioFrom(settings: Record<string, string>, images: { slot: string; url: string }[]): PortfolioPhoto[] {
   const saved = parseJson<PortfolioPhoto[]>(settings[SETTING.portfolio], []);
   const meta = Array.isArray(saved) ? saved.filter((p) => p && typeof p.slot === "string") : [];
-  const live = new Map(images.filter((i) => i.slot.startsWith(PORTFOLIO_PREFIX)).map((i) => [i.slot, i.url]));
-  const known = meta.map((p) => ({ ...p, url: live.get(p.slot) ?? p.url, hidden: p.hidden || !live.has(p.slot) }));
-  const unlisted = [...live.entries()].filter(([slot]) => !meta.some((p) => p.slot === slot)).map(([slot, url]): PortfolioPhoto => ({ slot, url, caption: "", service: "", instagram: "", featured: false, hidden: false, aspect: 0.8 }));
+  const live = new Map(images.filter((i) => i && i.slot && i.url).map((i) => [i.slot, i.url]));
+  const known = meta.map((p) => ({
+    ...p,
+    url: live.get(p.slot) ?? p.url,
+    hidden: live.size > 0 ? p.hidden || (!live.has(p.slot) && !p.url) : p.hidden,
+  }));
+  const unlisted = [...live.entries()]
+    .filter(([slot]) => !meta.some((p) => p.slot === slot))
+    .map(([slot, url]): PortfolioPhoto => ({
+      slot,
+      url,
+      caption: slot.replace(/[-_]/g, " ").replace(/\b\w/g, (m) => m.toUpperCase()),
+      service: "",
+      instagram: "",
+      featured: false,
+      hidden: false,
+      aspect: 0.8,
+    }));
   return [...known, ...unlisted];
 }
 
@@ -95,6 +222,8 @@ interface Studio {
   rules: BookingRules;
   locationSchedule: LocationSchedule;
   business: Business;
+  visibility: PublicVisibility;
+  activeLogo: string;
   payments: string[];
   portfolio: PortfolioPhoto[];
   reviews: ReviewRow[];
@@ -115,6 +244,8 @@ function build(settings: Record<string, string>, images: { slot: string; url: st
     rules: parseRules(settings[SETTING.rules]),
     locationSchedule: locationScheduleFrom(settings),
     business: businessFrom(settings),
+    visibility: visibilityFrom(settings),
+    activeLogo: (settings[SETTING.activeLogo] ?? "").trim() || "faith-studio-signature",
     payments: paymentsFrom(settings),
     portfolio: portfolioFrom(settings, images),
     reviews,

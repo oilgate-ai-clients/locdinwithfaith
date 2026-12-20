@@ -1,4 +1,5 @@
-import { type SFSymbol, SymbolView } from "expo-symbols";
+import type { SFSymbol } from "expo-symbols";
+import { SymbolIcon as SymbolView } from "@/components/symbol-icon";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AccessibilityInfo, AppState, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from "react-native-gesture-handler";

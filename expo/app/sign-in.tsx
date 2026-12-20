@@ -1,5 +1,5 @@
 import * as Linking from "expo-linking";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { useEffect, useRef, useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from "react-native";
@@ -55,14 +55,15 @@ function TextAction({ label, onPress, disabled = false }: { label: string; onPre
 }
 
 export default function SignInScreen() {
+  const params = useLocalSearchParams<{ mode?: string }>();
   const insets = useSafeAreaInsets();
   const auth = useAuth();
   const { finishLink } = auth;
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [sentTo, setSentTo] = useState<string | undefined>();
-  const [withPassword, setWithPassword] = useState(false);
-  const [mode, setMode] = useState<"in" | "up">("in");
+  const [withPassword, setWithPassword] = useState(params.mode === "up");
+  const [mode, setMode] = useState<"in" | "up">(params.mode === "up" ? "up" : "in");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState<Doing | undefined>();
   const [problem, setProblem] = useState<string | undefined>();
