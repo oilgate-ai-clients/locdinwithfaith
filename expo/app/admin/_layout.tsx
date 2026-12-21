@@ -1,4 +1,4 @@
-import { LinearGradient } from "expo-linear-gradient";
+﻿import { LinearGradient } from "expo-linear-gradient";
 import { Redirect, router, Stack, usePathname } from "expo-router";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 
@@ -9,11 +9,13 @@ import { Text } from "@/components/ui/Text";
 import { AdminProvider } from "@/lib/admin-context";
 import { useAuth } from "@/lib/auth";
 import { readable, useWideStyle } from "@/lib/layout";
+import { useStudio } from "@/lib/studio-context";
 import { useThemeColors } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 const AREAS = [
   { label: "Overview", path: "/admin" },
+  { label: "Decisions", path: "/admin/decisions" },
   { label: "Calendar", path: "/admin/calendar" },
   { label: "Communications", path: "/admin/communications" },
   { label: "Clients", path: "/admin/clients" },
@@ -27,20 +29,22 @@ const AREAS = [
 function areaOf(pathname: string): string {
   if (pathname.startsWith("/admin/booking")) return "/admin/calendar";
   if (pathname.startsWith("/admin/client")) return "/admin/clients";
-  if (pathname.startsWith("/admin/decisions")) return "";
+  if (pathname.startsWith("/admin/decisions")) return "/admin/decisions";
   return AREAS.find((a) => a.path === pathname)?.path ?? "/admin";
 }
 
-/** Studio admin navigation tabs — clean pink underline, zero browser focus outline box. */
+/** Studio admin navigation tabs — clean pink underline, live Decisions badge, zero browser focus outline box. */
 function AreaTabs() {
   const current = areaOf(usePathname());
   const colors = useThemeColors();
   const wide = useWideStyle();
+  const { pendingDecisionsCount } = useStudio();
   return (
     <View className="border-b-[0.5px] border-foreground/10 bg-background">
       <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="tablist" contentContainerStyle={[wide, { paddingHorizontal: 12, gap: 2 }]}>
         {AREAS.map((a) => {
           const on = a.path === current;
+          const isDecisions = a.path === "/admin/decisions";
           return (
             <Pressable
               key={a.path}
@@ -50,9 +54,24 @@ function AreaTabs() {
               style={Platform.OS === "web" ? ({ outlineStyle: "none", outlineWidth: 0 } as object) : undefined}
               className="min-h-[44px] items-center justify-center px-item active:opacity-60"
             >
-              <Text numberOfLines={1} className={cn("text-[14px] leading-[20px]", on ? "font-body-semibold text-primary" : "font-body-medium text-muted-foreground")}>
-                {a.label}
-              </Text>
+              <View className="flex-row items-center gap-[5px]">
+                <Text numberOfLines={1} className={cn("text-[14px] leading-[20px]", on ? "font-body-semibold text-primary" : "font-body-medium text-muted-foreground")}>
+                  {a.label}
+                </Text>
+                {isDecisions && pendingDecisionsCount > 0 ? (
+                  <View
+                    className="rounded-full px-[6px] py-[1px]"
+                    style={{ backgroundColor: on ? colors.primary : `${colors.primary}22` }}
+                  >
+                    <Text
+                      className="font-body-bold text-[10px] leading-[13px]"
+                      style={{ color: on ? colors.primaryForeground : colors.primary }}
+                    >
+                      {pendingDecisionsCount} left
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
               <View className={cn("mt-[3px] h-[2px] w-full rounded-full", on ? "bg-primary" : "bg-transparent")} />
             </Pressable>
           );

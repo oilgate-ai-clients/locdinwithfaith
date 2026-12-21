@@ -80,3 +80,13 @@ textarea:focus {
 [role="tablist"] [role="tab"] > div[dir] {
   flex-shrink: 0;
 }
+/* Guarantee zero square box or browser outline on the round account avatar button. */
+.faith-avatar-btn,
+.faith-avatar-btn:focus,
+.faith-avatar-btn:focus-visible,
+.faith-avatar-btn:active {
+  outline: none !important;
+  box-shadow: none !important;
+  border: 0 !important;
+  border-color: transparent !important;
+}

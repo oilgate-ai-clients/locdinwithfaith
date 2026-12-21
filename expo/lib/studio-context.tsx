@@ -1,8 +1,9 @@
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+﻿import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { readApprovedReviews, readSettings, readSiteImages } from "./api";
 import { business as publishedBusiness, type Service } from "./catalog";
 import { dbReady, type ReviewRow, subscribeDb } from "./db";
+import { type AppDecisions, countDecisions, parseDecisions } from "./decisions";
 import { type BookingRules, buildMenu, hoursSummary, liveServices, type MenuEntry, parseHours, parseJson, parseRules, parseSavedServices, type WeekHours } from "./studio";
 
 export interface Business {
@@ -78,6 +79,8 @@ export const SETTING = {
   templates: "app_templates_json",
   locationSchedule: "app_location_schedule_json",
   activeLogo: "active_logo",
+  brandLogoKey: "brand_logo_key",
+  decisions: "app_decisions_json",
   visibility: "app_visibility_json",
   adminNotifications: "app_admin_notifications_json",
   clientPrefs: "app_client_prefs_json",
@@ -224,6 +227,8 @@ interface Studio {
   business: Business;
   visibility: PublicVisibility;
   activeLogo: string;
+  decisions: AppDecisions;
+  pendingDecisionsCount: number;
   payments: string[];
   portfolio: PortfolioPhoto[];
   reviews: ReviewRow[];
@@ -235,6 +240,9 @@ interface Studio {
 function build(settings: Record<string, string>, images: { slot: string; url: string }[], reviews: ReviewRow[], reload: () => void): Studio {
   const menu = buildMenu(parseSavedServices(settings[SETTING.services]), settings);
   const week = parseHours(settings[SETTING.hours]);
+  const explicitLogo = (settings[SETTING.brandLogoKey] ?? "").trim() || (settings[SETTING.activeLogo] ?? "").trim();
+  const decisions = parseDecisions(settings[SETTING.decisions], explicitLogo || undefined);
+  const { pending } = countDecisions(decisions);
   return {
     settings,
     menu,
@@ -245,7 +253,9 @@ function build(settings: Record<string, string>, images: { slot: string; url: st
     locationSchedule: locationScheduleFrom(settings),
     business: businessFrom(settings),
     visibility: visibilityFrom(settings),
-    activeLogo: (settings[SETTING.activeLogo] ?? "").trim() || "faith-studio-signature",
+    activeLogo: explicitLogo || decisions.logo.brandLogoKey || "faith-studio-signature",
+    decisions,
+    pendingDecisionsCount: pending,
     payments: paymentsFrom(settings),
     portfolio: portfolioFrom(settings, images),
     reviews,
