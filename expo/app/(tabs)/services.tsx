@@ -7,7 +7,7 @@ import { TopBar } from "@/components/top-bar";
 import { Text } from "@/components/ui/Text";
 import type { Service } from "@/lib/catalog";
 import { useIsDesktop, useWideStyle } from "@/lib/layout";
-import { money } from "@/lib/pricing";
+import { addOnDetail, money } from "@/lib/pricing";
 import { useStudio } from "@/lib/studio-context";
 
 function bookLabel(service: Service) {
@@ -16,10 +16,29 @@ function bookLabel(service: Service) {
   return `Book ${service.name}`;
 }
 
-function ServiceEntry({ service }: { service: Service }) {
+/**
+ * How a service relates to the rest of the menu, written only from the menu's own names and prices. Treatments: online
+ * booking takes one on its own; pairing one with a loc service needs Faith's confirmation, because no combined price,
+ * time or deposit rule is published yet.
+ */
+export function relationNote(service: Service, all: Service[]): string | undefined {
+  if (service.key === "all3") {
+    const retwist = all.find((s) => s.key === "retwist");
+    const wash = retwist?.addOns.find((a) => a.key === "wash");
+    if (!retwist) return undefined;
+    return `One visit with everything listed. For comparison, ${retwist.name} on its own is ${retwist.price}${wash ? ` and Wash is a +${money(wash.price)} add-on there` : ""}.`;
+  }
+  if (service.key === "treatment") {
+    return "Book a treatment on its own online. Want one with a loc service? Add it in your booking notes and Faith confirms the price and time before anything is charged.";
+  }
+  return undefined;
+}
+
+function ServiceEntry({ service, all }: { service: Service; all: Service[] }) {
+  const note = relationNote(service, all);
   const details = [
     ...(service.choices?.map((c) => ({ key: c.key, name: c.name, value: c.detail.startsWith("$") || c.detail.startsWith("Starting") ? c.detail : `${money(c.price)} · ${c.detail}` })) ?? []),
-    ...service.addOns.map((a) => ({ key: `add-${a.key}`, name: a.detail ? `${a.name} · ${a.detail}` : a.name, value: `+${money(a.price)}` })),
+    ...service.addOns.map((a) => ({ key: `add-${a.key}`, name: `${a.name} · ${addOnDetail(a)}`, value: `+${money(a.price)}` })),
   ];
   return (
     <View className="gap-item rounded-card bg-card p-inset">
@@ -33,6 +52,7 @@ function ServiceEntry({ service }: { service: Service }) {
         {service.duration} · {money(service.deposit)} deposit toward your total
       </Text>
       <Text className="text-[15px] leading-[21px] text-card-foreground">{service.desc}</Text>
+      {note ? <Text className="text-[14px] leading-[20px] text-muted-foreground">{note}</Text> : null}
       {details.length ? (
         <View>
           {details.map((d, i) => (
@@ -77,7 +97,7 @@ export default function ServicesScreen() {
         columnWrapperStyle={cols > 1 ? { gap: 16 } : undefined}
         renderItem={({ item }) => (
           <View style={cols > 1 ? { flex: 1 } : undefined}>
-            <ServiceEntry service={item} />
+            <ServiceEntry service={item} all={bookable} />
           </View>
         )}
         ListHeaderComponent={<ScreenTitle detail="At the studio or mobile across the Phoenix metro. Balance can be paid upfront or after your appointment.">Services</ScreenTitle>}

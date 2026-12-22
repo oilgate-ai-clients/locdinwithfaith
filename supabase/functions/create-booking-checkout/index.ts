@@ -1,12 +1,16 @@
 // Stripe Checkout Session Edge Function for Loc'd In with Faith
 // Security-hardened:
 //   - Accepts ONLY `{ bookingId, paymentChoice, saveCardOnFile, returnOrigin }`
-//   - Loads booking amount & email SERVER-SIDE via SUPABASE_SERVICE_ROLE_KEY (never trusts client amounts!)
+//   - Loads the booking SERVER-SIDE via SUPABASE_SERVICE_ROLE_KEY, then re-derives the chargeable amount with
+//     ../_shared/checkout-guard.ts (launch gate, exact-price check, deposit check). The booking row's own
+//     estimated_total / deposit_amount are client-written claims and are never charged as-is.
 //   - Strictly allowlists redirect origin against SITE_URL env var
 //   - Returns `{ mode: "pending_setup" }` (HTTP 200) if STRIPE_SECRET_KEY is not configured yet
 //   - Returns `{ mode: "error" }` with generic message on Stripe API error (logs detail server-side only)
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { evaluateCheckout, launchGateFrom } from "../_shared/checkout-guard.ts";
+import { SERVER_MENU } from "../_shared/server-menu.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -60,23 +64,36 @@ Deno.serve(async (req: Request) => {
   const adminClient = createClient(supabaseUrl, serviceKey);
   const { data: booking, error: loadErr } = await adminClient
     .from("bookings")
-    .select("id, service_name, client_email, deposit_amount, estimated_total, status")
+    .select("id, service_name, client_email, deposit_amount, estimated_total, status, notes")
     .eq("id", bookingId)
     .maybeSingle();
 
   if (loadErr || !booking) {
     return json({ error: "Booking not found" }, 404);
   }
-  if (booking.status !== "pending_deposit") {
-    return json({ error: "Booking is not awaiting payment" }, 409);
+
+  // Launch gate and deposit overrides come from the studio's own saved settings, read with the service role.
+  const { data: settingRows } = await adminClient
+    .from("site_settings")
+    .select("key, value")
+    .in("key", ["app_decisions_json", "deposit_retwist", "deposit_all3", "deposit_reattach", "deposit_mobile"]);
+  const settings = Object.fromEntries((settingRows ?? []).map((r: { key: string; value: string }) => [r.key, r.value]));
+
+  const verdict = evaluateCheckout({
+    booking,
+    paymentChoice: payload.paymentChoice,
+    gate: launchGateFrom(settings.app_decisions_json),
+    menu: SERVER_MENU,
+    settings,
+  });
+  if (!verdict.ok) {
+    // No Stripe call, no session, no payment intent. The request stays saved for Faith to confirm.
+    if (verdict.reason === "not_awaiting_payment") return json({ error: "Booking is not awaiting payment" }, 409);
+    return json({ mode: "pending_setup", reason: verdict.reason, message: verdict.message });
   }
 
-  const isFull = payload.paymentChoice === "full";
-  const serverDollars = isFull ? Number(booking.estimated_total ?? 0) : Number(booking.deposit_amount ?? 0);
-  const amountCents = Math.round(serverDollars * 100);
-  if (!Number.isFinite(amountCents) || amountCents < 100 || amountCents > 500000) {
-    return json({ error: "Invalid booking payment amount" }, 400);
-  }
+  const isFull = verdict.choice === "full";
+  const amountCents = Math.round(verdict.amountDollars * 100);
 
   // Strictly allowlist redirect origin from server env (no open redirect).
   const siteUrl = (Deno.env.get("SITE_URL") ?? "https://locdinwithfaith.oilgateai.com").replace(/\/+$/, "");

@@ -40,7 +40,7 @@ test("Today's appointments are the ones on today's Phoenix date, earliest first,
   expect(o.today.map((b) => b.id)).toEqual([early.id, late.id]);
 });
 
-test("Weekly revenue runs Monday to Sunday and monthly revenue is the calendar month, for confirmed and completed visits", () => {
+test("Booked value this week runs Monday to Sunday and this month is the calendar month, for confirmed and completed visits (never called revenue)", () => {
   const rows = [
     booking({ day: "2026-12-14", estimated_total: 70 }),
     booking({ day: "2026-12-20", estimated_total: 85 }),
@@ -49,7 +49,7 @@ test("Weekly revenue runs Monday to Sunday and monthly revenue is the calendar m
     booking({ day: "2026-12-18", estimated_total: 500, status: "pending_deposit", confirmed_at: null }),
   ];
   const o = overview(rows, {}, now);
-  expect([o.weekRevenue, o.monthRevenue]).toEqual([155, 405]);
+  expect([o.weekBooked, o.monthBooked]).toEqual([155, 405]);
 });
 
 test("Deposits count once confirmed; balance due is the total less the deposit on confirmed visits only", () => {
@@ -100,14 +100,14 @@ test("Analytics: average ticket, studio vs mobile, new vs repeat and the cancell
   const fresh = booking({ day: "2026-12-13", client_email: "new@example.com", estimated_total: 110, notes: "Mobile address: 5 W Elm. +$20" });
   const noShow = booking({ day: "2026-12-14", client_email: "new@example.com" });
   const a = analytics([old, again, fresh, noShow], { [noShow.id]: { outcome: "no_show", at: "" } }, now, 30);
-  expect([a.bookings, a.gross, a.averageTicket]).toEqual([3, 200, 100]);
+  expect([a.bookings, a.booked, a.averageBooked]).toEqual([3, 200, 100]);
   expect([a.studio, a.mobile, a.newClients, a.repeatClients]).toEqual([2, 1, 1, 1]);
   expect(a.lostRate).toBeCloseTo(1 / 3);
   expect(a.topAddOns).toEqual([{ name: "Detox", count: 1 }]);
   expect(analytics([old, again, fresh, noShow], {}, now).bookings).toBe(4);
 });
 
-test("The client roster groups bookings by email and counts only visits that already happened", () => {
+test("The client roster groups bookings by email; visits are completed ones only, booked value is not money received", () => {
   const rows = [
     booking({ day: "2026-12-01", client_email: "Kai@Example.com", client_name: "Kai", user_id: "u1", estimated_total: 70 }),
     booking({ day: "2026-12-10", client_email: "kai@example.com", client_name: "Kai", estimated_total: 85 }),
@@ -115,5 +115,8 @@ test("The client roster groups bookings by email and counts only visits that alr
   ];
   const profiles = [{ user_id: "u1", full_name: "Kai Rivers", phone: "6025550100", preferred_service: "retwist", email_updates_opt_in: true, sms_updates_opt_in: false }];
   const [kai] = roster(rows, profiles, {}, now);
-  expect([kai.name, kai.visits, kai.spent, kai.bookings.length, kai.emailUpdates, kai.smsUpdates]).toEqual(["Kai Rivers", 2, 155, 3, true, false]);
+  expect([kai.name, kai.visits, kai.booked, kai.collected, kai.outstanding, kai.bookings.length, kai.emailUpdates, kai.smsUpdates]).toEqual(["Kai Rivers", 0, 405, 60, 345, 3, true, false]);
+  const outcomes = { [rows[0].id]: { outcome: "completed" as const, at: "" }, [rows[1].id]: { outcome: "completed" as const, at: "" } };
+  const [done] = roster(rows, profiles, outcomes, now);
+  expect([done.visits, done.lastVisit, done.outstanding, done.nextVisit]).toEqual([2, Date.parse(rows[1].appointment_time!), 230, Date.parse(rows[2].appointment_time!)]);
 });

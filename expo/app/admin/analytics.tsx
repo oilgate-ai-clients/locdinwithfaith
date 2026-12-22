@@ -67,10 +67,11 @@ export default function AnalyticsScreen() {
           <StatGrid
             stats={[
               { label: "Bookings", value: String(a.bookings) },
-              { label: "Gross revenue", value: usd(a.gross) },
-              { label: "Deposits collected", value: usd(a.deposits) },
-              { label: "Balances due", value: usd(a.balanceDue) },
-              { label: "Average ticket", value: usd(a.averageTicket) },
+              { label: "Booked value", value: usd(a.booked) },
+              { label: "Deposits received", value: usd(a.collected) },
+              { label: "Balances still owed", value: usd(a.balanceDue) },
+              { label: "Completed visits", value: String(a.completed) },
+              { label: "Average booked visit", value: usd(a.averageBooked) },
               { label: "Repeat client rate", value: percent(a.repeatRate) },
               { label: "Cancelled / no-show", value: percent(a.lostRate) },
               { label: "Completed (all time)", value: String(o.completedCount) },
@@ -81,8 +82,11 @@ export default function AnalyticsScreen() {
             <Panel>
               <Fact label="Today's bookings" value={String(o.today.length)} />
               <Fact label="Pending requests" value={String(o.pending.length)} />
-              <Fact label="Revenue this week" value={usd(o.weekRevenue)} />
-              <Fact label="Revenue this month" value={usd(o.monthRevenue)} />
+              <Fact label="Booked this week (by appointment date)" value={usd(o.weekBooked)} />
+              <Fact label="Booked this month (by appointment date)" value={usd(o.monthBooked)} />
+              <Fact label="Deposits received this week (by confirmation date)" value={usd(o.weekCollected)} />
+              <Fact label="Deposits received this month (by confirmation date)" value={usd(o.monthCollected)} />
+              {o.unrecordedBalances ? <Fact label="Balances on completed visits with no payment record" value={usd(o.unrecordedBalances)} /> : null}
               <Fact label="Studio visits (period)" value={String(a.studio)} />
               <Fact label="Mobile visits (period)" value={String(a.mobile)} />
               <Fact label={period === "all" ? "Total clients" : "New clients"} value={String(a.newClients)} />

@@ -51,7 +51,8 @@ test("Travel is +$20 under 30 minutes and +$35 at exactly 30 or more", () => {
 
 test("A mobile visit adds travel once and keeps the service's own deposit", () => {
   const q = quote({ serviceKey: "reattach", choiceKey: "1-5", location: "mobile", travelTier: "over30" })!;
-  expect([q.total, q.deposit, q.balance]).toEqual([45, 50, 0]);
+  // Was [45, 50, 0]: a $0 balance on an estimate was the bug. The quote is now a $41–$85 estimate with no balance claim.
+  expect([q.total, q.totalMax, q.deposit, q.balance, q.exact]).toEqual([45, 85, 50, undefined, false]);
   expect(quote({ serviceKey: "retwist", location: "mobile" })!.travelPending).toBe(true);
 });
 

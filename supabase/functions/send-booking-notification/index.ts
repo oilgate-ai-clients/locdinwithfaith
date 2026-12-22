@@ -5,6 +5,7 @@
 // - Uses Resend (RESEND_API_KEY, FROM_EMAIL) and Twilio (TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER)
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { completedVisit } from "../_shared/visit-status.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -111,8 +112,13 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  const { data: settingsRows } = await adminClient.from("site_settings").select("key,value").in("key", ["app_templates_json", "app_business_json"]);
+  const { data: settingsRows } = await adminClient.from("site_settings").select("key,value").in("key", ["app_templates_json", "app_business_json", "app_booking_outcomes_json"]);
   const settingsMap = Object.fromEntries((settingsRows ?? []).map((r: { key: string; value: string }) => [r.key, r.value]));
+
+  // A tip & review prompt only follows a visit Faith marked completed, never one that is merely in the past.
+  if (type === "tip_and_review" && !completedVisit(booking, settingsMap.app_booking_outcomes_json)) {
+    return json({ error: "Tip and review prompts are only sent after a completed visit" }, 409);
+  }
   const biz = (() => {
     try { return JSON.parse(settingsMap.app_business_json || "{}"); } catch { return {}; }
   })() as { name?: string; street?: string; city?: string; phone?: string };

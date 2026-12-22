@@ -83,10 +83,10 @@ export default function OverviewScreen() {
             stats={[
               { label: "Today's bookings", value: String(o.today.length) },
               { label: "Pending requests", value: String(o.pending.length) },
-              { label: "Revenue this week", value: usd(o.weekRevenue) },
-              { label: "Revenue this month", value: usd(o.monthRevenue) },
-              { label: "Deposits collected", value: usd(o.depositsCollected) },
-              { label: "Balances due", value: usd(o.balancesDue) },
+              { label: "Booked this week", value: usd(o.weekBooked) },
+              { label: "Booked this month", value: usd(o.monthBooked) },
+              { label: "Deposits received", value: usd(o.depositsCollected) },
+              { label: "Balances still owed", value: usd(o.balancesDue) },
               { label: "Repeat client rate", value: percent(o.repeatRate) },
               { label: "Completed visits", value: String(o.completedCount) },
             ]}

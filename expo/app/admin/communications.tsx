@@ -246,8 +246,10 @@ export default function CommunicationsScreen() {
           return (
             <Panel key={t.key} className="gap-item py-item">
               <View className="flex-row flex-wrap items-center justify-between gap-stack">
-                <View className="flex-1 gap-inline">
-                  <Text className="font-body-semibold text-[16px] text-card-foreground">{t.label}</Text>
+                {/* A minimum width lets the actions wrap below the heading on narrow screens instead of squeezing it
+                    into a one-word-per-line column. */}
+                <View className="min-w-[200px] flex-1 gap-inline">
+                  <Text accessibilityRole="header" className="font-body-semibold text-[16px] text-card-foreground">{t.label}</Text>
                   <Tag label={t.channel === "sms" ? "SMS" : "Email"} />
                 </View>
                 <View className="flex-row gap-stack">

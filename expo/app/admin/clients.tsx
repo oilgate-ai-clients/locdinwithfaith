@@ -64,11 +64,12 @@ export default function ClientsScreen() {
           <Pressable accessibilityRole="button" accessibilityLabel={`${item.name || item.email}, open record`} onPress={() => router.push({ pathname: "/admin/client", params: { key: item.key } })} className="gap-stack rounded-card bg-card p-inset active:opacity-70">
             <View className="flex-row items-start justify-between gap-item">
               <Text className="flex-1 font-body-semibold text-[17px] leading-[22px] text-card-foreground">{item.name || item.email || "Client"}</Text>
-              <Text className="font-body-semibold text-[15px] text-primary">{usd(item.spent)}</Text>
+              <Text accessibilityLabel={`Booked value ${usd(item.booked)}, deposits received ${usd(item.collected)}`} className="font-body-semibold text-[15px] text-primary">{usd(item.booked)} booked</Text>
             </View>
             <Text className="text-[13px] leading-[18px] text-muted-foreground">{[item.phone, item.email].filter(Boolean).join(" · ")}</Text>
             <View className="flex-row flex-wrap items-center gap-[6px]">
-              <Tag label={`${item.visits} ${item.visits === 1 ? "visit" : "visits"}`} />
+              <Tag label={`${item.visits} completed`} />
+              {item.outstanding ? <Tag label={`${usd(item.outstanding)} owed`} /> : null}
               <Tag label={item.prefers === "mobile" ? "Mobile" : "Studio"} />
               <Tag strong={item.emailUpdates} label={item.emailUpdates ? "Email on" : "Email off"} />
               <Tag strong={item.smsUpdates} label={item.smsUpdates ? "SMS on" : "SMS off"} />

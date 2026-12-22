@@ -36,22 +36,68 @@ export interface QuoteInput {
   fees?: { travelUnder: number; travelOver: number };
 }
 
+export interface QuoteLine {
+  label: string;
+  /** The lowest this line can be. */
+  amount: number;
+  /** The highest it can be, when it is a known range; undefined when it is open-ended ("starting at"). */
+  max?: number;
+  /** This line is an estimate Faith confirms (loc count, consultation, client-estimated drive). */
+  estimate: boolean;
+}
+
 export interface Quote {
   service: Service;
   choice?: Choice;
   addOns: AddOn[];
-  lines: { label: string; amount: number }[];
+  lines: QuoteLine[];
   /** Mobile visit picked but the drive tier is not known yet. */
   travelPending: boolean;
+  /** The lowest the visit can come to (the sum of every line's lowest amount). */
   total: number;
+  /** The highest it can come to, or undefined when any line is open-ended. Equal to total for an exact quote. */
+  totalMax: number | undefined;
   /** The total is a starting estimate; Faith sets the final price. */
   from: boolean;
+  /**
+   * Every line is a fixed, published price and nothing is waiting on Faith: no loc count, consultation, open price,
+   * unpicked option or client-estimated travel. Only an exact quote may ever show a settled balance or a full payment.
+   */
+  exact: boolean;
   minutes: number;
   deposit: number;
-  /** Total less the deposit, which is credited toward it. */
-  balance: number;
+  /** Exact total less the deposit credited toward it; undefined whenever the quote is not exact. */
+  balance: number | undefined;
+  /** The deposit is as much as, or more than, the lowest estimate, so "deposit then balance" cannot be stated. */
+  depositCoversEstimate: boolean;
   /** The service needs one of its options picked before it can be priced. */
   needsChoice: boolean;
+}
+
+/** A menu price that is a range or open-ended rather than one figure: "$30+", "From $250", "Starting at", "$8–$10/loc". */
+export function priceTextIsVariable(text: string): boolean {
+  return /\+|from|starting|per\b|\/|–|-|varies|by\b|count|quote|consult/i.test(text) || !/\$\s*\d/.test(text);
+}
+
+/**
+ * Whether a service's price is genuinely variable, judged from its own data (flags, options and menu text), never
+ * from its name. A service priced by its options is judged by the option picked.
+ */
+export function serviceIsVariable(service: Service, choice?: Choice): boolean {
+  if (service.from) return true;
+  if (service.choices) return choice ? choice.from || Boolean(choice.perUnit) : true;
+  return priceTextIsVariable(service.price);
+}
+
+function baseLine(service: Service, choice: Choice | undefined): QuoteLine {
+  const label = choice ? `${service.name} · ${choice.name}` : service.name;
+  if (choice?.perUnit) {
+    const { rate, minCount, maxCount } = choice.perUnit;
+    return { label, amount: service.basePrice + rate * minCount, max: service.basePrice + rate * maxCount, estimate: true };
+  }
+  const amount = service.basePrice + (choice?.price ?? 0);
+  const variable = serviceIsVariable(service, choice);
+  return { label, amount, max: variable ? undefined : amount, estimate: variable };
 }
 
 export function quote(input: QuoteInput): Quote | undefined {
@@ -59,30 +105,90 @@ export function quote(input: QuoteInput): Quote | undefined {
   if (!service) return undefined;
   const choice = service.choices?.find((c) => c.key === input.choiceKey);
   const addOns = service.addOns.filter((a) => input.addOnKeys?.includes(a.key));
-  const lines = [{ label: choice ? `${service.name} · ${choice.name}` : service.name, amount: service.basePrice + (choice?.price ?? 0) }];
-  for (const addOn of addOns) lines.push({ label: addOn.name, amount: addOn.price });
+  const lines: QuoteLine[] = [baseLine(service, choice)];
+  for (const addOn of addOns) lines.push({ label: addOn.name, amount: addOn.price, max: addOn.price, estimate: false });
   const mobile = input.location === "mobile";
-  // The travel fee is added once, whatever the service.
-  if (mobile && input.travelTier) lines.push({ label: "Mobile visit travel", amount: travelFee(input.travelTier, input.fees) });
+  // The travel fee is added once, whatever the service. The tier comes only from a computed drive estimate for the
+  // chosen date (never from an unverified manual pick); without one the line shows both tiers until Faith confirms.
+  if (mobile) {
+    const fees = input.fees ?? { travelUnder: 20, travelOver: 35 };
+    if (input.travelTier) {
+      const fee = travelFee(input.travelTier, fees);
+      lines.push({ label: "Mobile visit travel (estimate)", amount: fee, max: fee, estimate: true });
+    } else {
+      const lo = Math.min(fees.travelUnder, fees.travelOver);
+      const hi = Math.max(fees.travelUnder, fees.travelOver);
+      lines.push({ label: "Mobile visit travel (Faith confirms)", amount: lo, max: hi, estimate: true });
+    }
+  }
   const total = lines.reduce((sum, line) => sum + line.amount, 0);
+  const totalMax = lines.every((l) => l.max !== undefined) ? lines.reduce((sum, l) => sum + (l.max as number), 0) : undefined;
   const minutes = service.baseMinutes + (choice?.minutes ?? 0) + addOns.reduce((sum, a) => sum + a.minutes, 0);
+  const needsChoice = Boolean(service.choices) && !choice;
+  const travelPending = mobile && !input.travelTier;
+  const exact = !needsChoice && !travelPending && !mobile && lines.every((l) => !l.estimate) && totalMax === total;
   return {
     service,
     choice,
     addOns,
     lines,
-    travelPending: mobile && !input.travelTier,
+    travelPending,
     total,
-    from: service.from || Boolean(choice?.from),
+    totalMax,
+    from: !exact,
+    exact,
     minutes,
     deposit: service.deposit,
-    balance: Math.max(0, total - service.deposit),
-    needsChoice: Boolean(service.choices) && !choice,
+    balance: exact ? Math.max(0, total - service.deposit) : undefined,
+    depositCoversEstimate: service.deposit >= total,
+    needsChoice,
   };
 }
 
 export function money(amount: number): string {
   return `$${amount}`;
+}
+
+/** "$70", "$10–$50", or "From $250": how a line or a total reads, never implying a range is exact. */
+export function rangeLabel(min: number, max: number | undefined): string {
+  if (max === undefined) return `From ${money(min)}`;
+  return max === min ? money(min) : `${money(min)}–${money(max)}`;
+}
+
+export function lineLabel(line: QuoteLine): string {
+  return rangeLabel(line.amount, line.max);
+}
+
+export function totalLabel(q: Pick<Quote, "total" | "totalMax" | "exact">): string {
+  return q.exact ? money(q.total) : `${rangeLabel(q.total, q.totalMax)} (estimate)`;
+}
+
+/**
+ * What an add-on row tells the customer about time, derived from the same minutes the calendar reserves, so the label
+ * can never say "No extra time" while the booking grows by 15 minutes. Any non-time remark in the saved detail
+ * ("if locs are unprepared") is kept after it.
+ */
+export function addOnDetail(addOn: Pick<AddOn, "minutes" | "detail">): string {
+  const time = addOn.minutes > 0 ? `+${durationLabel(addOn.minutes)}` : "No extra time";
+  const remark = (addOn.detail ?? "")
+    .replace(/^\s*(?:no extra time|\+\s*\d+\s*(?:hr|hrs|hour|hours|min|mins|minutes)(?:\s*\d+\s*min)?)\s*,?\s*/i, "")
+    .trim();
+  return remark ? `${time}, ${remark}` : time;
+}
+
+/**
+ * When Wash and Style are both picked one by one and the menu also lists a "Wash + Style" pair at a lower price, this
+ * names the pair and the difference so the customer can switch deliberately. It never switches for them.
+ */
+export function bundleSuggestion(service: Service, picked: string[]): { key: string; name: string; price: number; separate: number; saves: number } | undefined {
+  for (const bundle of service.addOns) {
+    const parts = bundle.replaces ?? [];
+    if (parts.length < 2 || picked.includes(bundle.key)) continue;
+    if (!parts.every((k) => picked.includes(k))) continue;
+    const separate = parts.reduce((sum, k) => sum + (service.addOns.find((a) => a.key === k)?.price ?? 0), 0);
+    if (bundle.price < separate) return { key: bundle.key, name: bundle.name, price: bundle.price, separate, saves: separate - bundle.price };
+  }
+  return undefined;
 }
 
 export function durationLabel(minutes: number): string {

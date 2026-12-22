@@ -34,7 +34,9 @@ export default function GalleryScreen() {
 
   function book(item: GalleryItem) {
     close();
-    router.push({ pathname: "/book", params: item.book === "mobile" ? { location: "mobile" } : item.book ? { service: item.book } : {} });
+    // A photo never picks the visit location or a travel fee: the customer chooses Studio or Mobile in booking. A photo
+    // tagged "mobile" (Faith at work on a house call) books with no service or location preselected.
+    router.push({ pathname: "/book", params: item.book && item.book !== "mobile" ? { service: item.book, from: "gallery" } : { from: "gallery" } });
   }
 
   // The photo keeps its own shape, as tall as leaves room for the two actions.

@@ -1,0 +1,137 @@
+// Server-side authority for Loc'd In with Faith online checkout. Pure: no network, no Deno or Node APIs, so the
+// edge function and the app's unit tests run the very same rules.
+//
+// A booking row is written by the visitor's browser, so its estimated_total and deposit_amount are client claims.
+// Nothing here ever charges those claims. The server re-derives what may be charged from its own menu snapshot and
+// the studio's saved deposits, and refuses whenever the amount is not exact and approved:
+//   1. Launch gate: no checkout at all until Faith's "approve prices & deposits" and "connect Stripe payout" launch
+//      decisions are both recorded as done. Until then: no Stripe session, no payment intent, no charge.
+//   2. Only a booking still awaiting payment (pending_deposit) can be charged.
+//   3. Full payment only for an exact, fixed-price studio visit whose claimed total matches the server's own total.
+//      Anything priced by loc count, consultation, "from"/"starting at", an unknown or renamed service, or a mobile
+//      visit (client-estimated travel) is never "paid in full".
+//   4. A deposit only when the claimed deposit equals the server deposit for that service and the deposit is less
+//      than the lowest possible price, so "deposit now, balance later" is true. Otherwise Faith confirms by hand.
+
+export interface ServerAddOn {
+  name: string;
+  price: number;
+}
+
+export interface ServerService {
+  key: string;
+  /** The name exactly as the booking's service line starts, e.g. "Retwist + Style" or "Loc Reattachments · 1–5 locs". */
+  name: string;
+  /** The fixed price, or undefined when the price is an estimate (loc count, "from", consultation). */
+  exactPrice: number | undefined;
+  /** The lowest the base service can cost. */
+  minPrice: number;
+  /** The published deposit, used when the studio has not saved its own. */
+  deposit: number;
+  /** Which saved deposit setting overrides the published deposit, e.g. "deposit_reattach". */
+  depositSetting?: string;
+  addOns: ServerAddOn[];
+}
+
+export interface CheckoutBooking {
+  service_name: string;
+  deposit_amount: number | string | null;
+  estimated_total: number | string | null;
+  status: string;
+  notes: string | null;
+}
+
+export interface LaunchGate {
+  approvePricing: boolean;
+  connectStripe: boolean;
+}
+
+export type CheckoutVerdict =
+  | { ok: true; choice: "deposit" | "full"; amountDollars: number }
+  | { ok: false; reason: CheckoutRefusal; message: string };
+
+export type CheckoutRefusal =
+  | "launch_gate_incomplete"
+  | "not_awaiting_payment"
+  | "unknown_service"
+  | "estimate_not_payable_in_full"
+  | "mobile_travel_unverified"
+  | "claimed_total_mismatch"
+  | "deposit_mismatch"
+  | "deposit_not_below_price"
+  | "invalid_amount";
+
+const CONFIRM = "Faith confirms your final price and deposit before anything is charged. Your request is saved and no card was charged.";
+
+/** The launch gate as saved in app_decisions_json. Missing, unreadable or partial means incomplete. */
+export function launchGateFrom(raw: string | null | undefined): LaunchGate {
+  try {
+    const saved = JSON.parse(raw ?? "") as { handoff?: Record<string, { done?: unknown } | undefined> };
+    return {
+      approvePricing: saved?.handoff?.approvePricing?.done === true,
+      connectStripe: saved?.handoff?.connectStripe?.done === true,
+    };
+  } catch {
+    return { approvePricing: false, connectStripe: false };
+  }
+}
+
+function dollars(value: number | string | null | undefined): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+/** "Retwist + Style with Wash, Detox" is the line "Retwist + Style" and the add-ons Wash and Detox. */
+export function splitServiceLine(line: string): { base: string; addOns: string[] } {
+  const [base, extras] = line.split(/\s+with\s+/i);
+  return { base: (base ?? "").trim(), addOns: extras ? extras.split(",").map((a) => a.trim()).filter(Boolean) : [] };
+}
+
+export function evaluateCheckout(input: {
+  booking: CheckoutBooking;
+  paymentChoice: unknown;
+  gate: LaunchGate;
+  menu: ServerService[];
+  /** The studio's saved site settings that may override deposits (deposit_retwist, …). */
+  settings?: Record<string, string>;
+}): CheckoutVerdict {
+  const { booking, gate, menu } = input;
+  const refuse = (reason: CheckoutRefusal, message = CONFIRM): CheckoutVerdict => ({ ok: false, reason, message });
+
+  if (!gate.approvePricing || !gate.connectStripe) {
+    return refuse("launch_gate_incomplete", "Online card checkout is not open yet. Your request is saved with Faith, and no card was charged.");
+  }
+  if (booking.status !== "pending_deposit") return refuse("not_awaiting_payment", "This booking is not awaiting payment.");
+
+  const { base, addOns } = splitServiceLine(booking.service_name ?? "");
+  const service = menu.find((s) => s.name === base);
+  if (!service) return refuse("unknown_service");
+  const pickedAddOns: ServerAddOn[] = [];
+  for (const name of addOns) {
+    const addOn = service.addOns.find((a) => a.name === name);
+    if (!addOn) return refuse("unknown_service");
+    pickedAddOns.push(addOn);
+  }
+
+  const addOnTotal = pickedAddOns.reduce((sum, a) => sum + a.price, 0);
+  const minTotal = service.minPrice + addOnTotal;
+  const exactTotal = service.exactPrice === undefined ? undefined : service.exactPrice + addOnTotal;
+  const mobile = /mobile address:/i.test(booking.notes ?? "");
+  const savedDeposit = service.depositSetting ? Number(input.settings?.[service.depositSetting]) : NaN;
+  const serverDeposit = Number.isFinite(savedDeposit) && savedDeposit > 0 ? savedDeposit : service.deposit;
+
+  if (input.paymentChoice === "full") {
+    if (mobile) return refuse("mobile_travel_unverified");
+    if (exactTotal === undefined) return refuse("estimate_not_payable_in_full");
+    if (dollars(booking.estimated_total) !== exactTotal) return refuse("claimed_total_mismatch");
+    if (exactTotal < 1 || exactTotal > 5000) return refuse("invalid_amount");
+    return { ok: true, choice: "full", amountDollars: exactTotal };
+  }
+
+  if (input.paymentChoice !== "deposit") return refuse("invalid_amount");
+  if (dollars(booking.deposit_amount) !== serverDeposit) return refuse("deposit_mismatch");
+  if (serverDeposit >= minTotal) return refuse("deposit_not_below_price");
+  if (exactTotal !== undefined && !mobile && dollars(booking.estimated_total) !== exactTotal) return refuse("claimed_total_mismatch");
+  if (serverDeposit < 1 || serverDeposit > 5000) return refuse("invalid_amount");
+  return { ok: true, choice: "deposit", amountDollars: serverDeposit };
+}

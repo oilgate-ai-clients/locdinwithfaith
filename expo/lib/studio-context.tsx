@@ -131,14 +131,7 @@ export function locationScheduleFrom(settings: Record<string, string>): Location
   };
 }
 
-/** Resolves whether a given Phoenix date (`YYYY-MM-DD`) is at Studio or Home Studio. Real date override wins over weekday default. */
-export function locationForDate(schedule: LocationSchedule, dayKey: string | undefined): DayLocationKind {
-  if (!dayKey) return "studio";
-  const exact = schedule.dateLocations[dayKey];
-  if (exact === "home" || exact === "studio") return exact;
-  const weekday = new Date(`${dayKey}T12:00:00Z`).getUTCDay();
-  return schedule.dayLocations[weekday] ?? "studio";
-}
+export { locationForDate } from "./location-schedule";
 
 export const PAYMENT_METHODS = ["Visa", "Mastercard", "American Express", "Apple Pay", "Google Pay", "Cash App Pay", "PayPal", "Venmo", "Zelle"] as const;
 export const PORTFOLIO_PREFIX = "portfolio-";

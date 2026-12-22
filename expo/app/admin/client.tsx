@@ -116,9 +116,10 @@ export default function ClientScreen() {
 
         <StatGrid
           stats={[
-            { label: "Total spent", value: usd(client.spent) },
-            { label: "Visits", value: String(client.visits) },
-            { label: "Completed", value: String(completedCount) },
+            { label: "Booked value", value: usd(client.booked) },
+            { label: "Deposits received", value: usd(client.collected) },
+            { label: "Still owed", value: usd(client.outstanding) },
+            { label: "Completed visits", value: String(completedCount) },
             { label: "No-shows", value: String(noShowCount) },
           ]}
         />
@@ -126,7 +127,8 @@ export default function ClientScreen() {
         <Panel>
           {client.phone ? <Fact label="Phone" value={client.phone} /> : null}
           {client.email ? <Fact label="Email" value={client.email} /> : null}
-          <Fact label="Last visit" value={client.lastVisit ? appointmentLabel(client.lastVisit) : "None yet"} />
+          <Fact label="Last completed visit" value={client.lastVisit ? appointmentLabel(client.lastVisit) : "None yet"} />
+          {client.nextVisit ? <Fact label="Next appointment" value={appointmentLabel(client.nextVisit)} /> : null}
           {client.preferredService ? <Fact label="Books most" value={client.preferredService} /> : null}
           <Fact label="Usually" value={client.prefers === "mobile" ? "Mobile visit" : "Studio"} />
           <Fact label="Total bookings" value={String(client.bookings.length)} />

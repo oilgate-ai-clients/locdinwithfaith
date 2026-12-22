@@ -91,14 +91,18 @@ export function serviceLine(lineLabel: string, addOns: string[]): string {
 /** The note saved on a booking: the client's words, payment mode, then the mobile-visit line the studio reads. */
 export function bookingNote(
   note: string,
-  mobile?: { address: string; fee: number; driveMinutes?: number },
+  mobile?: { address: string; fee?: number; driveMinutes?: number; withheld?: boolean },
   paymentTag?: string,
 ): string {
+  const travel = (m: NonNullable<typeof mobile>) =>
+    m.fee !== undefined
+      ? `${m.driveMinutes !== undefined ? `About ${m.driveMinutes} min drive (estimate)` : "Drive estimate"} · +$${m.fee}; Faith will verify.`
+      : m.withheld
+        ? "Travel fee withheld: Home Studio date, Faith confirms travel."
+        : "Travel fee not estimated yet; Faith confirms travel.";
   const parts = [
     paymentTag ? `[Payment preference: ${paymentTag}]` : "",
-    mobile
-      ? `Mobile address: ${mobile.address.trim()}. ${mobile.driveMinutes !== undefined ? `About ${mobile.driveMinutes} min drive` : "Client-estimated drive tier"} · +$${mobile.fee}; Faith will verify.`
-      : "",
+    mobile ? `Mobile address: ${mobile.address.trim()}. ${travel(mobile)}` : "",
   ].filter(Boolean);
   const suffix = parts.join("\n");
   const room = 500 - (suffix ? suffix.length + 1 : 0);
@@ -128,9 +132,40 @@ function clientKey(b: Pick<Booking, "client_email">): string {
   return b.client_email.trim().toLowerCase();
 }
 
-/** Money counts for visits that are confirmed or completed. */
+/** Booked value counts for visits that are confirmed or completed (a pending request is not booked yet). */
 function earns(state: State): boolean {
   return state === "confirmed" || state === "completed";
+}
+
+/**
+ * The money facts of one booking, kept apart so a booked price is never reported as money received:
+ * - booked: the visit's booked (estimated) value, for confirmed or completed visits only.
+ * - collected: payment there is evidence for. The only payment evidence the app holds is Faith confirming the booking,
+ *   which records her deposit as received; a balance paid at the visit is not recorded anywhere, so it is never assumed.
+ * - outstanding: what is still owed on a confirmed visit that has not happened or not been completed.
+ * - unrecorded: the balance on a completed visit that the app has no payment record for (neither collected nor owed).
+ * - collectedAt: when the deposit was recorded (confirmed_at), or undefined when that date is not known.
+ */
+export interface MoneyFacts {
+  booked: number;
+  collected: number;
+  outstanding: number;
+  unrecorded: number;
+  collectedAt: number | undefined;
+}
+
+export function moneyOf(b: Booking, state: State): MoneyFacts {
+  const collected = state === "cancelled" || state === "pending" ? 0 : depositOf(b);
+  const booked = earns(state) ? totalOf(b) : 0;
+  const rest = Math.max(0, booked - collected);
+  const confirmedAt = b.confirmed_at ? Date.parse(b.confirmed_at) : NaN;
+  return {
+    booked,
+    collected,
+    outstanding: state === "confirmed" ? rest : 0,
+    unrecorded: state === "completed" ? rest : 0,
+    collectedAt: collected > 0 && Number.isFinite(confirmedAt) ? confirmedAt : undefined,
+  };
 }
 
 /** Monday 00:00 Phoenix of the week an instant falls in. */
@@ -147,11 +182,20 @@ export function monthStart(at: number): number {
 export interface Overview {
   today: Booking[];
   pending: Booking[];
+  /** Visits Faith marked completed. A past date alone never counts. */
   completedCount: number;
-  weekRevenue: number;
-  monthRevenue: number;
+  /** Booked value of confirmed or completed visits whose appointment falls this week / month. Not money received. */
+  weekBooked: number;
+  monthBooked: number;
+  /** Deposits recorded as received (by Faith's confirmation) with a confirmation date this week / month. */
+  weekCollected: number;
+  monthCollected: number;
+  /** All deposits recorded as received, whatever the date. */
   depositsCollected: number;
+  /** Still owed on confirmed visits that are not completed. */
   balancesDue: number;
+  /** Balances on completed visits with no payment record in the app. */
+  unrecordedBalances: number;
   /** Share of clients with more than one visit, 0 to 1. */
   repeatRate: number;
 }
@@ -162,24 +206,34 @@ export function overview(all: Booking[], outcomes: Outcomes, now: number): Overv
   const week = weekStart(now);
   const month = monthStart(now);
   const nextMonth = phoenixInstant(phoenixDayKey(month + 32 * 86_400_000).slice(0, 7) + "-01", 0);
-  let weekRevenue = 0;
-  let monthRevenue = 0;
+  let weekBooked = 0;
+  let monthBooked = 0;
+  let weekCollected = 0;
+  let monthCollected = 0;
   let depositsCollected = 0;
   let balancesDue = 0;
+  let unrecordedBalances = 0;
   let completedCount = 0;
+  const inWeek = (t: number) => t >= week && t < week + 7 * 86_400_000;
+  const inMonth = (t: number) => t >= month && t < nextMonth;
   const visits = new Map<string, number>();
   for (const b of rows) {
     const state = stateOf(b, outcomes);
     const at = startOf(b);
+    const m = moneyOf(b, state);
     if (state === "completed") completedCount += 1;
-    if (state !== "cancelled") {
-      depositsCollected += depositOf(b);
-      visits.set(clientKey(b), (visits.get(clientKey(b)) ?? 0) + 1);
+    // Repeat rate is about clients who booked more than once (any booking that was not cancelled).
+    if (state !== "cancelled") visits.set(clientKey(b), (visits.get(clientKey(b)) ?? 0) + 1);
+    depositsCollected += m.collected;
+    balancesDue += m.outstanding;
+    unrecordedBalances += m.unrecorded;
+    if (m.collectedAt !== undefined) {
+      if (inWeek(m.collectedAt)) weekCollected += m.collected;
+      if (inMonth(m.collectedAt)) monthCollected += m.collected;
     }
-    if (state === "confirmed") balancesDue += balanceOf(b, state);
-    if (earns(state) && at !== undefined) {
-      if (at >= week && at < week + 7 * 86_400_000) weekRevenue += totalOf(b);
-      if (at >= month && at < nextMonth) monthRevenue += totalOf(b);
+    if (m.booked && at !== undefined) {
+      if (inWeek(at)) weekBooked += m.booked;
+      if (inMonth(at)) monthBooked += m.booked;
     }
   }
   const clients = [...visits.values()];
@@ -192,20 +246,31 @@ export function overview(all: Booking[], outcomes: Outcomes, now: number): Overv
       .sort((a, b) => (startOf(a) ?? 0) - (startOf(b) ?? 0)),
     pending: rows.filter((b) => stateOf(b, outcomes) === "pending").sort((a, b) => (startOf(a) ?? Infinity) - (startOf(b) ?? Infinity)),
     completedCount,
-    weekRevenue,
-    monthRevenue,
+    weekBooked,
+    monthBooked,
+    weekCollected,
+    monthCollected,
     depositsCollected,
     balancesDue,
+    unrecordedBalances,
     repeatRate: clients.length ? clients.filter((n) => n > 1).length / clients.length : 0,
   };
 }
 
 export interface Analytics {
   bookings: number;
-  gross: number;
-  deposits: number;
+  /** Booked value of confirmed or completed visits in the period. Not money received. */
+  booked: number;
+  /** Deposits recorded as received for visits in the period. */
+  collected: number;
+  /** Still owed on confirmed, not-completed visits in the period. */
   balanceDue: number;
-  averageTicket: number;
+  /** Balances on completed visits with no payment record. */
+  unrecorded: number;
+  /** Visits Faith marked completed in the period. */
+  completed: number;
+  /** Average booked value per confirmed or completed visit. */
+  averageBooked: number;
   repeatRate: number;
   topServices: { name: string; count: number }[];
   topAddOns: { name: string; count: number }[];
@@ -248,9 +313,11 @@ export function analytics(all: Booking[], outcomes: Outcomes, now: number, days?
   const hourCounts = new Map<string, number>();
   const clients = new Set<string>();
   const visitCounts = new Map<string, number>();
-  let gross = 0;
-  let deposits = 0;
+  let booked = 0;
+  let collected = 0;
   let balanceDue = 0;
+  let unrecorded = 0;
+  let completed = 0;
   let earning = 0;
   let lost = 0;
   let mobile = 0;
@@ -259,11 +326,12 @@ export function analytics(all: Booking[], outcomes: Outcomes, now: number, days?
     const ck = clientKey(b);
     clients.add(ck);
     if (state === "cancelled" || state === "no_show") lost += 1;
-    if (state !== "cancelled") {
-      deposits += depositOf(b);
-      visitCounts.set(ck, (visitCounts.get(ck) ?? 0) + 1);
-    }
-    if (state === "confirmed") balanceDue += balanceOf(b, state);
+    const m = moneyOf(b, state);
+    collected += m.collected;
+    balanceDue += m.outstanding;
+    unrecorded += m.unrecorded;
+    if (state === "completed") completed += 1;
+    if (state !== "cancelled") visitCounts.set(ck, (visitCounts.get(ck) ?? 0) + 1);
     if (visitKind(b) === "mobile") mobile += 1;
     const parts = serviceParts(b.service_name);
     services.set(parts.service, (services.get(parts.service) ?? 0) + 1);
@@ -276,7 +344,7 @@ export function analytics(all: Booking[], outcomes: Outcomes, now: number, days?
       hourCounts.set(hour, (hourCounts.get(hour) ?? 0) + 1);
     }
     if (earns(state)) {
-      gross += totalOf(b);
+      booked += m.booked;
       earning += 1;
     }
   }
@@ -284,10 +352,12 @@ export function analytics(all: Booking[], outcomes: Outcomes, now: number, days?
   const repeatCount = [...visitCounts.values()].filter((v) => v > 1).length;
   return {
     bookings: period.length,
-    gross,
-    deposits,
+    booked,
+    collected,
     balanceDue,
-    averageTicket: earning ? Math.round(gross / earning) : 0,
+    unrecorded,
+    completed,
+    averageBooked: earning ? Math.round(booked / earning) : 0,
     repeatRate: visitCounts.size ? repeatCount / visitCounts.size : 0,
     topServices: ranked(services, 5),
     topAddOns: ranked(addOns, 5),
@@ -321,10 +391,18 @@ export interface ClientRecord {
   phone: string;
   userId?: string;
   bookings: Booking[];
-  /** Visits that were confirmed or completed and have already happened. */
+  /** Visits Faith marked completed. A confirmed booking whose date has passed is not a visit until it is completed. */
   visits: number;
-  spent: number;
+  /** Booked value of confirmed or completed bookings (not money received). */
+  booked: number;
+  /** Deposits recorded as received. */
+  collected: number;
+  /** Still owed on confirmed, not-completed bookings. */
+  outstanding: number;
+  /** The latest completed visit. */
   lastVisit?: number;
+  /** The next confirmed or pending appointment still ahead. */
+  nextVisit?: number;
   preferredService: string;
   prefers: "studio" | "mobile";
   emailUpdates: boolean;
@@ -348,7 +426,9 @@ export function roster(all: Booking[], profiles: ClientProfile[], outcomes: Outc
         phone: b.client_phone,
         bookings: [],
         visits: 0,
-        spent: 0,
+        booked: 0,
+        collected: 0,
+        outstanding: 0,
         preferredService: "",
         prefers: "studio",
         emailUpdates: Boolean(b.email_updates_opt_in),
@@ -372,10 +452,16 @@ export function roster(all: Booking[], profiles: ClientProfile[], outcomes: Outc
         services.set(name, (services.get(name) ?? 0) + 1);
         if (visitKind(b) === "mobile") mobile += 1;
       }
-      if (earns(state) && at !== undefined && at <= now) {
+      const m = moneyOf(b, state);
+      record.booked += m.booked;
+      record.collected += m.collected;
+      record.outstanding += m.outstanding;
+      if (state === "completed") {
         record.visits += 1;
-        record.spent += totalOf(b);
-        record.lastVisit = Math.max(record.lastVisit ?? 0, at);
+        if (at !== undefined) record.lastVisit = Math.max(record.lastVisit ?? 0, at);
+      }
+      if ((state === "confirmed" || state === "pending") && at !== undefined && at > now) {
+        record.nextVisit = Math.min(record.nextVisit ?? Infinity, at);
       }
     }
     record.prefers = mobile * 2 > record.bookings.length ? "mobile" : "studio";
@@ -405,7 +491,9 @@ export function roster(all: Booking[], profiles: ClientProfile[], outcomes: Outc
       userId: p.user_id,
       bookings: [],
       visits: 0,
-      spent: 0,
+      booked: 0,
+      collected: 0,
+      outstanding: 0,
       preferredService: "",
       prefers: "studio",
       emailUpdates: typeof override?.emailUpdates === "boolean" ? override.emailUpdates : p.email_updates_opt_in,
@@ -415,9 +503,26 @@ export function roster(all: Booking[], profiles: ClientProfile[], outcomes: Outc
   return [...byKey.values()].sort((a, b) => (b.lastVisit ?? 0) - (a.lastVisit ?? 0) || a.name.localeCompare(b.name));
 }
 
-/** A client's own bookings split into what is still ahead and what is behind them. */
-export function splitByTime(rows: Booking[], now: number): { upcoming: Booking[]; past: Booking[] } {
-  const upcoming = rows.filter((b) => (startOf(b) ?? Infinity) + b.duration_minutes * 60_000 > now).sort((a, b) => (startOf(a) ?? Infinity) - (startOf(b) ?? Infinity));
-  const past = rows.filter((b) => !upcoming.includes(b)).sort((a, b) => (startOf(b) ?? 0) - (startOf(a) ?? 0));
-  return { upcoming, past };
+/**
+ * A client's own bookings grouped honestly:
+ * - upcoming: confirmed or pending visits still ahead.
+ * - awaiting: visits whose time has passed but that Faith has not marked completed, cancelled or no-show yet. A past
+ *   date is not proof the service happened, so these are never shown as past visits.
+ * - past: visits with a final outcome (completed, cancelled, no-show).
+ */
+export function splitByTime(rows: Booking[], now: number, outcomes: Outcomes = {}): { upcoming: Booking[]; awaiting: Booking[]; past: Booking[] } {
+  const ended = (b: Booking) => (startOf(b) ?? Infinity) + b.duration_minutes * 60_000 <= now;
+  const final = (b: Booking) => {
+    const s = stateOf(b, outcomes);
+    return s === "completed" || s === "cancelled" || s === "no_show";
+  };
+  const upcoming = rows.filter((b) => !final(b) && !ended(b)).sort((a, b) => (startOf(a) ?? Infinity) - (startOf(b) ?? Infinity));
+  const awaiting = rows.filter((b) => !final(b) && ended(b)).sort((a, b) => (startOf(b) ?? 0) - (startOf(a) ?? 0));
+  const past = rows.filter(final).sort((a, b) => (startOf(b) ?? 0) - (startOf(a) ?? 0));
+  return { upcoming, awaiting, past };
+}
+
+/** A tip or review is offered only for a visit Faith marked completed, never for one that is merely in the past. */
+export function canTipOrReview(b: Booking, outcomes: Outcomes = {}): boolean {
+  return stateOf(b, outcomes) === "completed";
 }

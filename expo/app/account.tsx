@@ -15,13 +15,13 @@ import { useToast } from "@/components/ui/Toast";
 import { clientPhotoSignedUrl, dialNumber, readMyBookings, readMyClientPhotos, readMyProfile, requestChange, saveMyProfile, uploadClientPhoto } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { appointmentLabel } from "@/lib/availability";
-import { type Booking, isBlock, serviceParts, splitByTime, startOf } from "@/lib/bookings";
+import { type Booking, canTipOrReview as completedVisit, isBlock, serviceParts, splitByTime, startOf, stateLabel, stateOf } from "@/lib/bookings";
 import { readable } from "@/lib/layout";
 import { useStudio } from "@/lib/studio-context";
 import { type ThemeMode, useThemePreference } from "@/lib/theme";
 import { useLoad } from "@/lib/use-load";
 
-function Appointment({ booking, upcoming, onRebook, studioPhone }: { booking: Booking; upcoming: boolean; onRebook: () => void; studioPhone: string }) {
+function Appointment({ booking, upcoming, awaiting = false, onRebook, studioPhone }: { booking: Booking; upcoming: boolean; awaiting?: boolean; onRebook: () => void; studioPhone: string }) {
   const toast = useToast();
   const [asking, setAsking] = useState(false);
   const [note, setNote] = useState("");
@@ -43,18 +43,33 @@ function Appointment({ booking, upcoming, onRebook, studioPhone }: { booking: Bo
 
   const dial = dialNumber(studioPhone);
   const tipSms = dial ? `sms:${dial}?body=${encodeURIComponent("Hey Faith! Loved my locs today — I'd love to leave a quick review or tip!")}` : "";
-  const canTipOrReview = !upcoming && booking.status !== "cancelled" && booking.status !== "no_show" && Boolean(tipSms);
+  // Only a visit Faith marked completed gets the tip & review prompt. A date in the past is not proof the visit happened.
+  const canTipOrReview = completedVisit(booking) && Boolean(tipSms);
+  // Rescheduling stays open for anything not yet final, including a visit whose time passed without a final status.
+  const canAskToChange = upcoming || awaiting;
+  const state = stateOf(booking);
 
   return (
     <Panel className="gap-stack py-inset">
       <View className="flex-row items-start justify-between gap-item">
         <Text className="flex-1 font-body-semibold text-[17px] leading-[22px] text-card-foreground">{serviceParts(booking.service_name).service}</Text>
-        {upcoming ? <Tag strong={booking.status === "confirmed"} label={booking.status === "confirmed" ? "Confirmed" : "Awaiting deposit"} /> : null}
+        {upcoming ? (
+          <Tag strong={state === "confirmed"} label={stateLabel[state]} />
+        ) : awaiting ? (
+          <Tag label={state === "confirmed" ? "Confirmed · awaiting completion" : stateLabel[state]} />
+        ) : (
+          <Tag label={stateLabel[state]} />
+        )}
       </View>
       <Text className="text-[15px] leading-[21px] text-card-foreground">{at ? appointmentLabel(at) : booking.appointment_label || "Time to be set"}</Text>
       {serviceParts(booking.service_name).addOns.length ? <Text className="text-[13px] leading-[18px] text-muted-foreground">With {serviceParts(booking.service_name).addOns.join(", ")}</Text> : null}
       {booking.estimated_total !== null ? <Fact label="Estimated total" value={usd(booking.estimated_total)} /> : null}
-      {upcoming ? <Fact label="Deposit" value={usd(booking.deposit_amount)} /> : null}
+      {upcoming || awaiting ? <Fact label="Deposit" value={usd(booking.deposit_amount)} /> : null}
+      {awaiting ? (
+        <Text className="text-[13px] leading-[18px] text-muted-foreground">
+          This appointment time has passed, but Faith has not marked it completed yet. Text her if anything needs to change.
+        </Text>
+      ) : null}
       {asked ? <Text className="text-[13px] leading-[18px] text-muted-foreground">You asked Faith: {asked}</Text> : null}
       {asking ? (
         <View className="gap-stack">
@@ -69,7 +84,7 @@ function Appointment({ booking, upcoming, onRebook, studioPhone }: { booking: Bo
         </View>
       ) : (
         <View className="flex-row flex-wrap gap-stack">
-          {upcoming ? (
+          {canAskToChange ? (
             <Button variant="tinted" onPress={() => setAsking(true)}>
               Ask to change
             </Button>
@@ -186,7 +201,7 @@ export default function AccountScreen() {
   }
 
   const mine = (bookings.data ?? []).filter((b) => !isBlock(b));
-  const { upcoming, past } = splitByTime(mine, Date.now());
+  const { upcoming, awaiting, past } = splitByTime(mine, Date.now());
   const displayName = name.trim() || auth.email.split("@")[0] || "My Account";
   const hasKnownContact = Boolean(name.trim() && phone.trim());
 
@@ -215,6 +230,14 @@ export default function AccountScreen() {
             </View>
           )}
         </Group>
+
+        {awaiting.length ? (
+          <Group title="Awaiting completion">
+            {awaiting.map((b) => (
+              <Appointment key={b.id} booking={b} upcoming={false} awaiting studioPhone={studio.business.phone} onRebook={() => rebook(b)} />
+            ))}
+          </Group>
+        ) : null}
 
         {past.length ? (
           <Group title="Past visits">

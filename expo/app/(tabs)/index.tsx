@@ -53,7 +53,11 @@ export default function FaithScreen() {
   const reviews = [...studio.reviews]
     .sort((a, b) => Number(Boolean(studio.reviewMeta[b.id]?.featured)) - Number(Boolean(studio.reviewMeta[a.id]?.featured)))
     .slice(0, 6);
-  const { height } = useWindowDimensions();
+  const { height, width } = useWindowDimensions();
+  // The hero photo is portrait (619 x 730). Covering a wide desktop window blew it up and cropped it hard, so from 900px
+  // wide it keeps its own proportions on the right of the hero; phones keep the full-bleed cover. Same image either way.
+  const HERO_ASPECT = 619 / 730;
+  const sideHero = width >= 900;
   const wide = useWideStyle();
   const heroHeight = Math.max(480, Math.round(height * 0.66));
   // The top bar floats over the photograph, and takes the ground once the photograph has scrolled away.
@@ -78,7 +82,17 @@ export default function FaithScreen() {
       >
         {pastHero ? <StatusBar style="auto" /> : <StatusBar style="light" />}
         <View style={{ height: heroHeight, backgroundColor: night.solid }}>
-          <Image source={photos.hero} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} contentFit="cover" contentPosition="top" accessibilityLabel="Faith retwisting a client's locs" />
+          <Image
+            source={photos.hero}
+            style={
+              sideHero
+                ? { position: "absolute", top: 0, bottom: 0, right: Math.max(0, (width - 1200) / 2), width: Math.round(heroHeight * HERO_ASPECT) }
+                : { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }
+            }
+            contentFit="cover"
+            contentPosition={sideHero ? "center" : "top"}
+            accessibilityLabel="Faith retwisting a client's locs"
+          />
           <LinearGradient colors={[night.veil, night.clear, night.clear, night.solid]} locations={[0, 0.22, 0.45, 0.96]} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} />
           <View style={[wide, { flex: 1, paddingHorizontal: 20, paddingBottom: 20, justifyContent: "flex-end" }]}>
             <View className="gap-inset">

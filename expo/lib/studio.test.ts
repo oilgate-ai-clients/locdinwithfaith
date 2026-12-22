@@ -26,7 +26,9 @@ test("A hidden service cannot be booked, and a service Faith added can", () => {
 });
 
 test("Reordering and saving keeps every field in the website's own format", () => {
-  const menu = moveEntry(buildMenu([]), 1, 0);
+  // All 3 is pinned last since 0d045cf, so move it from the end (this test failed at baseline 0d045cf too).
+  const built = buildMenu([]);
+  const menu = moveEntry(built, built.length - 1, 0);
   expect(menuToSaved(menu)[0]).toEqual({ key: "all3", name: "All 3 (Best Value)", price: "$85", duration: "About 2 hr 15 min", desc: "Shampoo & wash, retwist, style and a hot towel facial.", deposit: 20, active: true });
 });
 

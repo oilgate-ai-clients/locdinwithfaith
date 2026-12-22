@@ -40,6 +40,11 @@ export interface Choice {
   minutes: number;
   /** The final price can be higher. */
   from: boolean;
+  /**
+   * A per-loc tier: the loc count range it covers and the rate per loc. The estimate then runs from the lowest count
+   * to the highest count at that rate; Faith confirms the actual count, so it is never an exact price.
+   */
+  perUnit?: { rate: number; minCount: number; maxCount: number };
 }
 
 export interface AddOn {
@@ -85,15 +90,18 @@ export const services: Service[] = [
     addOns: [
       { key: "wash", name: "Wash", price: 15, minutes: 15, detail: "+15 min" },
       { key: "detox", name: "Detox", price: 20, minutes: 30, detail: "+30 min" },
-      // The menu lists no extra time; the calendar keeps Faith's 15-minute buffer.
-      { key: "attachment", name: "Attachment", price: 10, minutes: 15, detail: "No extra time" },
+      // The calendar reserves 15 minutes for it, so the customer label says so (see addOnDetail in pricing.ts, which
+      // derives every add-on's time label from these minutes).
+      { key: "attachment", name: "Attachment", price: 10, minutes: 15, detail: "+15 min" },
     ],
     photosRequired: false,
   },
   {
     key: "reattach",
     name: "Loc Reattachments",
-    price: "From $10/loc",
+    // Tier-dependent: $10 per loc for 1–5, $8 per loc for 6–10, then starting prices. One "From $10/loc" headline
+    // contradicted the $8 tier, so the headline names the rule instead of a single rate.
+    price: "By loc count",
     duration: "Up to 4 hr",
     deposit: 50,
     desc: "Final price depends on loc count, size and condition.",
@@ -102,8 +110,8 @@ export const services: Service[] = [
     from: true,
     choiceLabel: "How many locs?",
     choices: [
-      { key: "1-5", name: "1–5 locs", detail: "$10 per loc", price: 10, minutes: 0, from: true },
-      { key: "6-10", name: "6–10 locs", detail: "$8 per loc", price: 48, minutes: 0, from: true },
+      { key: "1-5", name: "1–5 locs", detail: "$10 per loc", price: 10, minutes: 0, from: true, perUnit: { rate: 10, minCount: 1, maxCount: 5 } },
+      { key: "6-10", name: "6–10 locs", detail: "$8 per loc", price: 48, minutes: 0, from: true, perUnit: { rate: 8, minCount: 6, maxCount: 10 } },
       { key: "11-20", name: "11–20 locs", detail: "Starting at $100", price: 100, minutes: 0, from: true },
       { key: "21+", name: "21+ locs", detail: "Starting at $150", price: 150, minutes: 0, from: true },
     ],
