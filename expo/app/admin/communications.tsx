@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from "react-native";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Switch, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { Field, Group, LoadFailed, Loading, Panel, Problem, Tag } from "@/components/admin";
+import { Chips, Field, Group, LoadFailed, Loading, Panel, Problem, Tag } from "@/components/admin";
 import { PillButton } from "@/components/brand";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { Button } from "@/components/ui/Button";
 import { Text } from "@/components/ui/Text";
 import { useToast } from "@/components/ui/Toast";
 import { useAdmin } from "@/lib/admin-context";
-import { polishClientMessage } from "@/lib/api";
+import { type CommEmojiLevel, type CommVoicePreset, polishClientMessage } from "@/lib/api";
 import { useWideStyle } from "@/lib/layout";
 import { parseJson } from "@/lib/studio";
 import { SETTING } from "@/lib/studio-context";
@@ -68,42 +68,36 @@ const PLACEHOLDERS = [
   "{{review_link}}",
 ];
 
-/** Warm bubbly local fallback when the FREE `polish-client-message` Edge Function isn't deployed yet. */
-const WARM_VARIANTS: Record<string, string[]> = {
-  bookingConfirmed: [
-    "Hey {{client_name}}! You're officially booked for {{service_name}} on {{date}} at {{time}}! Your {{deposit}} deposit goes right toward your total — can't wait to see you at {{address}}!",
-    "So excited to have you in my chair, {{client_name}}! {{service_name}} is locked in for {{date}} at {{time}} ({{deposit}} deposit applied). See you at {{address}}!",
-  ],
-  paidInFull: [
-    "Thank you so much, {{client_name}}! Your {{service_name}} on {{date}} at {{time}} is paid in full ({{total}}). Just pull up to {{address}} and relax!",
-    "All set, {{client_name}}! We received your full payment ({{total}}) for {{service_name}} on {{date}} at {{time}}. Can't wait to get your locs glowing at {{address}}!",
-  ],
-  depositReminder: [
-    "Hey {{client_name}}! Just a sweet reminder to finish your {{deposit}} deposit so your {{service_name}} on {{date}} at {{time}} stays locked in. Text me anytime!",
-    "Hi {{client_name}}! Your spot for {{service_name}} ({{date}} at {{time}}) is waiting — tap in your {{deposit}} deposit whenever you're ready. Reach out anytime!",
-  ],
-  tipAndReview: [
-    "Hey {{client_name}}! Loved having you in my chair today — your locs looked gorgeous! If you had a great visit, a quick review ({{review_link}}) or tip ({{tip_link}}) means the world!",
-    "Thank you for coming through, {{client_name}}! Hope you're loving your fresh locs. Leave a quick review ({{review_link}}) or tip ({{tip_link}}) anytime — see you next visit!",
-  ],
-  reschedule: [
-    "Hey {{client_name}}! Need to shift your {{service_name}}? No stress at all — let's lock in a fresh time around {{date}} at {{time}}! Reply here anytime.",
-    "Hi {{client_name}}! Checking in on your {{service_name}} — happy to get you moved to the best spot around {{date}} at {{time}}. Just text back!",
-  ],
-};
+const VOICE_OPTIONS: { label: string; value: CommVoicePreset }[] = [
+  { label: "Bubbly & Warm", value: "bubbly_warm" },
+  { label: "Luxury Chic", value: "luxury_chic" },
+  { label: "Friendly & Direct", value: "friendly_direct" },
+  { label: "Custom", value: "custom" },
+];
 
-function localWarmPolish(text: string, templateKey: string): string {
-  const options = WARM_VARIANTS[templateKey];
-  if (options?.length) {
-    const next = options.find((opt) => opt.trim() !== text.trim()) ?? options[0];
-    const tokens = text.match(/\{\{[a-z0-9_]+\}\}/gi) ?? [];
-    const missing = [...new Set(tokens)].filter((tok) => !next.includes(tok));
-    return missing.length ? `${next} ${missing.join(" ")}` : next;
-  }
-  const cleaned = text.trim().replace(/\s+/g, " ");
-  return cleaned ? `Hey! ${cleaned}` : cleaned;
+const EMOJI_OPTIONS: { label: string; value: CommEmojiLevel }[] = [
+  { label: "None", value: "none" },
+  { label: "Light", value: "light" },
+  { label: "Fun", value: "fun" },
+];
+
+interface VoiceConfig {
+  voicePreset: CommVoicePreset;
+  voiceInstructions: string;
+  emojiLevel: CommEmojiLevel;
+  includeTipReview: boolean;
+  includeReschedule: boolean;
+  signOff: string;
 }
 
+const DEFAULT_VOICE: VoiceConfig = {
+  voicePreset: "bubbly_warm",
+  voiceInstructions: "Warm, encouraging, excited to see clients in the chair.",
+  emojiLevel: "light",
+  includeTipReview: false,
+  includeReschedule: true,
+  signOff: "Faith",
+};
 export default function CommunicationsScreen() {
   const insets = useSafeAreaInsets();
   const admin = useAdmin();
@@ -114,6 +108,7 @@ export default function CommunicationsScreen() {
   const [templates, setTemplates] = useState<Record<TemplateKey, string>>(
     Object.fromEntries(DEFAULT_TEMPLATES.map((t) => [t.key, t.initial])) as Record<TemplateKey, string>,
   );
+  const [voice, setVoice] = useState<VoiceConfig>(DEFAULT_VOICE);
   const [polishingKey, setPolishingKey] = useState<TemplateKey | undefined>();
   const [polishSource, setPolishSource] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -127,6 +122,15 @@ export default function CommunicationsScreen() {
     setTemplates(
       Object.fromEntries(DEFAULT_TEMPLATES.map((t) => [t.key, saved[t.key] || t.initial])) as Record<TemplateKey, string>,
     );
+    const savedVoice = parseJson<Partial<VoiceConfig>>(admin.settings[SETTING.commVoice], {});
+    setVoice({
+      voicePreset: savedVoice.voicePreset ?? DEFAULT_VOICE.voicePreset,
+      voiceInstructions: typeof savedVoice.voiceInstructions === "string" ? savedVoice.voiceInstructions : DEFAULT_VOICE.voiceInstructions,
+      emojiLevel: savedVoice.emojiLevel ?? DEFAULT_VOICE.emojiLevel,
+      includeTipReview: savedVoice.includeTipReview === true,
+      includeReschedule: savedVoice.includeReschedule !== false,
+      signOff: typeof savedVoice.signOff === "string" ? savedVoice.signOff : DEFAULT_VOICE.signOff,
+    });
   }, [admin.loading, admin.failed, admin.settings]);
 
   async function refreshTemplate(t: (typeof DEFAULT_TEMPLATES)[number]) {
@@ -137,16 +141,23 @@ export default function CommunicationsScreen() {
         templateKey: t.key,
         channel: t.channel,
         message: templates[t.key],
-        toneHint: "bubbly, warm, fun, polished customer-service voice",
+        voicePreset: voice.voicePreset,
+        voiceInstructions: voice.voiceInstructions,
+        emojiLevel: voice.emojiLevel,
+        includeTipReview: voice.includeTipReview || t.key === "tipAndReview",
+        includeReschedule: voice.includeReschedule || t.key === "reschedule",
+        signOff: voice.signOff,
       });
       setTemplates((prev) => ({ ...prev, [t.key]: res.polished }));
-      setPolishSource((prev) => ({ ...prev, [t.key]: `Polished via free AI (${res.model || "free route"})` }));
-      toast.show({ message: `${t.label} refreshed with AI`, symbol: "sparkles" });
-    } catch {
-      const fallback = localWarmPolish(templates[t.key], t.key);
-      setTemplates((prev) => ({ ...prev, [t.key]: fallback }));
-      setPolishSource((prev) => ({ ...prev, [t.key]: "Local warm-polish preview (deploy Edge Function for live free AI)" }));
-      toast.show({ message: "Applied warm local polish (AI function pending deploy)", symbol: "sparkles" });
+      setPolishSource((prev) => ({
+        ...prev,
+        [t.key]: `Live AI rewrite via ${res.model || "Workers AI"} · ${new Date().toLocaleTimeString()}`,
+      }));
+      toast.show({ message: `${t.label} rewritten with live AI`, symbol: "sparkles" });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Live AI rewrite failed. Check your connection and try again.";
+      setPolishSource((prev) => ({ ...prev, [t.key]: `Error: ${msg}` }));
+      setProblem(msg);
     } finally {
       setPolishingKey(undefined);
     }
@@ -156,8 +167,11 @@ export default function CommunicationsScreen() {
     setSaving(true);
     setProblem(undefined);
     try {
-      await admin.saveSetting({ [SETTING.templates]: JSON.stringify(templates) });
-      toast.show({ message: "Message templates saved", symbol: "checkmark.circle" });
+      await admin.saveSetting({
+        [SETTING.templates]: JSON.stringify(templates),
+        [SETTING.commVoice]: JSON.stringify(voice),
+      });
+      toast.show({ message: "Templates & AI voice saved", symbol: "checkmark.circle" });
     } catch {
       setProblem("Templates could not be saved. Check your connection and try again.");
     } finally {
@@ -173,7 +187,7 @@ export default function CommunicationsScreen() {
       <ScrollView className="flex-1 bg-background" keyboardShouldPersistTaps="handled" contentContainerStyle={[wide, { paddingHorizontal: 20, paddingTop: 12, paddingBottom: insets.bottom + 32, gap: 20 }]}>
         <Group title="Communications">
           <Text className="text-[14px] leading-[20px] text-muted-foreground">
-            Customize Faith&apos;s client messages in a warm, bubbly voice. Tap Refresh to polish any template while keeping all placeholders intact.
+            Tune Faith&apos;s live AI voice below. Every tap on &quot;Refresh with AI&quot; sends your draft and settings to our live AI endpoint for a fresh, unique rewrite while keeping all placeholders intact.
           </Text>
           <View className="flex-row flex-wrap gap-[6px]">
             {PLACEHOLDERS.map((tok) => (
@@ -183,6 +197,49 @@ export default function CommunicationsScreen() {
             ))}
           </View>
         </Group>
+
+        <Panel className="gap-item py-item">
+          <Text className="font-body-semibold text-[16px] text-card-foreground">Live AI Voice &amp; Presets</Text>
+          <View className="gap-stack">
+            <Text className="text-[12px] font-body-medium text-muted-foreground">Voice style</Text>
+            <Chips label="Voice style" options={VOICE_OPTIONS} value={voice.voicePreset} onChange={(v) => setVoice((prev) => ({ ...prev, voicePreset: v as CommVoicePreset }))} />
+          </View>
+          <Field
+            label="Voice instructions"
+            value={voice.voiceInstructions}
+            onChangeText={(v) => setVoice((prev) => ({ ...prev, voiceInstructions: v }))}
+            multiline
+            className="min-h-[68px]"
+            textAlignVertical="top"
+            placeholder="Describe how Faith sounds to her clients..."
+            maxLength={400}
+          />
+          <View className="gap-stack">
+            <Text className="text-[12px] font-body-medium text-muted-foreground">Emoji level</Text>
+            <Chips label="Emoji level" options={EMOJI_OPTIONS} value={voice.emojiLevel} onChange={(v) => setVoice((prev) => ({ ...prev, emojiLevel: v as CommEmojiLevel }))} />
+          </View>
+          <View className="flex-row items-center justify-between gap-item py-[4px]">
+            <View className="flex-1">
+              <Text className="font-body-medium text-[14px] text-card-foreground">Include Tip &amp; Review link</Text>
+              <Text className="text-[12px] text-muted-foreground">Weaves in &#123;&#123;review_link&#125;&#125; and &#123;&#123;tip_link&#125;&#125;</Text>
+            </View>
+            <Switch value={voice.includeTipReview} onValueChange={(v) => setVoice((prev) => ({ ...prev, includeTipReview: v }))} trackColor={{ true: colors.primary }} />
+          </View>
+          <View className="flex-row items-center justify-between gap-item py-[4px]">
+            <View className="flex-1">
+              <Text className="font-body-medium text-[14px] text-card-foreground">Include Reschedule line</Text>
+              <Text className="text-[12px] text-muted-foreground">Adds a warm option to reply or reschedule</Text>
+            </View>
+            <Switch value={voice.includeReschedule} onValueChange={(v) => setVoice((prev) => ({ ...prev, includeReschedule: v }))} trackColor={{ true: colors.primary }} />
+          </View>
+          <Field
+            label="Custom sign-off name"
+            value={voice.signOff}
+            onChangeText={(v) => setVoice((prev) => ({ ...prev, signOff: v }))}
+            placeholder="e.g. Faith, xoxo Faith, Loc'd In with Faith"
+            maxLength={80}
+          />
+        </Panel>
 
         {DEFAULT_TEMPLATES.map((t) => {
           const isPolishing = polishingKey === t.key;
@@ -196,13 +253,13 @@ export default function CommunicationsScreen() {
                 <View className="flex-row gap-stack">
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={`Refresh ${t.label} with AI polish`}
+                    accessibilityLabel={`Refresh ${t.label} with AI`}
                     disabled={isPolishing}
                     onPress={() => refreshTemplate(t)}
                     className="min-h-[38px] flex-row items-center gap-[6px] rounded-full bg-primary/15 px-item active:opacity-70"
                   >
                     <SymbolIcon {...symbolProps("sparkles")} size={15} tintColor={colors.primary} />
-                    <Text className="font-body-semibold text-[13px] text-primary">{isPolishing ? "Polishing…" : "Refresh"}</Text>
+                    <Text className="font-body-semibold text-[13px] text-primary">{isPolishing ? "Polishing with AI…" : "Refresh with AI"}</Text>
                   </Pressable>
                   <Button
                     variant="ghost"
@@ -233,7 +290,7 @@ export default function CommunicationsScreen() {
 
         <View className="gap-item">
           <Problem>{problem}</Problem>
-          <PillButton label={saving ? "Saving…" : "Save all templates"} disabled={saving} onPress={saveAll} />
+          <PillButton label={saving ? "Saving…" : "Save templates & AI voice"} disabled={saving} onPress={saveAll} />
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

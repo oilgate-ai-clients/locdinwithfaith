@@ -1,4 +1,4 @@
-﻿import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { readApprovedReviews, readSettings, readSiteImages } from "./api";
 import { business as publishedBusiness, type Service } from "./catalog";
@@ -77,6 +77,7 @@ export const SETTING = {
   outcomes: "app_booking_outcomes_json",
   stylistNotes: "app_stylist_notes_json",
   templates: "app_templates_json",
+  commVoice: "app_comm_voice_json",
   locationSchedule: "app_location_schedule_json",
   activeLogo: "active_logo",
   brandLogoKey: "brand_logo_key",

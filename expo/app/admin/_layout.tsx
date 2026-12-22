@@ -1,25 +1,27 @@
-﻿import { LinearGradient } from "expo-linear-gradient";
+import { LinearGradient } from "expo-linear-gradient";
 import { Redirect, router, Stack, usePathname } from "expo-router";
-import { Platform, Pressable, ScrollView, View } from "react-native";
+import { type ComponentRef, useCallback, useRef, useState } from "react";
+import { type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, Platform, Pressable, ScrollView, View } from "react-native";
 
 import { Loading } from "@/components/admin";
 import { PillButton } from "@/components/brand";
+import { SymbolIcon } from "@/components/symbol-icon";
 import { TopBar } from "@/components/top-bar";
 import { Text } from "@/components/ui/Text";
 import { AdminProvider } from "@/lib/admin-context";
 import { useAuth } from "@/lib/auth";
 import { readable, useWideStyle } from "@/lib/layout";
-import { useStudio } from "@/lib/studio-context";
+import { symbolProps } from "@/lib/symbols";
 import { useThemeColors } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
+/** Exact locked Admin horizontal tab order. Decisions lives ONLY in the Account dropdown. */
 const AREAS = [
   { label: "Overview", path: "/admin" },
-  { label: "Decisions", path: "/admin/decisions" },
   { label: "Calendar", path: "/admin/calendar" },
-  { label: "Communications", path: "/admin/communications" },
   { label: "Clients", path: "/admin/clients" },
   { label: "Services", path: "/admin/services" },
+  { label: "Communications", path: "/admin/communications" },
   { label: "Photos", path: "/admin/photos" },
   { label: "Reviews", path: "/admin/reviews" },
   { label: "Analytics", path: "/admin/analytics" },
@@ -29,55 +31,164 @@ const AREAS = [
 function areaOf(pathname: string): string {
   if (pathname.startsWith("/admin/booking")) return "/admin/calendar";
   if (pathname.startsWith("/admin/client")) return "/admin/clients";
-  if (pathname.startsWith("/admin/decisions")) return "/admin/decisions";
+  if (pathname.startsWith("/admin/decisions")) return "";
   return AREAS.find((a) => a.path === pathname)?.path ?? "/admin";
 }
 
-/** Studio admin navigation tabs — clean pink underline, live Decisions badge, zero browser focus outline box. */
+const NO_FOCUS_BOX =
+  Platform.OS === "web" ? ({ outlineStyle: "none", outlineWidth: 0 } as object) : undefined;
+
+/** Studio admin navigation tabs with crisp left/right scroll chevrons and soft edge fades when overflowing. */
 function AreaTabs() {
   const current = areaOf(usePathname());
   const colors = useThemeColors();
   const wide = useWideStyle();
-  const { pendingDecisionsCount } = useStudio();
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+
+  const [containerWidth, setContainerWidth] = useState(0);
+  const [contentWidth, setContentWidth] = useState(0);
+  const [scrollX, setScrollX] = useState(0);
+
+  const overflows = contentWidth > containerWidth + 4 && containerWidth > 0;
+  const canScrollLeft = overflows && scrollX > 4;
+  const canScrollRight = overflows && contentWidth - containerWidth - scrollX > 4;
+
+  const onContainerLayout = useCallback((e: LayoutChangeEvent) => {
+    setContainerWidth(e.nativeEvent.layout.width);
+  }, []);
+
+  const onContentSizeChange = useCallback((w: number) => {
+    setContentWidth(w);
+  }, []);
+
+  const onScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    setScrollX(e.nativeEvent.contentOffset.x);
+  }, []);
+
+  const scrollBy = useCallback(
+    (delta: number) => {
+      const max = Math.max(0, contentWidth - containerWidth);
+      const next = Math.max(0, Math.min(max, scrollX + delta));
+      scrollRef.current?.scrollTo({ x: next, animated: true });
+      setScrollX(next);
+    },
+    [contentWidth, containerWidth, scrollX],
+  );
+
   return (
-    <View className="border-b-[0.5px] border-foreground/10 bg-background">
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="tablist" contentContainerStyle={[wide, { paddingHorizontal: 12, gap: 2 }]}>
+    <View
+      onLayout={onContainerLayout}
+      className="relative border-b-[0.5px] border-foreground/10 bg-background"
+    >
+      <ScrollView
+        ref={scrollRef}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        accessibilityRole="tablist"
+        scrollEventThrottle={16}
+        onScroll={onScroll}
+        onContentSizeChange={onContentSizeChange}
+        contentContainerStyle={[wide, { paddingHorizontal: 12, gap: 2 }]}
+      >
         {AREAS.map((a) => {
           const on = a.path === current;
-          const isDecisions = a.path === "/admin/decisions";
           return (
             <Pressable
               key={a.path}
               accessibilityRole="tab"
               aria-selected={on}
               onPress={() => router.replace(a.path)}
-              style={Platform.OS === "web" ? ({ outlineStyle: "none", outlineWidth: 0 } as object) : undefined}
+              style={NO_FOCUS_BOX}
               className="min-h-[44px] items-center justify-center px-item active:opacity-60"
             >
-              <View className="flex-row items-center gap-[5px]">
-                <Text numberOfLines={1} className={cn("text-[14px] leading-[20px]", on ? "font-body-semibold text-primary" : "font-body-medium text-muted-foreground")}>
-                  {a.label}
-                </Text>
-                {isDecisions && pendingDecisionsCount > 0 ? (
-                  <View
-                    className="rounded-full px-[6px] py-[1px]"
-                    style={{ backgroundColor: on ? colors.primary : `${colors.primary}22` }}
-                  >
-                    <Text
-                      className="font-body-bold text-[10px] leading-[13px]"
-                      style={{ color: on ? colors.primaryForeground : colors.primary }}
-                    >
-                      {pendingDecisionsCount} left
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
+              <Text
+                numberOfLines={1}
+                className={cn(
+                  "text-[14px] leading-[20px]",
+                  on ? "font-body-semibold text-primary" : "font-body-medium text-muted-foreground",
+                )}
+              >
+                {a.label}
+              </Text>
               <View className={cn("mt-[3px] h-[2px] w-full rounded-full", on ? "bg-primary" : "bg-transparent")} />
             </Pressable>
           );
         })}
       </ScrollView>
-      <LinearGradient pointerEvents="none" colors={[`${colors.background}00`, colors.background]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: 24 }} />
+
+      {canScrollLeft ? (
+        <>
+          <LinearGradient
+            pointerEvents="none"
+            colors={[colors.background, `${colors.background}00`]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 46 }}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Scroll tabs left"
+            onPress={() => scrollBy(-220)}
+            style={[
+              NO_FOCUS_BOX,
+              {
+                position: "absolute",
+                left: 6,
+                top: 5,
+                width: 34,
+                height: 34,
+                borderRadius: 17,
+                backgroundColor: colors.card,
+                borderWidth: 1,
+                borderColor: `${colors.foreground}24`,
+                alignItems: "center",
+                justifyContent: "center",
+                ...(Platform.OS === "web" ? { boxShadow: "0 2px 8px rgba(0,0,0,0.12)" } : {}),
+              } as object,
+            ]}
+            className="active:opacity-70"
+          >
+            <SymbolIcon {...symbolProps("chevron.left")} size={17} tintColor={colors.foreground} />
+          </Pressable>
+        </>
+      ) : null}
+
+      {canScrollRight ? (
+        <>
+          <LinearGradient
+            pointerEvents="none"
+            colors={[`${colors.background}00`, colors.background]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: 46 }}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Scroll tabs right"
+            onPress={() => scrollBy(220)}
+            style={[
+              NO_FOCUS_BOX,
+              {
+                position: "absolute",
+                right: 6,
+                top: 5,
+                width: 34,
+                height: 34,
+                borderRadius: 17,
+                backgroundColor: colors.card,
+                borderWidth: 1,
+                borderColor: `${colors.foreground}24`,
+                alignItems: "center",
+                justifyContent: "center",
+                ...(Platform.OS === "web" ? { boxShadow: "0 2px 8px rgba(0,0,0,0.12)" } : {}),
+              } as object,
+            ]}
+            className="active:opacity-70"
+          >
+            <SymbolIcon {...symbolProps("chevron.right")} size={17} tintColor={colors.foreground} />
+          </Pressable>
+        </>
+      ) : null}
     </View>
   );
 }

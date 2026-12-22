@@ -1,4 +1,4 @@
-﻿import { router } from "expo-router";
+import { router } from "expo-router";
 import { SymbolIcon as SymbolView } from "@/components/symbol-icon";
 import { useState } from "react";
 import { Modal, Platform, Pressable, View } from "react-native";
@@ -26,7 +26,7 @@ const NO_FOCUS_BOX =
 
 /**
  * The account circle: 28 by 28. A clean person icon while nobody is signed in, the person's initial on pink
- * once they are — NO square border or focus box around it.
+ * once they are - NO square border or focus box around it.
  */
 function AccountCircle() {
   const insets = useSafeAreaInsets();
@@ -34,7 +34,7 @@ function AccountCircle() {
   const { pendingDecisionsCount } = useStudio();
   const [open, setOpen] = useState(false);
   const signedIn = Boolean(auth.session);
-  const go = (path: "/sign-in" | "/account" | "/admin" | "/admin/decisions") => {
+  const go = (path: "/sign-in" | "/account" | "/admin" | "/admin/settings" | "/admin/decisions") => {
     setOpen(false);
     router.push(path);
   };
@@ -42,9 +42,10 @@ function AccountCircle() {
     ? [
         ...(auth.isAdmin
           ? [
+              { label: "Settings", onPress: () => go("/admin/settings") },
               {
                 label: "Decisions",
-                badge: pendingDecisionsCount > 0 ? `${pendingDecisionsCount} left` : "All done",
+                badge: pendingDecisionsCount > 0 ? `${pendingDecisionsCount} left` : "Ready",
                 onPress: () => go("/admin/decisions"),
               },
               { label: "Studio Admin", onPress: () => go("/admin") },
@@ -112,11 +113,11 @@ function AccountCircle() {
                 {item.badge ? (
                   <View
                     className="rounded-full px-stack py-[2px]"
-                    style={{ backgroundColor: item.badge === "All done" ? "rgba(158,20,87,0.12)" : "#9E1457" }}
+                    style={{ backgroundColor: item.badge === "Ready" ? "rgba(158,20,87,0.12)" : "#9E1457" }}
                   >
                     <Text
                       className="font-body-bold text-[11px] leading-[14px]"
-                      style={{ color: item.badge === "All done" ? "#9E1457" : "#FFFFFF" }}
+                      style={{ color: item.badge === "Ready" ? "#9E1457" : "#FFFFFF" }}
                     >
                       {item.badge}
                     </Text>

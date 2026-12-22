@@ -315,23 +315,74 @@ export async function deleteSiteImage(slot: string): Promise<void> {
   check(await db().from("site_images").delete().eq("slot", slot));
 }
 
-export interface PolishMessageResult {
-  polished: string;
-  source: "ai" | "local_fallback";
-  model?: string;
-}
+export type CommVoicePreset = "bubbly_warm" | "luxury_chic" | "friendly_direct" | "custom";
+export type CommEmojiLevel = "none" | "light" | "fun";
 
-/** Calls Faith's portable FREE-tier `polish-client-message` Edge Function (admin-only). */
-export async function polishClientMessage(input: {
+export interface PolishMessageInput {
   templateKey: string;
   channel: "email" | "sms";
   message: string;
+  voicePreset?: CommVoicePreset;
+  voiceInstructions?: string;
+  emojiLevel?: CommEmojiLevel;
+  includeTipReview?: boolean;
+  includeReschedule?: boolean;
+  signOff?: string;
+  variationSeed?: string | number;
   toneHint?: string;
-}): Promise<PolishMessageResult> {
-  const { data, error } = await db().functions.invoke("polish-client-message", { body: input });
-  if (error || !data || typeof (data as { polished?: unknown }).polished !== "string") {
-    throw new Error(error?.message || "polish_unavailable");
+}
+
+export interface PolishMessageResult {
+  polished: string;
+  source: "cloudflare_workers_ai" | "ai";
+  model?: string;
+  preservedPlaceholders?: number;
+}
+
+/**
+ * Calls Faith's REAL live AI rewrite endpoint (/api/polish-message on Cloudflare Pages Functions + Workers AI).
+ * Never falls back to fake hardcoded strings.
+ */
+export async function polishClientMessage(input: PolishMessageInput): Promise<PolishMessageResult> {
+  const { data: sessionData } = await db().auth.getSession();
+  const token = sessionData.session?.access_token;
+  if (!token) {
+    throw new Error("Please sign in as a studio admin to use live AI polish.");
   }
-  const res = data as { polished: string; model?: string; source?: string };
-  return { polished: res.polished, source: "ai", model: res.model };
+
+  const endpoint =
+    typeof (globalThis as { location?: { origin?: string } }).location?.origin === "string"
+      ? `${(globalThis as { location?: { origin?: string } }).location!.origin}/api/polish-message`
+      : "https://locdinwithfaith.oilgateai.com/api/polish-message";
+
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      ...input,
+      variationSeed: input.variationSeed ?? `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    }),
+  });
+
+  const data = (await response.json().catch(() => ({}))) as {
+    polished?: string;
+    model?: string;
+    source?: string;
+    error?: string;
+    preservedPlaceholders?: number;
+  };
+
+  if (!response.ok || typeof data.polished !== "string" || !data.polished.trim()) {
+    throw new Error(data.error || `Live AI endpoint returned HTTP ${response.status}`);
+  }
+
+  return {
+    polished: data.polished,
+    source: data.source === "cloudflare_workers_ai" ? "cloudflare_workers_ai" : "ai",
+    model: data.model,
+    preservedPlaceholders: data.preservedPlaceholders,
+  };
 }

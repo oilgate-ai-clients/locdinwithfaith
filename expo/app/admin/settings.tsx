@@ -38,7 +38,8 @@ const BUSINESS_FIELDS: { key: keyof Business; label: string }[] = [
   { key: "personalInstagram", label: "Personal Instagram" },
 ];
 
-const HOUR_SLOTS = Array.from({ length: 32 }, (_, i) => 480 + i * 30).filter((m) => m <= 1425);
+/** Full 24-hour day (12:00 AM to 11:45 PM, zero 8:00 AM floor). */
+const HOUR_SLOTS = [...Array.from({ length: 48 }, (_, i) => i * 30), 1425];
 
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
@@ -112,7 +113,7 @@ export default function SettingsScreen() {
           <View className="flex-row flex-wrap gap-stack">
             <Button variant="tinted" onPress={() => router.replace("/admin/calendar")}>Location Schedule (Calendar)</Button>
             <Button variant="tinted" onPress={() => router.replace("/admin/communications")}>Message Templates (Communications)</Button>
-            <Button variant="tinted" onPress={() => router.push("/admin/decisions")}>Logo & Decisions</Button>
+            <Button variant="tinted" onPress={() => router.push("/admin/decisions")}>Launch Decisions</Button>
           </View>
         </Panel>
 

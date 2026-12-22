@@ -32,7 +32,8 @@ const LENGTHS = [
 
 const WEEKDAY_HEADERS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-const HOUR_SLOTS = Array.from({ length: 32 }, (_, i) => 480 + i * 30).filter((m) => m <= 1425);
+/** Full 24-hour day (12:00 AM to 11:45 PM, zero 8:00 AM floor). */
+const HOUR_SLOTS = [...Array.from({ length: 48 }, (_, i) => i * 30), 1425];
 
 function keyFromYMD(year: number, month: number, day: number): string {
   return `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
@@ -79,7 +80,7 @@ export default function CalendarScreen() {
   const [editingHours, setEditingHours] = useState(false);
   const selectedWeekday = new Date(`${day}T12:00:00Z`).getUTCDay();
   const [dayOpen, setDayOpen] = useState(true);
-  const [openMin, setOpenMin] = useState(480);
+  const [openMin, setOpenMin] = useState(0);
   const [closeMin, setCloseMin] = useState(1410);
   const [savingHours, setSavingHours] = useState(false);
 
@@ -95,7 +96,7 @@ export default function CalendarScreen() {
   useEffect(() => {
     const h = studio.week[selectedWeekday];
     setDayOpen(Boolean(h));
-    setOpenMin(h?.open ?? 480);
+    setOpenMin(h?.open ?? 0);
     setCloseMin(h?.close ?? 1410);
   }, [selectedWeekday, studio.week]);
 

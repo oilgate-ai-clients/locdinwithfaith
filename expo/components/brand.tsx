@@ -135,8 +135,8 @@ export const contact = {
 /** Location and Hours, side by side, respecting public visibility settings. */
 export function VisitBlock({ children }: { children?: ReactNode }) {
   const colors = useThemeColors();
-  const { business, hoursLines, visibility, decisions } = useStudio();
-  const privateArea = decisions.address.mode === "private_area";
+  const { business, hoursLines, visibility } = useStudio();
+  const privateArea = !visibility.showAddress;
   const map = () => openLink(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${business.street} ${business.city}`)}`);
   const igs = [
     visibility.showBusinessInstagram && business.instagram ? { handle: business.instagram, open: () => openLink(`https://www.instagram.com/${business.instagram}/`) } : null,
