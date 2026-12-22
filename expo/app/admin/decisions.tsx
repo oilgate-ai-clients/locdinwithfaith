@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Chips, Field, LoadFailed, Loading, Problem } from "@/components/admin";
 import { LOGO_CHOICES, LogoMark, PillButton } from "@/components/brand";
+import { CardLogoChooser } from "@/components/card-chooser";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { Text } from "@/components/ui/Text";
 import { useToast } from "@/components/ui/Toast";
@@ -177,6 +178,9 @@ export default function DecisionsScreen() {
           }}
         />
       </View>
+
+      {/* Options only: every card and logo stays undecided; shortlist is device-local and never saved to the studio. */}
+      <CardLogoChooser />
 
       <View className="gap-item rounded-card border-hairline border-foreground/15 bg-card p-inset">
         <View className="gap-[2px]">
