@@ -1,4 +1,5 @@
 import { router } from "expo-router";
+import { useRef } from "react";
 import { FlatList, View } from "react-native";
 
 import { PillButton, ScreenTitle, useTabBottomPadding } from "@/components/brand";
@@ -9,6 +10,7 @@ import type { Service } from "@/lib/catalog";
 import { useIsDesktop, useWideStyle } from "@/lib/layout";
 import { addOnDetail, money } from "@/lib/pricing";
 import { useStudio } from "@/lib/studio-context";
+import { useTopOnTabPress } from "@/lib/tab-top";
 
 function bookLabel(service: Service) {
   if (service.key === "treatment") return "Book a Treatment";
@@ -29,7 +31,7 @@ export function relationNote(service: Service, all: Service[]): string | undefin
     return `One visit with everything listed. For comparison, ${retwist.name} on its own is ${retwist.price}${wash ? ` and Wash is a +${money(wash.price)} add-on there` : ""}.`;
   }
   if (service.key === "treatment") {
-    return "Book a treatment on its own online. Want one with a loc service? Add it in your booking notes and Faith confirms the price and time before anything is charged.";
+    return "Book a treatment on its own online. Want one with a loc service? Ask for it in your booking notes. That is a request only: it is not in your quoted price, time or reserved slot until Faith confirms it.";
   }
   return undefined;
 }
@@ -80,6 +82,8 @@ export default function ServicesScreen() {
   const wide = useWideStyle();
   const cols = useIsDesktop() ? 2 : 1;
   const { services, menu, rules } = useStudio();
+  const list = useRef<FlatList<Service>>(null);
+  useTopOnTabPress(() => list.current?.scrollToOffset({ offset: 0, animated: false }));
   // Mobile Visit is a visit-mode add-on, never a standalone service card.
   const bookable = services.filter((s) => s.key !== "mobile");
   const mobileOffered = menu.find((m) => m.key === "mobile")?.active !== false;
@@ -88,6 +92,7 @@ export default function ServicesScreen() {
     <View className="flex-1 bg-background">
       <TopBar />
       <FlatList
+        ref={list}
         key={cols}
         numColumns={cols}
         className="flex-1 bg-background"

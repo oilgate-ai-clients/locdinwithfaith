@@ -1,6 +1,6 @@
 import { LinearGradient } from "expo-linear-gradient";
 import { Redirect, router, Stack, usePathname } from "expo-router";
-import { type ComponentRef, useCallback, useRef, useState } from "react";
+import { type ComponentRef, useCallback, useEffect, useRef, useState } from "react";
 import { type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, Platform, Pressable, ScrollView, View } from "react-native";
 
 import { Loading } from "@/components/admin";
@@ -11,6 +11,7 @@ import { Text } from "@/components/ui/Text";
 import { AdminProvider } from "@/lib/admin-context";
 import { useAuth } from "@/lib/auth";
 import { readable, useWideStyle } from "@/lib/layout";
+import { revealOffset } from "@/lib/reveal";
 import { symbolProps } from "@/lib/symbols";
 import { useThemeColors } from "@/lib/theme";
 import { cn } from "@/lib/utils";
@@ -61,6 +62,24 @@ function AreaTabs() {
     setContentWidth(w);
   }, []);
 
+  // Bring the active tab into view when a route is opened (e.g. Settings from the profile menu), once per route, with
+  // the smallest horizontal scroll and no vertical movement or focus change. Manual scrolling afterwards is left alone.
+  const tabLayouts = useRef<Record<string, { x: number; width: number }>>({});
+  const [layoutTick, setLayoutTick] = useState(0);
+  const revealedFor = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (revealedFor.current === current) return;
+    if (!tabLayouts.current[current] || !containerWidth) return;
+    // On web the content container can report the viewport width while the tabs overflow it, so the real scrollable
+    // width is taken from the tabs' own measured extents as well.
+    const tabsEnd = Math.max(0, ...Object.values(tabLayouts.current).map((l) => l.x + l.width)) + 12;
+    const next = revealOffset(tabLayouts.current[current], scrollX, containerWidth, Math.max(contentWidth, tabsEnd));
+    revealedFor.current = current;
+    if (next === undefined) return;
+    scrollRef.current?.scrollTo({ x: next, animated: false });
+    setScrollX(next);
+  }, [current, containerWidth, contentWidth, layoutTick, scrollX]);
+
   const onScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
     setScrollX(e.nativeEvent.contentOffset.x);
   }, []);
@@ -97,6 +116,10 @@ function AreaTabs() {
               key={a.path}
               accessibilityRole="tab"
               aria-selected={on}
+              onLayout={(e) => {
+                tabLayouts.current[a.path] = { x: e.nativeEvent.layout.x, width: e.nativeEvent.layout.width };
+                setLayoutTick((t) => t + 1);
+              }}
               onPress={() => router.replace(a.path)}
               style={NO_FOCUS_BOX}
               className="min-h-[44px] items-center justify-center px-item active:opacity-60"

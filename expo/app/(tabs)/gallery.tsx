@@ -1,7 +1,7 @@
 import { Image } from "expo-image";
 import { router } from "expo-router";
 import { SymbolIcon as SymbolView } from "@/components/symbol-icon";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { FlatList, Modal, Pressable, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -13,6 +13,7 @@ import { useColumns, useWideStyle } from "@/lib/layout";
 import { gallery, type GalleryItem } from "@/lib/photos";
 import { symbolProps } from "@/lib/symbols";
 import { useStudio } from "@/lib/studio-context";
+import { useTopOnTabPress } from "@/lib/tab-top";
 import { night, useThemeColors } from "@/lib/theme";
 
 export default function GalleryScreen() {
@@ -23,6 +24,8 @@ export default function GalleryScreen() {
   const wide = useWideStyle();
   const { columns, width } = useColumns(150);
   const [open, setOpen] = useState<GalleryItem | undefined>();
+  const list = useRef<FlatList<GalleryItem>>(null);
+  useTopOnTabPress(() => list.current?.scrollToOffset({ offset: 0, animated: false }));
   const close = () => setOpen(undefined);
   const studio = useStudio();
   // Faith's uploaded portfolio leads, featured photos first; her bundled photographs follow.
@@ -47,6 +50,7 @@ export default function GalleryScreen() {
     <View className="flex-1 bg-background">
       <TopBar />
       <FlatList
+        ref={list}
         key={columns}
         numColumns={columns}
         contentInsetAdjustmentBehavior="automatic"

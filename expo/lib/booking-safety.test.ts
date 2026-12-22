@@ -291,3 +291,17 @@ test("Server tip & review gate: Faith's saved outcome wins, then status; a past 
   expect(completedVisit({ id: "x", status: "completed" }, JSON.stringify({ x: { outcome: "no_show" } }))).toBe(false);
   expect(completedVisit({ id: "x", status: "confirmed" }, "not json")).toBe(false);
 });
+
+// ---------- Admin tab strip: reveal the active tab ----------
+
+import { revealOffset } from "./reveal";
+
+test("Admin tab strip scrolls minimally to reveal a far-edge active tab, and leaves a visible tab alone", () => {
+  // 390px viewport, 900px of tabs; Settings sits at the far right.
+  expect(revealOffset({ x: 800, width: 80 }, 0, 390, 900)).toBe(510); // clamped to the end
+  expect(revealOffset({ x: 400, width: 90 }, 0, 390, 900)).toBe(144); // just enough to show it plus the chevron edge
+  expect(revealOffset({ x: 100, width: 80 }, 0, 390, 900)).toBeUndefined(); // already visible: manual scroll kept
+  expect(revealOffset({ x: 12, width: 80 }, 400, 390, 900)).toBe(0); // first tab after scrolling right
+  expect(revealOffset(undefined, 0, 390, 900)).toBeUndefined();
+  expect(revealOffset({ x: 800, width: 80 }, 0, 1440, 900)).toBeUndefined(); // no overflow on desktop
+});

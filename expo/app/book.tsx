@@ -528,7 +528,7 @@ export default function BookScreen() {
           </View>
           {q?.service.key === "treatment" ? (
             <Text className="text-[13px] leading-[18px] text-muted-foreground">
-              Online, a treatment books on its own. To pair one with a loc service, book the loc service and add the treatment in your notes; Faith confirms the price and time before anything is charged.
+              Online, a treatment books on its own. Want one with a loc service? Book the loc service and ask for the treatment in your notes. That is a request only: it is not in your quoted price, time or reserved slot until Faith confirms it.
             </Text>
           ) : null}
           {q?.service.choices ? (
@@ -627,6 +627,11 @@ export default function BookScreen() {
                 }}
               />
               <View className="gap-item px-margin">
+                {day ? (
+                  <Text nativeID="book-selected-date" accessibilityRole="header" accessibilityLiveRegion="polite" className="font-body-semibold text-[15px] text-foreground">
+                    Times for {day.weekday}, {day.month} {day.day}
+                  </Text>
+                ) : null}
                 {day ? (
                   groups.map((g) => (
                     <View key={g.part} className="gap-stack">

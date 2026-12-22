@@ -2,8 +2,8 @@ import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useState } from "react";
-import { FlatList, Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import { useRef, useState } from "react";
+import { FlatList, Platform, Pressable, ScrollView, type ScrollViewInstance, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { PillButton, SectionTitle, StarRow, useTabBottomPadding } from "@/components/brand";
@@ -15,6 +15,7 @@ import type { Service } from "@/lib/catalog";
 import { useWideStyle } from "@/lib/layout";
 import { photos, servicePhoto } from "@/lib/photos";
 import { useStudio } from "@/lib/studio-context";
+import { useTopOnTabPress } from "@/lib/tab-top";
 import { night } from "@/lib/theme";
 
 function displayAuthor(name: string): string {
@@ -62,6 +63,8 @@ export default function FaithScreen() {
   const heroHeight = Math.max(480, Math.round(height * 0.66));
   // The top bar floats over the photograph, and takes the ground once the photograph has scrolled away.
   const [pastHero, setPastHero] = useState(false);
+  const homeScroll = useRef<ScrollViewInstance>(null);
+  useTopOnTabPress(() => homeScroll.current?.scrollTo({ y: 0, animated: false }));
   const barEnd = heroHeight - insets.top - TOP_BAR_HEIGHT;
   // This tab runs its photograph under the status bar, so on the phones it clears the tab bar itself.
   const clearance = useTabBottomPadding();
@@ -71,6 +74,7 @@ export default function FaithScreen() {
     <View className="flex-1 bg-background">
       <TopBar floating onNight={!pastHero} />
       <ScrollView
+        ref={homeScroll}
         className="flex-1 bg-background"
         contentInsetAdjustmentBehavior="never"
         scrollEventThrottle={16}
