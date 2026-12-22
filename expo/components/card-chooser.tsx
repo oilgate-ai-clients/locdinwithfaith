@@ -532,7 +532,7 @@ export function CardLogoChooser() {
             {...spaceKey(() => setOnlyShortlisted((v) => !v))}
             style={{ minHeight: 44, borderRadius: 999, borderWidth: 1, borderColor: onlyShortlisted ? colors.primary : `${colors.foreground}33`, backgroundColor: onlyShortlisted ? colors.primary : "transparent", paddingHorizontal: 14, justifyContent: "center" }}
           >
-            <Text className="font-body-semibold text-[13px]" style={{ color: onlyShortlisted ? colors.primaryForeground : colors.foreground }}>Shortlisted only</Text>
+            <Text className="font-body-semibold text-[13px]" style={{ color: onlyShortlisted ? colors.primaryForeground : colors.foreground }}>Shortlisted Only</Text>
           </Pressable>
           <Pressable
             accessibilityRole="button"
@@ -541,13 +541,13 @@ export function CardLogoChooser() {
             onPress={() => update(EMPTY_SHORTLIST)}
             style={{ minHeight: 44, borderRadius: 999, borderWidth: 1, borderColor: `${colors.foreground}33`, paddingHorizontal: 14, justifyContent: "center", opacity: listed === 0 ? 0.45 : 1 }}
           >
-            <Text className="font-body-semibold text-[13px] text-foreground">Clear shortlist</Text>
+            <Text className="font-body-semibold text-[13px] text-foreground">Clear Shortlist</Text>
           </Pressable>
         </View>
       </View>
 
       <View className="gap-stack">
-        <Text accessibilityRole="header" className="font-body-semibold text-[15px] text-card-foreground">Optional minimalist logos</Text>
+        <Text accessibilityRole="header" className="font-body-semibold text-[15px] text-card-foreground">Optional Minimalist Logos</Text>
         <Text className="text-[13px] leading-[18px] text-muted-foreground">Tap a logo to preview it on every card below. Previewing is not choosing.</Text>
         <View accessibilityRole="radiogroup" accessibilityLabel="Preview a logo on the cards" className="flex-row flex-wrap gap-stack">
           {MINI_LOGOS.map((l) => {
@@ -565,7 +565,7 @@ export function CardLogoChooser() {
                   style={{ minHeight: 64, alignItems: "center", justifyContent: "center", gap: 6, borderRadius: 10, backgroundColor: "#FBF8F4" }}
                 >
                   {l.id === "none" ? (
-                    <Text className="font-body-medium text-[12px]" style={{ color: "#6F645E" }}>Type only</Text>
+                    <Text className="font-body-medium text-[12px]" style={{ color: "#6F645E" }}>Type Only</Text>
                   ) : (
                     <MiniLogo id={l.id} color="#9E1457" size={24} />
                   )}
@@ -579,7 +579,7 @@ export function CardLogoChooser() {
       </View>
 
       <View className="gap-stack">
-        <Text accessibilityRole="header" className="font-body-semibold text-[15px] text-card-foreground">Card designs</Text>
+        <Text accessibilityRole="header" className="font-body-semibold text-[15px] text-card-foreground">Card Designs</Text>
         <Chips label="Filter card styles" options={CARD_FAMILIES.map((f) => ({ label: f, value: f }))} value={family} onChange={(v) => setFamily(v as CardFamilyFilter)} />
       </View>
 

@@ -328,7 +328,7 @@ export default function AccountScreen() {
 
         <PillButton
           quiet
-          label="Sign out"
+          label="Sign Out"
           onPress={() => {
             auth.signOut().catch(() => undefined);
             router.dismissTo("/");

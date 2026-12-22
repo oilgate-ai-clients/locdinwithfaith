@@ -38,30 +38,36 @@ function AccountCircle() {
     setOpen(false);
     router.push(path);
   };
-  const items: { label: string; badge?: string; onPress: () => void }[] = signedIn
+  // Launch Decisions sits on its own, directly below Sign Out and apart from Settings (owner order, 2026-12-21).
+  const items: { label: string; badge?: string; separated?: boolean; onPress: () => void }[] = signedIn
     ? [
         ...(auth.isAdmin
           ? [
               { label: "Settings", onPress: () => go("/admin/settings") },
-              {
-                label: "Decisions",
-                badge: pendingDecisionsCount > 0 ? `${pendingDecisionsCount} left` : "Ready",
-                onPress: () => go("/admin/decisions"),
-              },
               { label: "Studio Admin", onPress: () => go("/admin") },
             ]
           : []),
         { label: "My Locs & Bookings", onPress: () => go("/account") },
         {
-          label: "Sign out",
+          label: "Sign Out",
           onPress: () => {
             setOpen(false);
             auth.signOut().catch(() => undefined);
             router.dismissTo("/");
           },
         },
+        ...(auth.isAdmin
+          ? [
+              {
+                label: "Decisions",
+                badge: pendingDecisionsCount > 0 ? `${pendingDecisionsCount} left` : "Ready",
+                separated: true,
+                onPress: () => go("/admin/decisions"),
+              },
+            ]
+          : []),
       ]
-    : [{ label: "Sign in", onPress: () => go("/sign-in") }];
+    : [{ label: "Sign In", onPress: () => go("/sign-in") }];
 
   return (
     <>
@@ -106,7 +112,7 @@ function AccountCircle() {
                 key={item.label}
                 accessibilityRole="menuitem"
                 onPress={item.onPress}
-                style={NO_FOCUS_BOX}
+                style={item.separated ? [NO_FOCUS_BOX, { marginTop: 4, borderTopWidth: 1, borderTopColor: "rgba(128,128,128,0.25)" }] : NO_FOCUS_BOX}
                 className="min-h-[44px] flex-row items-center justify-between gap-item active:opacity-60"
               >
                 <Text className="font-body-medium text-base text-primary">{item.label}</Text>

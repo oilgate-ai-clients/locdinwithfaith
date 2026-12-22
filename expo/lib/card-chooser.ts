@@ -102,15 +102,15 @@ export const CARD_DESIGNS: CardDesign[] = [
 export type MiniLogoId = "none" | "sparkle" | "heart" | "bow" | "loc" | "f-ring" | "diamond" | "crown" | "beads";
 
 export const MINI_LOGOS: { id: MiniLogoId; name: string }[] = [
-  { id: "none", name: "No logo" },
+  { id: "none", name: "No Logo" },
   { id: "sparkle", name: "Sparkle" },
   { id: "heart", name: "Heart" },
   { id: "bow", name: "Bow" },
-  { id: "loc", name: "Loc strands" },
-  { id: "f-ring", name: "F ring" },
+  { id: "loc", name: "Loc Strands" },
+  { id: "f-ring", name: "F Ring" },
   { id: "diamond", name: "Diamond" },
   { id: "crown", name: "Crown" },
-  { id: "beads", name: "Loc beads" },
+  { id: "beads", name: "Loc Beads" },
 ];
 
 export interface CardShortlist {
