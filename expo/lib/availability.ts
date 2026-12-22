@@ -40,6 +40,16 @@ export function bookingDays(now: number, windowDays: number = bookingRules.windo
   return Array.from({ length: windowDays + 1 }, (_, i) => new Date(first + i * DAY_MS).toISOString().slice(0, 10));
 }
 
+/**
+ * The start time that stays selected after the service length or the offered times change. A time the new length no
+ * longer offers is dropped (the caller stores the result, so a later shorter choice can't bring it back). A time that
+ * is still offered is kept. With no known length yet (a tier still to pick) the selection is left as it is.
+ */
+export function reconcileSlot(selected: number | undefined, durationMinutes: number, offered: number[]): number | undefined {
+  if (selected === undefined || durationMinutes <= 0) return selected;
+  return offered.includes(selected) ? selected : undefined;
+}
+
 /** Start times 30 minutes apart for services under 3 hours, hourly from 3 hours up. */
 export function slotStep(durationMinutes: number): number {
   return durationMinutes < 180 ? 30 : 60;

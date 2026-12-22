@@ -25,7 +25,7 @@ import { Input } from "@/components/ui/Input";
 import { Text } from "@/components/ui/Text";
 import { createBooking, plainError, readBusy, readMyProfile, sendBookingNotification, startBookingCheckout } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { appointmentLabel, bookingDays, type Busy, dayParts, partOfDay, phoenixInstant, slotsForDay, timeLabel } from "@/lib/availability";
+import { appointmentLabel, bookingDays, type Busy, dayParts, partOfDay, phoenixInstant, reconcileSlot, slotsForDay, timeLabel } from "@/lib/availability";
 import { bookingNote, serviceLine } from "@/lib/bookings";
 import { findService } from "@/lib/catalog";
 import { tick } from "@/lib/haptics";
@@ -127,9 +127,10 @@ export default function BookScreen() {
   const offsets = useRef<number[]>([0, 0, 0, 0]);
   const [step, setStep] = useState(0);
 
-  // Only a deliberately labeled mobile shortcut opens on Mobile. A gallery photo never chooses the location.
+  // A generic "Book" entry chooses nothing for the customer. Only a deliberately labeled shortcut (e.g. "Book a mobile
+  // visit") opens on a location; a gallery photo or "Book with Faith" leaves Studio/Mobile for the customer to pick.
   const [location, setLocation] = useState<Location | undefined>(
-    params.location === "mobile" ? "mobile" : params.location === "studio" ? "studio" : params.from === "gallery" ? undefined : "studio",
+    params.location === "mobile" ? "mobile" : params.location === "studio" ? "studio" : undefined,
   );
   const [address, setAddress] = useState("");
   const [estimate, setEstimate] = useState<DriveEstimate>({ status: "idle" });
@@ -138,7 +139,10 @@ export default function BookScreen() {
   const emailRef = useRef<TextInputInstance>(null);
   const phoneRef = useRef<TextInputInstance>(null);
 
-  const [serviceKey, setServiceKey] = useState<string>(findService(params.service, bookable)?.key ?? bookable[0]?.key ?? "retwist");
+  // Only an explicit service link (a menu card, "Book a Retwist", a tagged photo, a rebook) preselects a service. A
+  // generic entry never silently picks the first service on the menu.
+  const [serviceKey, setServiceKey] = useState<string | undefined>(findService(params.service, bookable)?.key);
+  const servicePicked = useRef(false);
   const [choiceKey, setChoiceKey] = useState<string | undefined>();
   const [addOnKeys, setAddOnKeys] = useState<string[]>([]);
 
@@ -197,10 +201,26 @@ export default function BookScreen() {
     };
   }, [userId, auth.email]);
 
-  // Keep selected service valid if the saved menu updates after mount.
+  // Keep the selected service valid if the saved menu updates after mount. A service that is no longer offered is
+  // cleared (never swapped for another one); an explicit link to a service that only appears once the saved menu loads
+  // is honored then, unless the customer has already picked something themselves.
   useEffect(() => {
-    if (bookable.length && !findService(serviceKey, bookable)) setServiceKey(bookable[0].key);
-  }, [bookable, serviceKey]);
+    if (serviceKey && !findService(serviceKey, bookable)) {
+      setServiceKey(undefined);
+      setChoiceKey(undefined);
+      setAddOnKeys([]);
+      return;
+    }
+    if (!serviceKey && !servicePicked.current && params.service) {
+      const linked = findService(params.service, bookable);
+      if (linked) setServiceKey(linked.key);
+    }
+  }, [bookable, serviceKey, params.service]);
+
+  // A mobile shortcut never leaves Mobile selected when Faith isn't offering mobile visits.
+  useEffect(() => {
+    if (location === "mobile" && !mobileOffered) setLocation(undefined);
+  }, [location, mobileOffered]);
 
   const publicStudio = locationSchedule.studioAddress || `${business.street}, ${business.city}`;
   const plan = travelPlan(locationSchedule, dayKey, publicStudio);
@@ -219,6 +239,15 @@ export default function BookScreen() {
   );
   const day = days.find((d) => d.key === dayKey);
   const slotOpen = day && slot !== undefined && day.slots.includes(slot);
+  // A start time the current selection no longer allows (longer service, coarser cadence, newly busy) is cleared for
+  // good, so a later, shorter choice can never bring it back selected. A time that still fits is kept. While the length
+  // is unknown (a tier not picked yet) there is nothing to check against, so the time is left alone until it is known.
+  const slotInvalid = Boolean(day && slot !== undefined && reconcileSlot(slot, minutes, day.slots) === undefined);
+  useEffect(() => {
+    if (!slotInvalid) return;
+    setSlot(undefined);
+    if (sent === "no") setReviewing(false);
+  }, [slotInvalid, sent]);
   const groups = (["Morning", "Afternoon", "Evening"] as const)
     .map((part) => ({ part, slots: day?.slots.filter((s) => partOfDay(s) === part) ?? [] }))
     .filter((g) => g.slots.length);
@@ -252,6 +281,7 @@ export default function BookScreen() {
 
   const problems = {
     location: !location ? "Choose a studio visit or a mobile visit." : undefined,
+    service: !q ? "Choose a service." : undefined,
     address: location === "mobile" && address.trim().length < 6 ? "Enter the street address Faith is coming to." : undefined,
     choice: q?.needsChoice ? "Pick one to see your price and times." : undefined,
     time: !slotOpen ? "Pick a day and a start time." : undefined,
@@ -288,6 +318,7 @@ export default function BookScreen() {
   }
 
   function pickService(key: string) {
+    servicePicked.current = true;
     if (key === serviceKey) return;
     setServiceKey(key);
     setChoiceKey(undefined);
@@ -330,7 +361,7 @@ export default function BookScreen() {
     setChecked(true);
     setNow(Date.now());
     if (problems.location || problems.address) return goTo(0);
-    if (problems.choice) return goTo(1);
+    if (problems.service || problems.choice) return goTo(1);
     if (problems.time) return goTo(2);
     if (problems.name || problems.email || problems.phone) return focusFirstInvalid();
     setReviewing(true);
@@ -339,7 +370,7 @@ export default function BookScreen() {
 
   async function submit() {
     // Never save a request whose checkout the server refuses: no booking row, no checkout call, no notification.
-    if (!q || !day || slot === undefined || sent === "sending" || checkoutBlocked) return;
+    if (!q || !day || slot === undefined || !slotOpen || sent === "sending" || checkoutBlocked) return;
     if (!auth.available) return setSent("previewed");
     setSent("sending");
     setSendProblem(undefined);
@@ -538,6 +569,7 @@ export default function BookScreen() {
               />
             ))}
           </View>
+          <Problem>{show(problems.service)}</Problem>
           {q?.service.key === "treatment" ? (
             <Text className="text-[13px] leading-[18px] text-muted-foreground">
               Online, a treatment books on its own. Want one with a loc service? Book the loc service and ask for the treatment in your notes. That is a request only: it is not in your quoted price, time or reserved slot until Faith confirms it.

@@ -166,7 +166,9 @@ export default function AccountScreen() {
     const match = studio.services.find((s) => s.name === svcName);
     router.push({
       pathname: "/book",
-      params: /mobile address:/i.test(booking.notes) ? { location: "mobile", ...(match ? { service: match.key } : {}) } : match ? { service: match.key } : {},
+      // Rebooking repeats the past visit's own location (and service, when it is still on the menu); /book no longer
+      // assumes Studio for a link that doesn't say so.
+      params: { location: /mobile address:/i.test(booking.notes) ? "mobile" : "studio", ...(match ? { service: match.key } : {}) },
     });
   }
 

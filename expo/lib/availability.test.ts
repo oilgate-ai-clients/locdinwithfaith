@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { phoenixDayKey, phoenixInstant, slotsForDay, timeLabel } from "./availability";
+import { phoenixDayKey, phoenixInstant, reconcileSlot, slotsForDay, timeLabel } from "./availability";
 
 // Monday 14 Dec 2026, 06:00 in Phoenix.
 const now = phoenixInstant("2026-12-14", 360);
@@ -46,4 +46,30 @@ test("A start time that overlaps a booked interval is not offered", () => {
   expect(slots).not.toContain("8:30 AM");
   expect(slots).not.toContain("11:30 AM");
   expect(slots).toContain("12:00 PM");
+});
+
+test("8:30 picked at 2 hr 45, made unavailable at 3 hr, stays cleared when All 3 (2 hr 15) is chosen; cadence unchanged", () => {
+  const wed = "2026-12-16";
+  const at = (minutes: number) => slotsForDay(wed, minutes, now);
+  const eightThirty = 510;
+  // Cadence itself is unchanged: 30-minute starts under 3 hours, hourly from 3 hours.
+  expect(at(165).includes(eightThirty)).toBe(true);
+  expect(at(180).includes(eightThirty)).toBe(false);
+  expect(at(135).includes(eightThirty)).toBe(true);
+
+  let selected = reconcileSlot(eightThirty, 165, at(165));
+  expect(selected).toBe(eightThirty); // still valid at 2 hr 45: kept
+  selected = reconcileSlot(selected, 180, at(180));
+  expect(selected).toBe(undefined); // invalid at 3 hr: cleared
+  selected = reconcileSlot(selected, 135, at(135));
+  expect(selected).toBe(undefined); // shorter All 3 offers 8:30 again, but never re-selects it
+});
+
+test("A start time that still fits is retained, and an unknown length leaves the selection alone", () => {
+  const wed = "2026-12-16";
+  // 9:00 AM fits both the 30-minute and the hourly cadence.
+  expect(reconcileSlot(540, 180, slotsForDay(wed, 180, now))).toBe(540);
+  expect(reconcileSlot(540, 135, slotsForDay(wed, 135, now))).toBe(540);
+  expect(reconcileSlot(510, 0, [])).toBe(510);
+  expect(reconcileSlot(undefined, 135, slotsForDay(wed, 135, now))).toBe(undefined);
 });
