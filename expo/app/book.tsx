@@ -30,7 +30,7 @@ import { bookingNote, serviceLine } from "@/lib/bookings";
 import { findService } from "@/lib/catalog";
 import { tick } from "@/lib/haptics";
 import { readable } from "@/lib/layout";
-import { addOnDetail, bundleSuggestion, durationLabel, lineLabel, money, quote, rangeLabel, toggleAddOn, totalLabel, travelFee, type Location } from "@/lib/pricing";
+import { addOnDetail, bundleSuggestion, checkoutRoutes, durationLabel, lineLabel, money, quote, rangeLabel, toggleAddOn, totalLabel, travelFee, type Location } from "@/lib/pricing";
 import { type DriveEstimate, estimateKey, replyStillCurrent, safeTravelError, tierFromEstimate, travelPlan } from "@/lib/travel";
 import { locationForDate, useStudio } from "@/lib/studio-context";
 import { symbolProps } from "@/lib/symbols";
@@ -224,7 +224,18 @@ export default function BookScreen() {
     .filter((g) => g.slots.length);
 
   // Paying in full is only offered for an exact, fixed price. Anything Faith still has to confirm is deposit-only.
-  const payFull = paymentChoice === "full" && Boolean(q?.exact);
+  // Which payment routes the checkout server accepts for this exact selection (same rule as the server guard).
+  const routes = q ? checkoutRoutes(q) : { deposit: false, full: false };
+  const payFull = paymentChoice === "full" && routes.full;
+  // The chosen payment is one the server would refuse (e.g. a $50 deposit on a $10–$50 estimate): nothing is offered
+  // as payable and nothing is sent. Faith confirms the price and deposit with the customer instead.
+  const checkoutBlocked = Boolean(q && !q.needsChoice) && !(payFull || routes.deposit);
+  const depositNotice =
+    q && !q.needsChoice && !routes.deposit
+      ? routes.full
+        ? `A deposit can't be paid online for this choice: the ${money(q.deposit)} deposit isn't less than the ${money(q.serviceMin)} price.`
+        : `Online booking isn't open for this choice yet. The ${money(q.deposit)} deposit isn't less than the lowest price (${money(q.serviceMin)}), so Faith confirms your price and deposit with you first.`
+      : undefined;
   useEffect(() => {
     if (paymentChoice === "full" && q && !q.exact) setPaymentChoice("deposit");
   }, [paymentChoice, q]);
@@ -327,7 +338,8 @@ export default function BookScreen() {
   }
 
   async function submit() {
-    if (!q || !day || slot === undefined || sent === "sending") return;
+    // Never save a request whose checkout the server refuses: no booking row, no checkout call, no notification.
+    if (!q || !day || slot === undefined || sent === "sending" || checkoutBlocked) return;
     if (!auth.available) return setSent("previewed");
     setSent("sending");
     setSendProblem(undefined);
@@ -565,6 +577,11 @@ export default function BookScreen() {
               ) : null}
             </View>
           ) : null}
+          {depositNotice ? (
+            <View accessibilityLiveRegion="polite" nativeID="book-deposit-notice" className="rounded-card border-hairline border-primary/30 bg-card px-inset py-item">
+              <Text className="text-[14px] leading-[20px] text-card-foreground">{depositNotice}</Text>
+            </View>
+          ) : null}
           {q?.service.photosRequired ? (
             <View className="gap-stack rounded-card border-hairline border-foreground/15 bg-card px-inset py-item">
               <Text className="font-body-semibold text-[14px] text-card-foreground">Photos of your locs are required before this appointment</Text>
@@ -708,10 +725,16 @@ export default function BookScreen() {
                 <SummaryRow label="Time reserved" value={durationLabel(q.minutes)} />
                 <Hairline />
                 <SummaryRow strong label={q.exact ? "Total" : "Estimated total"} value={totalLabel(q)} />
-                <SummaryRow label={payFull ? "Paying in full now" : "Deposit due now (credited)"} value={money(dueNow)} />
-                <SummaryRow label={payFull ? "Balance at appointment" : saveCardOnFile ? "Balance (saved card after visit)" : "Balance at appointment"} value={balanceText} />
+                {checkoutBlocked ? (
+                  <SummaryRow label="Deposit" value="Faith confirms" />
+                ) : (
+                  <>
+                    <SummaryRow label={payFull ? "Paying in full now" : "Deposit due now (credited)"} value={money(dueNow)} />
+                    <SummaryRow label={payFull ? "Balance at appointment" : saveCardOnFile ? "Balance (saved card after visit)" : "Balance at appointment"} value={balanceText} />
+                  </>
+                )}
               </View>
-              {!q.exact ? (
+              {!q.exact && !checkoutBlocked ? (
                 <Text className="text-[13px] leading-[18px] text-muted-foreground">
                   This is an estimate. Faith confirms your final price{location === "mobile" ? " and travel fee" : ""} before the rest is due.
                 </Text>
@@ -737,6 +760,19 @@ export default function BookScreen() {
                       goTo(0);
                     }}
                   />
+                </View>
+              ) : checkoutBlocked ? (
+                <View accessibilityLiveRegion="polite" nativeID="book-checkout-blocked" className="gap-item">
+                  <Text className="font-body-semibold text-base leading-[23px] text-foreground">{depositNotice}</Text>
+                  <Text className="text-[13px] leading-[18px] text-muted-foreground">Nothing has been sent to Faith and no card was charged.</Text>
+                  <PillButton
+                    label="Change service"
+                    onPress={() => {
+                      setReviewing(false);
+                      goTo(1);
+                    }}
+                  />
+                  <PillButton quiet label={`Text Faith at ${business.phone}`} onPress={contact.text} />
                 </View>
               ) : (
                 <View className="gap-item">
@@ -778,14 +814,16 @@ export default function BookScreen() {
                 <View className="gap-stack">
                   <Text className="font-body-semibold text-[16px] text-foreground">How would you like to pay?</Text>
                   <View accessibilityRole="radiogroup" className="gap-stack">
-                    <Option
-                      title="Pay deposit now"
-                      detail="Required to lock in your chair; goes toward your total"
-                      trailing={money(q.deposit)}
-                      selected={paymentChoice === "deposit"}
-                      onPress={() => setPaymentChoice("deposit")}
-                    />
-                    {q.exact ? (
+                    {routes.deposit ? (
+                      <Option
+                        title="Pay deposit now"
+                        detail="Required to lock in your chair; goes toward your total"
+                        trailing={money(q.deposit)}
+                        selected={paymentChoice === "deposit"}
+                        onPress={() => setPaymentChoice("deposit")}
+                      />
+                    ) : null}
+                    {routes.full ? (
                       <Option
                         title="Pay in full upfront"
                         detail="Fixed price: nothing owed at your appointment"
@@ -798,12 +836,13 @@ export default function BookScreen() {
                       />
                     ) : null}
                   </View>
+                  {depositNotice ? <Text className="text-[13px] leading-[18px] text-card-foreground">{depositNotice}</Text> : null}
                   {!q.exact ? (
                     <Text className="text-[12px] leading-[17px] text-muted-foreground">
                       Paying in full isn&apos;t offered for this booking because the final price{location === "mobile" ? " or travel fee" : ""} is an estimate Faith confirms.
                     </Text>
                   ) : null}
-                  {paymentChoice === "deposit" ? (
+                  {paymentChoice === "deposit" && routes.deposit ? (
                     <Toggle
                       label="Save card on file for balance"
                       detail="Pay remaining balance easily after your appointment."
@@ -834,13 +873,19 @@ export default function BookScreen() {
                     <>
                       <Hairline />
                       <SummaryRow strong label={q.exact ? "Total" : "Estimated total"} value={totalLabel(q)} />
-                      <SummaryRow label={payFull ? "Due now (in full)" : "Deposit due now"} value={money(dueNow)} />
-                      <SummaryRow label="Balance after visit" value={balanceText} />
+                      {checkoutBlocked ? (
+                        <SummaryRow label="Deposit" value="Faith confirms" />
+                      ) : (
+                        <>
+                          <SummaryRow label={payFull ? "Due now (in full)" : "Deposit due now"} value={money(dueNow)} />
+                          <SummaryRow label="Balance after visit" value={balanceText} />
+                        </>
+                      )}
                     </>
                   )}
                 </View>
               ) : null}
-              <PillButton label={payFull ? "Review appointment & full payment" : "Review appointment & deposit"} onPress={review} />
+              <PillButton label={checkoutBlocked ? "Review appointment" : payFull ? "Review appointment & full payment" : "Review appointment & deposit"} onPress={review} />
             </View>
           )}
         </View>

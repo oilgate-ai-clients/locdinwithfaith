@@ -68,7 +68,15 @@ export interface Quote {
   deposit: number;
   /** Exact total less the deposit credited toward it; undefined whenever the quote is not exact. */
   balance: number | undefined;
-  /** The deposit is as much as, or more than, the lowest estimate, so "deposit then balance" cannot be stated. */
+  /**
+   * The lowest the services themselves can cost: the base service and its add-ons, without any travel fee. This is
+   * the same minimum the checkout server compares the deposit with (supabase/functions/_shared/checkout-guard.ts).
+   */
+  serviceMin: number;
+  /**
+   * The deposit is as much as, or more than, the lowest the services can cost, so "deposit then balance" cannot be
+   * stated and the checkout server refuses the deposit. Travel never lowers this bar: the server does not count it.
+   */
   depositCoversEstimate: boolean;
   /** The service needs one of its options picked before it can be priced. */
   needsChoice: boolean;
@@ -127,6 +135,7 @@ export function quote(input: QuoteInput): Quote | undefined {
   const needsChoice = Boolean(service.choices) && !choice;
   const travelPending = mobile && !input.travelTier;
   const exact = !needsChoice && !travelPending && !mobile && lines.every((l) => !l.estimate) && totalMax === total;
+  const serviceMin = lines[0].amount + addOns.reduce((sum, a) => sum + a.price, 0);
   return {
     service,
     choice,
@@ -140,8 +149,30 @@ export function quote(input: QuoteInput): Quote | undefined {
     minutes,
     deposit: service.deposit,
     balance: exact ? Math.max(0, total - service.deposit) : undefined,
-    depositCoversEstimate: service.deposit >= total,
+    serviceMin,
+    depositCoversEstimate: service.deposit >= serviceMin,
     needsChoice,
+  };
+}
+
+export interface CheckoutRoutes {
+  /** A deposit can go to online checkout: it is a real amount and less than the lowest the services can cost. */
+  deposit: boolean;
+  /** Paying in full can go to online checkout: only an exact, fixed-price studio visit. */
+  full: boolean;
+}
+
+/**
+ * Which payment routes the booking form may offer and send. It mirrors the checkout server's own rule
+ * (evaluateCheckout in supabase/functions/_shared/checkout-guard.ts), so the form never shows a payment the server
+ * would refuse, and never saves a request whose checkout is refused. It never proposes a different deposit.
+ */
+export function checkoutRoutes(q: Pick<Quote, "needsChoice" | "exact" | "total" | "deposit" | "depositCoversEstimate">): CheckoutRoutes {
+  if (q.needsChoice) return { deposit: false, full: false };
+  const validDeposit = Number.isFinite(q.deposit) && q.deposit >= 1 && q.deposit <= 5000;
+  return {
+    deposit: validDeposit && !q.depositCoversEstimate,
+    full: q.exact && q.total >= 1 && q.total <= 5000,
   };
 }
 
