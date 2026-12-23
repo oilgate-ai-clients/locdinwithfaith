@@ -180,7 +180,7 @@ export default function DecisionsScreen() {
       </View>
 
       {/* Options only: every card and logo stays undecided; shortlist is device-local and never saved to the studio. */}
-      <CardLogoChooser />
+      <CardLogoChooser activeLogoKey={decisions.logo.brandLogoKey} />
 
       <View className="gap-item rounded-card border-hairline border-foreground/15 bg-card p-inset">
         <View className="gap-[2px]">

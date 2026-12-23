@@ -104,9 +104,24 @@ function AccountCircle() {
             className="rounded-card border-hairline border-foreground/20 bg-card px-inset py-stack"
             style={{ position: "absolute", top: insets.top + TOP_BAR_HEIGHT, right: 12, width: 248 }}
           >
-            <Text numberOfLines={1} className="py-stack font-body-semibold text-[15px] text-card-foreground">
-              {signedIn ? auth.email : "Not signed in"}
-            </Text>
+            <View className="py-stack gap-[2px]">
+              {signedIn ? (
+                <>
+                  <Text numberOfLines={1} className="font-body-semibold text-[15px] text-card-foreground">
+                    {((auth.session?.user?.user_metadata as { full_name?: string; name?: string } | undefined)?.full_name ||
+                      (auth.session?.user?.user_metadata as { full_name?: string; name?: string } | undefined)?.name ||
+                      auth.email.split("@")[0])}
+                  </Text>
+                  <Text numberOfLines={1} className="font-body text-[12px] text-muted-foreground">
+                    {auth.email}
+                  </Text>
+                </>
+              ) : (
+                <Text numberOfLines={1} className="font-body-semibold text-[15px] text-card-foreground">
+                  Not Signed In
+                </Text>
+              )}
+            </View>
             {items.map((item) => (
               <Pressable
                 key={item.label}

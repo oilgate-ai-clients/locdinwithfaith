@@ -12,11 +12,12 @@ export const CARD_FACTS = {
   wordTop: "LOC'D IN",
   wordBottom: "with Faith",
   name: business.name,
+  owner: business.owner,
   phone: business.phone,
   instagram: `@${business.instagram}`,
   /** The published site (repo CNAME). */
   website: "locdinwithfaith.oilgateai.com",
-  area: "Central Phoenix",
+  area: "Central Phoenix, AZ",
   role: "Loctician",
   tagline: "Lock in your chair.",
   serviceLine: "Retwists · Styles · Reattachments",
@@ -115,11 +116,22 @@ export const MINI_LOGOS: { id: MiniLogoId; name: string }[] = [
 
 export interface CardShortlist {
   cards: string[];
+  frontFavorites: string[];
+  backFavorites: string[];
+  linked: boolean;
+  qrOn: boolean;
   logos: MiniLogoId[];
 }
 
 export const SHORTLIST_STORAGE_KEY = "faith.launchDecisions.cardLogoShortlist.v1";
-export const EMPTY_SHORTLIST: CardShortlist = { cards: [], logos: [] };
+export const EMPTY_SHORTLIST: CardShortlist = {
+  cards: [],
+  frontFavorites: [],
+  backFavorites: [],
+  linked: true,
+  qrOn: true,
+  logos: [],
+};
 
 const CARD_IDS = new Set(CARD_DESIGNS.map((c) => c.id));
 const LOGO_IDS = new Set<string>(MINI_LOGOS.map((l) => l.id));
@@ -130,8 +142,23 @@ export function parseShortlist(raw: string | null | undefined): CardShortlist {
   try {
     const v = JSON.parse(raw) as Partial<CardShortlist>;
     const cards = Array.isArray(v.cards) ? v.cards.filter((id): id is string => typeof id === "string" && CARD_IDS.has(id)) : [];
+    const frontFavorites = Array.isArray(v.frontFavorites)
+      ? v.frontFavorites.filter((id): id is string => typeof id === "string" && CARD_IDS.has(id))
+      : cards;
+    const backFavorites = Array.isArray(v.backFavorites)
+      ? v.backFavorites.filter((id): id is string => typeof id === "string" && CARD_IDS.has(id))
+      : cards;
+    const linked = typeof v.linked === "boolean" ? v.linked : true;
+    const qrOn = typeof v.qrOn === "boolean" ? v.qrOn : true;
     const logos = Array.isArray(v.logos) ? v.logos.filter((id): id is MiniLogoId => typeof id === "string" && LOGO_IDS.has(id)) : [];
-    return { cards: [...new Set(cards)], logos: [...new Set(logos)] };
+    return {
+      cards: [...new Set(cards)],
+      frontFavorites: [...new Set(frontFavorites)],
+      backFavorites: [...new Set(backFavorites)],
+      linked,
+      qrOn,
+      logos: [...new Set(logos)],
+    };
   } catch {
     return EMPTY_SHORTLIST;
   }
