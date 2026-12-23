@@ -1,5 +1,9 @@
 {
-  "name": "locdinwithfaith-preview",
-  "version": "1.0.0",
-  "private": true
+    "name":  "locdinwithfaith-preview",
+    "version":  "1.0.0",
+    "private":  true,
+    "scripts":  {
+                    "qa:live":  "node scripts/check-live-public-qa.mjs",
+                    "qa:bundle":  "node scripts/check-live-public-qa.mjs --skip-live"
+                }
 }

@@ -7,14 +7,14 @@ import { useLayoutEffect } from "react";
 import { Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
-import { platformStackOptions } from "../components/native/stackOptions";
-import { OSBridge } from "../components/os/OSBridge";
-import { ExpandHost } from "../components/ui/ExpandCard";
-import { ToastHost } from "../components/ui/Toast";
-import { AuthProvider } from "../lib/auth";
-import { ReduceMotionSync, useEntranceReady } from "../lib/motion";
-import { StudioProvider } from "../lib/studio-context";
-import { navigationThemes, ThemePreferenceProvider, useAppColorScheme, useThemeColors } from "../lib/theme";
+import { platformStackOptions } from "@/components/native/stackOptions";
+import { OSBridge } from "@/components/os/OSBridge";
+import { ExpandHost } from "@/components/ui/ExpandCard";
+import { ToastHost } from "@/components/ui/Toast";
+import { AuthProvider } from "@/lib/auth";
+import { ReduceMotionSync, useEntranceReady } from "@/lib/motion";
+import { StudioProvider } from "@/lib/studio-context";
+import { navigationThemes, ThemePreferenceProvider, useAppColorScheme, useThemeColors } from "@/lib/theme";
 
 declare const document: {
   documentElement: { classList: { toggle(token: string, force?: boolean): void } };
