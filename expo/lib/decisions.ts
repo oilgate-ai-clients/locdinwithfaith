@@ -158,3 +158,38 @@ export function countDecisions(decisions: AppDecisions): {
     status,
   };
 }
+/** Canonical 7-section Unified Launch Handoff Matrix (chosen by Fable 5.2). */
+export const CANONICAL_DECISION_SECTION_IDS = [
+  "brand_logo",
+  "payments_stripe",
+  "public_address_hours",
+  "pricing_deposit_rules",
+  "communications",
+  "public_content",
+  "go_live_signoff",
+] as const;
+
+export type CanonicalDecisionSectionId = (typeof CANONICAL_DECISION_SECTION_IDS)[number];
+
+export const CANONICAL_SETTINGS_TOC = [
+  { id: "general", label: "Business Info" },
+  { id: "branding", label: "Branding" },
+  { id: "visibility", label: "Public Visibility" },
+  { id: "hours", label: "Hours" },
+  { id: "services", label: "Services & Pricing" },
+  { id: "booking", label: "Booking Rules" },
+  { id: "payments", label: "Payments" },
+  { id: "notifications", label: "Notifications" },
+  { id: "integrations", label: "Integrations" },
+  { id: "team", label: "Team & Admin Access" },
+] as const;
+
+export const LEGACY_TO_CANONICAL_DECISION_ID: Record<DecisionKey, CanonicalDecisionSectionId> = {
+  logo: "brand_logo",
+  connectStripe: "payments_stripe",
+  confirmAddress: "public_address_hours",
+  approvePricing: "pricing_deposit_rules",
+  pickAiVoice: "communications",
+  confirmPortfolio: "public_content",
+  goLiveSignOff: "go_live_signoff",
+};
