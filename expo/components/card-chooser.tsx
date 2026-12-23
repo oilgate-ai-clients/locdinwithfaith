@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { type ReactNode, useEffect, useState } from "react";
-import { type LayoutChangeEvent, Platform, Pressable, Text as RNText, type TextStyle, View } from "react-native";
+import { type ComponentRef, type ReactNode, useEffect, useRef, useState } from "react";
+import { type LayoutChangeEvent, Platform, Pressable, ScrollView, Text as RNText, type TextStyle, View } from "react-native";
 import Svg, { Circle, Ellipse, Line, Path, Rect } from "react-native-svg";
 
 import { Chips } from "@/components/admin";
@@ -179,172 +179,295 @@ function BackFace({ design, logo, w, qrOn }: { design: CardDesign; logo: MiniLog
   }
   return <Face testID="card-back-face" pal={pal} w={w} label={design.name + " back"}>{body}</Face>;
 }
-function PillBtn({ label, active, onPress, testID, disabled = false }: { label: string; active?: boolean; onPress: () => void; testID?: string; disabled?: boolean }) {
-  const colors = useThemeColors();
+const MT = {
+  bg: "#f3efe9",
+  surface: "#fbfaf8",
+  track: "#e6dfd4",
+  line: "#d2c9bc",
+  ink: "#111110",
+  muted: "#4e4841",
+  starOn: "#b8842a",
+  ok: "#3a6147",
+} as const;
+
+type FilterKey = "all" | "saved" | "qr" | "decided";
+type ViewMode = "slider" | "grid";
+
+function StarIcon({ on }: { on: boolean }) {
   return (
-    <Pressable testID={testID} accessibilityRole="button" aria-pressed={active} disabled={disabled} onPress={onPress} {...spaceKey(onPress)} style={{ minHeight: 38, borderRadius: 999, paddingHorizontal: 13, justifyContent: "center", alignItems: "center", borderWidth: 1, borderColor: active ? colors.primary : colors.foreground + "2E", backgroundColor: active ? colors.primary : colors.background, opacity: disabled ? 0.42 : 1 }} className="active:opacity-75">
-      <Text className="font-body-semibold text-[12px]" style={{ color: active ? colors.primaryForeground : colors.foreground }}>{label}</Text>
-    </Pressable>
+    <Svg width={15} height={15} viewBox="0 0 24 24">
+      <Path
+        d="M12 2.8l2.8 5.7 6.3.9-4.5 4.4 1.1 6.2L12 17l-5.7 3 1.1-6.2-4.5-4.4 6.3-.9z"
+        fill={on ? MT.starOn : "none"}
+        stroke={on ? MT.starOn : "#5a534a"}
+        strokeWidth={1.7}
+      />
+    </Svg>
   );
 }
 
-function StepButton({ label, onPress, testID }: { label: string; onPress: () => void; testID: string }) {
-  const colors = useThemeColors();
+function ChainIcon({ color }: { color: string }) {
   return (
-    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} {...spaceKey(onPress)} style={{ width: 32, height: 32, borderRadius: 16, borderWidth: 1, borderColor: colors.foreground + "28", backgroundColor: colors.background, alignItems: "center", justifyContent: "center" }} className="active:opacity-70">
-      <Text className="font-body-bold text-[15px]" style={{ color: colors.foreground }}>{label === "Prev" ? "\u2039" : "\u203A"}</Text>
-    </Pressable>
+    <Svg width={11} height={11} viewBox="0 0 16 16">
+      <Path
+        d="M6.5 9.5l3-3M5 7l-1.5 1.5a2.8 2.8 0 004 4L9 11M11 9l1.5-1.5a2.8 2.8 0 00-4-4L7 5"
+        fill="none"
+        stroke={color}
+        strokeWidth={1.6}
+        strokeLinecap="round"
+      />
+    </Svg>
   );
 }
 
-function FavHeart({ on, label, onToggle, testID }: { on: boolean; label: string; onToggle: () => void; testID: string }) {
-  const colors = useThemeColors();
+function SliderIcon({ color }: { color: string }) {
   return (
-    <Pressable testID={testID} accessibilityRole="checkbox" aria-checked={on} accessibilityLabel={label} onPress={onToggle} {...spaceKey(onToggle)} style={{ minHeight: 32, borderRadius: 999, paddingHorizontal: 9, flexDirection: "row", alignItems: "center", gap: 4, borderWidth: 1, borderColor: on ? colors.primary : colors.foreground + "28", backgroundColor: on ? colors.primary + "16" : colors.background }} className="active:opacity-75">
-      <Svg width={12} height={12} viewBox="0 0 24 24"><Path fill={on ? colors.primary : "none"} stroke={on ? colors.primary : colors.mutedForeground} strokeWidth={2} strokeLinejoin="round" d="M12 20.5C7 16.6 3.5 13.1 3.5 8.8A4.7 4.7 0 0 1 8.2 4.1c1.8 0 3.1 1 3.8 2.2.7-1.2 2-2.2 3.8-2.2a4.7 4.7 0 0 1 4.7 4.7c0 4.3-3.5 7.8-8.5 11.7z" /></Svg>
-      <Text className="font-body-semibold text-[11px]" style={{ color: on ? colors.primary : colors.foreground }}>{on ? "Saved" : "Save"}</Text>
-    </Pressable>
+    <Svg width={14} height={14} viewBox="0 0 18 18">
+      <Rect x={4} y={3} width={10} height={12} rx={1.8} fill="none" stroke={color} strokeWidth={1.6} />
+      <Path d="M1.5 5v8M16.5 5v8" stroke={color} strokeWidth={1.5} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+function GridIcon({ color }: { color: string }) {
+  return (
+    <Svg width={14} height={14} viewBox="0 0 18 18">
+      <Rect x={2} y={2} width={6} height={6} rx={1.3} fill="none" stroke={color} strokeWidth={1.6} />
+      <Rect x={10} y={2} width={6} height={6} rx={1.3} fill="none" stroke={color} strokeWidth={1.6} />
+      <Rect x={2} y={10} width={6} height={6} rx={1.3} fill="none" stroke={color} strokeWidth={1.6} />
+      <Rect x={10} y={10} width={6} height={6} rx={1.3} fill="none" stroke={color} strokeWidth={1.6} />
+    </Svg>
   );
 }
 
 export function CardLogoChooser({ activeLogoKey }: { activeLogoKey?: string }) {
-  const colors = useThemeColors();
-  const [family, setFamily] = useState<CardFamilyFilter>("All");
+  const [activeFilter, setActiveFilter] = useState<FilterKey>("all");
+  const [viewMode, setViewMode] = useState<ViewMode>("slider");
   const [previewLogo, setPreviewLogo] = useState<MiniLogoId>("none");
   const [shortlist, setShortlist] = useState<CardShortlist>(EMPTY_SHORTLIST);
   const [frontIdx, setFrontIdx] = useState(0);
   const [backIdx, setBackIdx] = useState(0);
-  const [onlyFavs, setOnlyFavs] = useState(false);
-  const [stageWidth, setStageWidth] = useState(0);
+  const [pickedFront, setPickedFront] = useState<string>("");
+  const [pickedBack, setPickedBack] = useState<string>("");
+  const [syncMsg, setSyncMsg] = useState<string>("");
+  const [stageWidth, setStageWidth] = useState(393);
+  const frontScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const backScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   const linked = shortlist.linked !== false;
-  const qrOn = shortlist.qrOn !== false;
+  const qrOn = shortlist.qrOn === true;
   const frontFavs = shortlist.frontFavorites ?? shortlist.cards ?? [];
   const backFavs = shortlist.backFavorites ?? shortlist.cards ?? [];
 
   useEffect(() => {
     let live = true;
-    AsyncStorage.getItem(SHORTLIST_STORAGE_KEY).then((raw) => live && setShortlist(parseShortlist(raw))).catch(() => undefined);
+    AsyncStorage.getItem(SHORTLIST_STORAGE_KEY).then((raw) => {
+      if (!live) return;
+      const parsed = parseShortlist(raw);
+      setShortlist(parsed);
+      if (parsed.cards?.length) {
+        setPickedFront(parsed.cards[0]);
+        setPickedBack(parsed.cards[0]);
+      }
+    }).catch(() => undefined);
     return () => { live = false; };
   }, []);
 
   function update(next: CardShortlist) {
     setShortlist(next);
+    setSyncMsg("Saved locally");
     AsyncStorage.setItem(SHORTLIST_STORAGE_KEY, JSON.stringify(next)).catch(() => undefined);
   }
 
-  const pool = family === "All" ? CARD_DESIGNS : CARD_DESIGNS.filter((c) => c.family === family);
-  const frontPool = onlyFavs && frontFavs.length ? pool.filter((c) => frontFavs.includes(c.id)) : pool;
-  const backPool = onlyFavs && backFavs.length ? pool.filter((c) => backFavs.includes(c.id)) : pool;
-  const safeFrontPool = frontPool.length ? frontPool : pool;
-  const safeBackPool = backPool.length ? backPool : pool;
+  const fList = CARD_DESIGNS.map((d, i) => ({ d, i })).filter(({ d }) => {
+    if (activeFilter === "saved") return frontFavs.includes(d.id);
+    if (activeFilter === "decided") return pickedFront === d.id;
+    return true;
+  });
+  const bList = CARD_DESIGNS.map((d, i) => ({ d, i })).filter(({ d }) => {
+    if (activeFilter === "saved") return backFavs.includes(d.id);
+    if (activeFilter === "decided") return pickedBack === d.id;
+    return true;
+  });
 
-  const activeFront = safeFrontPool[frontIdx % safeFrontPool.length];
-  const activeBack = safeBackPool[(linked ? frontIdx : backIdx) % safeBackPool.length];
+  const safeFIdx = fList.length ? Math.min(frontIdx, fList.length - 1) : 0;
+  const safeBIdx = bList.length ? Math.min(backIdx, bList.length - 1) : 0;
+  const fCur = fList[safeFIdx] ?? null;
+  const bCur = bList[safeBIdx] ?? null;
+  const isPicked = Boolean(fCur && bCur && pickedFront === fCur.d.id && pickedBack === bCur.d.id);
 
-  const stepFront = (delta: number) => {
-    const next = (frontIdx + delta + safeFrontPool.length) % safeFrontPool.length;
-    setFrontIdx(next);
-    if (linked) setBackIdx(next % safeBackPool.length);
+  const slideW = Math.min(LIFE_SIZE_W, Math.max(260, stageWidth - 40));
+  const snapStep = slideW + 10;
+
+  const scrollFrontTo = (idx: number) => {
+    setFrontIdx(idx);
+    frontScrollRef.current?.scrollTo({ x: idx * snapStep, animated: true });
   };
-  const stepBack = (delta: number) => {
-    const next = (backIdx + delta + safeBackPool.length) % safeBackPool.length;
-    setBackIdx(next);
-    if (linked) setFrontIdx(next % safeFrontPool.length);
-  };
-  const toggleLinked = () => {
-    const nextLinked = !linked;
-    if (nextLinked) setBackIdx(frontIdx % safeBackPool.length);
-    update({ ...shortlist, linked: nextLinked });
-  };
-  const toggleQr = () => update({ ...shortlist, qrOn: !qrOn });
-  const toggleFrontFav = () => {
-    const next = toggleIn(frontFavs, activeFront.id);
-    update({ ...shortlist, frontFavorites: next, cards: linked ? next : shortlist.cards });
-  };
-  const toggleBackFav = () => {
-    const next = toggleIn(backFavs, activeBack.id);
-    update({ ...shortlist, backFavorites: next, cards: linked ? next : shortlist.cards });
+  const scrollBackTo = (idx: number) => {
+    setBackIdx(idx);
+    backScrollRef.current?.scrollTo({ x: idx * snapStep, animated: true });
   };
 
-  const innerW = Math.max(0, stageWidth - 24);
-  const sideBySide = innerW >= 700;
-  const cardW = stageWidth ? Math.min(LIFE_SIZE_W, sideBySide ? Math.floor((innerW - 20) / 2) : innerW) : Math.min(LIFE_SIZE_W, 326);
-  const totalFavs = new Set([...frontFavs, ...backFavs]).size;
+  const go = (delta: number) => {
+    if (!fList.length || !bList.length) return;
+    const nf = Math.max(0, Math.min(fList.length - 1, safeFIdx + delta));
+    scrollFrontTo(nf);
+    if (linked) {
+      const nb = Math.max(0, Math.min(bList.length - 1, safeBIdx + delta));
+      scrollBackTo(nb);
+    }
+  };
 
+  const togglePick = () => {
+    if (!fCur || !bCur) return;
+    if (isPicked) {
+      setPickedFront("");
+      setPickedBack("");
+      update({ ...shortlist, cards: [] });
+    } else {
+      setPickedFront(fCur.d.id);
+      setPickedBack(bCur.d.id);
+      update({ ...shortlist, cards: [fCur.d.id] });
+    }
+  };
+
+  const toggleFrontFav = (id: string) => {
+    const next = toggleIn(frontFavs, id);
+    update({ ...shortlist, frontFavorites: next });
+  };
+  const toggleBackFav = (id: string) => {
+    const next = toggleIn(backFavs, id);
+    update({ ...shortlist, backFavorites: next });
+  };
+
+  const navLabel = fCur && bCur
+    ? (fCur.d.id === bCur.d.id
+      ? `${String(fCur.i + 1).padStart(2, "0")} / ${CARD_DESIGNS.length}`
+      : `F${String(fCur.i + 1).padStart(2, "0")} + B${String(bCur.i + 1).padStart(2, "0")}`)
+    : "—";
+  const pickLabel = isPicked ? "✓ Picked" : (fCur && bCur && fCur.d.id !== bCur.d.id ? "Pick Pair" : "Pick Card");
+  const savedPairCount = frontFavs.length + backFavs.length;
+  const decidedCount = pickedFront || pickedBack ? 1 : 0;
+  const gridW = Math.max(120, Math.floor((stageWidth - 34) / 2) - 14);
   return (
-    <View nativeID="card-logo-options" testID="card-logo-options" className="gap-item rounded-card border-hairline border-foreground/15 bg-card p-inset">
-      <View className="gap-[3px]">
-        <Text className="font-body-semibold text-[11px] uppercase tracking-[1px] text-muted-foreground">
-          Business Card Studio {"\u00B7"} Life-Size 3.5&quot; {"\u00D7"} 2&quot;
-        </Text>
-        <Text accessibilityRole="header" className="font-display text-[24px] leading-[28px] text-card-foreground">Business Cards &amp; Minimal Logos</Text>
-        <Text className="text-[13px] leading-[18px] text-muted-foreground">
-          {CARD_DESIGNS.length} Faith card designs {activeLogoKey ? "\u00B7 Active logo: " + activeLogoKey + " " : ""}{"\u00B7"} Mix and match any Front &amp; Back. Saved on this device only.
-        </Text>
-      </View>
-
-      <View className="flex-row flex-wrap items-center gap-[8px]">
-        <PillBtn testID="toggle-linked" label={linked ? "Linked: On" : "Linked: Off"} active={linked} onPress={toggleLinked} />
-        <PillBtn testID="toggle-qr" label={qrOn ? "QR On" : "QR Off"} active={qrOn} onPress={toggleQr} />
-        <PillBtn testID="toggle-favs" label={"Favorites (" + totalFavs + ")"} active={onlyFavs} onPress={() => setOnlyFavs((v) => !v)} disabled={totalFavs === 0 && !onlyFavs} />
-        <PillBtn testID="clear-favs" label="Clear" disabled={totalFavs === 0} onPress={() => { setOnlyFavs(false); update({ ...EMPTY_SHORTLIST, linked, qrOn }); }} />
-      </View>
-
-      <Chips label="Filter card styles" options={CARD_FAMILIES.map((f) => ({ label: f, value: f }))} value={family} onChange={(v) => { setFamily(v as CardFamilyFilter); setFrontIdx(0); setBackIdx(0); }} />
-
-      <View testID="card-stage" onLayout={(e: LayoutChangeEvent) => setStageWidth(e.nativeEvent.layout.width)} style={{ borderRadius: 16, borderWidth: 1, borderColor: colors.foreground + "18", backgroundColor: colors.background, padding: 12, gap: 18, flexDirection: sideBySide ? "row" : "column", justifyContent: "center", alignItems: "center" }}>
-        <View style={{ alignItems: "center", gap: 8 }}>
-          <View style={{ width: cardW, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-            <View style={{ flex: 1, gap: 1 }}>
-              <Text testID="label-front" className="font-body-bold text-[10px] uppercase tracking-[1.4px] text-muted-foreground">FRONT</Text>
-              <Text numberOfLines={1} className="font-body-semibold text-[13px] text-foreground">{activeFront.name}</Text>
-            </View>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-              <FavHeart testID="fav-front" on={frontFavs.includes(activeFront.id)} label={"Favorite front " + activeFront.name} onToggle={toggleFrontFav} />
-              <StepButton testID="front-prev" label="Prev" onPress={() => stepFront(-1)} />
-              <Text className="font-body-medium text-[11px] text-muted-foreground" style={{ minWidth: 32, textAlign: "center" }}>{(frontIdx % safeFrontPool.length) + 1}/{safeFrontPool.length}</Text>
-              <StepButton testID="front-next" label="Next" onPress={() => stepFront(1)} />
-            </View>
-          </View>
-          <FrontFace design={activeFront} logo={previewLogo} w={cardW} />
-        </View>
-
-        <View style={{ alignItems: "center", gap: 8 }}>
-          <View style={{ width: cardW, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-            <View style={{ flex: 1, gap: 1 }}>
-              <Text testID="label-back" className="font-body-bold text-[10px] uppercase tracking-[1.4px] text-muted-foreground">BACK</Text>
-              <Text numberOfLines={1} className="font-body-semibold text-[13px] text-foreground">{activeBack.name}</Text>
-            </View>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-              <FavHeart testID="fav-back" on={backFavs.includes(activeBack.id)} label={"Favorite back " + activeBack.name} onToggle={toggleBackFav} />
-              <StepButton testID="back-prev" label="Prev" onPress={() => stepBack(-1)} />
-              <Text className="font-body-medium text-[11px] text-muted-foreground" style={{ minWidth: 32, textAlign: "center" }}>{((linked ? frontIdx : backIdx) % safeBackPool.length) + 1}/{safeBackPool.length}</Text>
-              <StepButton testID="back-next" label="Next" onPress={() => stepBack(1)} />
-            </View>
-          </View>
-          <BackFace design={activeBack} logo={previewLogo} w={cardW} qrOn={qrOn} />
-        </View>
-      </View>
-
-      <View className="gap-stack">
-        <Text accessibilityRole="header" className="font-body-semibold text-[14px] text-card-foreground">Optional Minimalist Mark Preview</Text>
-        <View className="flex-row flex-wrap gap-[8px]">
-          {MINI_LOGOS.map((l) => {
-            const on = previewLogo === l.id;
+    <View nativeID="card-logo-options" testID="card-logo-options" onLayout={(e: LayoutChangeEvent) => setStageWidth(e.nativeEvent.layout.width || 393)} style={{ width: "100%", maxWidth: 520, alignSelf: "center", backgroundColor: MT.bg, borderWidth: 1, borderColor: MT.line, borderRadius: 18, overflow: "hidden" }}>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6, paddingHorizontal: 12, paddingVertical: 5, height: 34, borderBottomWidth: 1, borderBottomColor: "rgba(210,201,188,0.55)" }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+          {([["all", "All", CARD_DESIGNS.length], ["saved", "Saved", savedPairCount], ["qr", "QR", CARD_DESIGNS.length], ["decided", "Decided", decidedCount]] as Array<[FilterKey, string, number]>).map(([k, lbl, n]) => {
+            const on = activeFilter === k;
             return (
-              <Pressable key={l.id} testID={"logo-preview-" + l.id} accessibilityRole="radio" aria-checked={on} onPress={() => setPreviewLogo(l.id)} {...spaceKey(() => setPreviewLogo(l.id))} style={{ minHeight: 38, borderRadius: 999, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 6, borderWidth: on ? 1.5 : 1, borderColor: on ? colors.primary : colors.foreground + "22", backgroundColor: on ? colors.primary + "14" : colors.background }}>
-                {l.id !== "none" ? <MiniLogo id={l.id} color={on ? colors.primary : colors.foreground} size={14} /> : null}
-                <Text className="font-body-semibold text-[12px]" style={{ color: on ? colors.primary : colors.foreground }}>{l.name}</Text>
+              <Pressable key={k} testID={`filter-${k}`} accessibilityRole="button" onPress={() => { setActiveFilter(k); setFrontIdx(0); setBackIdx(0); }} style={{ paddingVertical: 2, borderBottomWidth: on ? 2 : 0, borderBottomColor: MT.ink }}>
+                <Text style={{ fontSize: 11.5, fontWeight: on ? "700" : "500", color: on ? MT.ink : MT.muted }}>{lbl}<Text style={{ fontSize: 10, opacity: 0.75, color: on ? MT.ink : MT.muted }}> {n}</Text></Text>
               </Pressable>
             );
           })}
         </View>
+        <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: "#e4ddd1", padding: 2, borderRadius: 10 }}>
+          <Pressable testID="mode-slider" accessibilityRole="button" accessibilityLabel="Slider view" onPress={() => setViewMode("slider")} style={{ width: 25, height: 22, borderRadius: 8, backgroundColor: viewMode === "slider" ? MT.ink : "transparent", alignItems: "center", justifyContent: "center" }}><SliderIcon color={viewMode === "slider" ? "#fff" : MT.muted} /></Pressable>
+          <Pressable testID="mode-grid" accessibilityRole="button" accessibilityLabel="Grid view" onPress={() => setViewMode("grid")} style={{ width: 25, height: 22, borderRadius: 8, backgroundColor: viewMode === "grid" ? MT.ink : "transparent", alignItems: "center", justifyContent: "center" }}><GridIcon color={viewMode === "grid" ? "#fff" : MT.muted} /></Pressable>
+        </View>
       </View>
 
-      <Text className="text-[11px] leading-[16px] text-muted-foreground">
-        {CARD_FACTS.name} {"\u00B7"} {CARD_FACTS.owner} {"\u00B7"} {CARD_FACTS.phone} {"\u00B7"} {CARD_FACTS.instagram} {"\u00B7"} {CARD_FACTS.area} {"\u00B7"} {CARD_FACTS.website}. Street address stays hidden pending confirmAddress.
-      </Text>
+      {!fList.length && !bList.length ? (
+        <View style={{ padding: 32, alignItems: "center" }}><Text style={{ fontSize: 13, color: MT.muted }}>No cards match this filter yet.</Text></View>
+      ) : viewMode === "slider" ? (
+        <View style={{ paddingTop: 8, paddingBottom: 6, gap: 3 }}>
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", paddingHorizontal: 14, height: 14 }}>
+            <Text testID="label-front" style={{ fontSize: 9, fontWeight: "700", letterSpacing: 1, textTransform: "uppercase", color: "#3c3731" }}>FRONT</Text>
+          </View>
+          <ScrollView ref={frontScrollRef} horizontal showsHorizontalScrollIndicator={false} snapToInterval={snapStep} decelerationRate="fast" contentContainerStyle={{ paddingHorizontal: Math.max(12, (stageWidth - slideW) / 2), gap: 10, paddingVertical: 6 }} onMomentumScrollEnd={(e) => { const idx = Math.max(0, Math.min(fList.length - 1, Math.round(e.nativeEvent.contentOffset.x / snapStep))); setFrontIdx(idx); if (linked && fList[idx]) { const m = bList.findIndex((x) => x.d.id === fList[idx].d.id); if (m >= 0) scrollBackTo(m); } }}>
+            {fList.map(({ d, i }, idx) => {
+              const on = frontFavs.includes(d.id);
+              const active = idx === safeFIdx;
+              return (
+                <View key={`f-${d.id}`} style={{ width: slideW, gap: 2, opacity: active ? 1 : 0.62, transform: [{ scale: active ? 1 : 0.94 }] }}>
+                  <FrontFace design={d} logo={previewLogo} w={slideW} />
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 2, height: 22 }}>
+                    <Text numberOfLines={1} style={{ flex: 1, fontSize: 11, fontWeight: "600", color: MT.ink }}><Text style={{ color: MT.muted, fontWeight: "600" }}>{String(i + 1).padStart(2, "0")} </Text>{d.name}</Text>
+                    <Pressable testID={`fav-front-${d.id}`} accessibilityRole="button" accessibilityLabel={on ? `Remove front star for ${d.name}` : `Save front star for ${d.name}`} onPress={() => toggleFrontFav(d.id)} style={{ minWidth: 26, minHeight: 24, alignItems: "center", justifyContent: "center" }}><StarIcon on={on} /></Pressable>
+                  </View>
+                </View>
+              );
+            })}
+          </ScrollView>
+
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 14, marginVertical: 2, height: 24 }}>
+            <View style={{ flex: 1 }} />
+            <Pressable testID="toggle-linked" accessibilityRole="button" onPress={() => { const next = !linked; if (next && fCur) { const m = bList.findIndex((x) => x.d.id === fCur.d.id); if (m >= 0) scrollBackTo(m); } update({ ...shortlist, linked: next }); }} style={{ height: 22, paddingHorizontal: 10, borderRadius: 999, borderWidth: 1, borderColor: linked ? MT.ink : "#c9bfb1", backgroundColor: linked ? MT.ink : MT.surface, flexDirection: "row", alignItems: "center", gap: 4 }}>
+              <ChainIcon color={linked ? "#fff" : MT.ink} />
+              <Text style={{ fontSize: 10, fontWeight: "600", color: linked ? "#fff" : MT.ink }}>{linked ? "Linked" : "Mix"}</Text>
+            </Pressable>
+            <View style={{ flex: 1, alignItems: "flex-end" }}>
+              <Text testID="label-back" style={{ fontSize: 9, fontWeight: "700", letterSpacing: 1, textTransform: "uppercase", color: "#3c3731" }}>BACK</Text>
+            </View>
+          </View>
+
+          <ScrollView ref={backScrollRef} horizontal showsHorizontalScrollIndicator={false} snapToInterval={snapStep} decelerationRate="fast" contentContainerStyle={{ paddingHorizontal: Math.max(12, (stageWidth - slideW) / 2), gap: 10, paddingVertical: 6 }} onMomentumScrollEnd={(e) => { const idx = Math.max(0, Math.min(bList.length - 1, Math.round(e.nativeEvent.contentOffset.x / snapStep))); setBackIdx(idx); if (linked && bList[idx]) { const m = fList.findIndex((x) => x.d.id === bList[idx].d.id); if (m >= 0) scrollFrontTo(m); } }}>
+            {bList.map(({ d, i }, idx) => {
+              const on = backFavs.includes(d.id);
+              const active = idx === safeBIdx;
+              return (
+                <View key={`b-${d.id}`} style={{ width: slideW, gap: 2, opacity: active ? 1 : 0.62, transform: [{ scale: active ? 1 : 0.94 }] }}>
+                  <BackFace design={d} logo={previewLogo} w={slideW} qrOn={qrOn} />
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 2, height: 22 }}>
+                    <Text numberOfLines={1} style={{ flex: 1, fontSize: 11, fontWeight: "600", color: MT.ink }}><Text style={{ color: MT.muted, fontWeight: "600" }}>{String(i + 1).padStart(2, "0")} </Text>{d.name}</Text>
+                    <Pressable testID={`fav-back-${d.id}`} accessibilityRole="button" accessibilityLabel={on ? `Remove back star for ${d.name}` : `Save back star for ${d.name}`} onPress={() => toggleBackFav(d.id)} style={{ minWidth: 26, minHeight: 24, alignItems: "center", justifyContent: "center" }}><StarIcon on={on} /></Pressable>
+                  </View>
+                </View>
+              );
+            })}
+          </ScrollView>
+          <View style={{ marginHorizontal: 8, marginTop: 4, marginBottom: 4, padding: 10, gap: 7, borderRadius: 18, backgroundColor: "#f7f3ec", borderWidth: 1, borderColor: MT.line }}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6, minHeight: 28 }}>
+              <Pressable testID="pick-btn" accessibilityRole="button" disabled={!(fCur && bCur)} onPress={togglePick} style={{ height: 28, paddingHorizontal: 10, borderRadius: 10, borderWidth: 1, borderColor: isPicked ? MT.ink : "#c9bfb1", backgroundColor: isPicked ? MT.ink : "#fff", justifyContent: "center" }}>
+                <Text style={{ fontSize: 11, fontWeight: "700", color: isPicked ? "#fff" : MT.ink }}>{pickLabel}</Text>
+              </Pressable>
+              <Text style={{ flex: 1, fontSize: 10.5, color: MT.muted, marginLeft: 4 }}>{syncMsg || (activeLogoKey ? `Logo: ${activeLogoKey}` : "")}</Text>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                <Pressable testID="front-prev" accessibilityRole="button" accessibilityLabel="Previous" onPress={() => go(-1)} style={{ width: 24, height: 24, alignItems: "center", justifyContent: "center" }}><Text style={{ fontSize: 16, fontWeight: "600", color: MT.ink }}>‹</Text></Pressable>
+                <Text style={{ fontSize: 11.5, fontWeight: "600", color: MT.ink }}>{navLabel}</Text>
+                <Pressable testID="front-next" accessibilityRole="button" accessibilityLabel="Next" onPress={() => go(1)} style={{ width: 24, height: 24, alignItems: "center", justifyContent: "center" }}><Text style={{ fontSize: 16, fontWeight: "600", color: MT.ink }}>›</Text></Pressable>
+              </View>
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Text style={{ width: 54, fontSize: 10, fontWeight: "700", letterSpacing: 0.6, textTransform: "uppercase", color: "#3c3731" }}>Mark</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 3, padding: 2 }} style={{ flex: 1, backgroundColor: MT.track, borderRadius: 12, borderWidth: 1, borderColor: "#cfc6b8" }}>
+                {MINI_LOGOS.map((l) => {
+                  const on = previewLogo === l.id;
+                  return (
+                    <Pressable key={l.id} testID={`logo-preview-${l.id}`} accessibilityRole="button" onPress={() => setPreviewLogo(l.id)} style={{ height: 24, paddingHorizontal: 8, borderRadius: 9, backgroundColor: on ? MT.ink : "transparent", flexDirection: "row", alignItems: "center", gap: 4 }}>
+                      {l.id !== "none" ? <MiniLogo id={l.id} color={on ? "#fff" : "#3a352f"} size={12} /> : null}
+                      <Text style={{ fontSize: 10.5, fontWeight: "600", color: on ? "#fff" : "#3a352f" }}>{l.name}</Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Text style={{ width: 54, fontSize: 10, fontWeight: "700", letterSpacing: 0.6, textTransform: "uppercase", color: "#3c3731" }}>QR Code</Text>
+              <View style={{ flexDirection: "row", width: 128, backgroundColor: MT.track, borderRadius: 12, borderWidth: 1, borderColor: "#cfc6b8", padding: 2, gap: 2 }}>
+                <Pressable testID="qr-off" accessibilityRole="button" onPress={() => update({ ...shortlist, qrOn: false })} style={{ flex: 1, height: 24, borderRadius: 9, backgroundColor: !qrOn ? MT.ink : "transparent", alignItems: "center", justifyContent: "center" }}><Text style={{ fontSize: 11, fontWeight: "600", color: !qrOn ? "#fff" : "#3a352f" }}>Off</Text></Pressable>
+                <Pressable testID="qr-on" accessibilityRole="button" onPress={() => update({ ...shortlist, qrOn: true })} style={{ flex: 1, height: 24, borderRadius: 9, backgroundColor: qrOn ? MT.ink : "transparent", alignItems: "center", justifyContent: "center" }}><Text style={{ fontSize: 11, fontWeight: "600", color: qrOn ? "#fff" : "#3a352f" }}>On</Text></Pressable>
+              </View>
+            </View>
+          </View>
+        </View>
+      ) : (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, padding: 10 }}>
+          {fList.map(({ d, i }) => {
+            const on = frontFavs.includes(d.id);
+            return (
+              <View key={`g-${d.id}`} style={{ width: gridW + 14, backgroundColor: MT.surface, borderWidth: 1, borderColor: MT.line, borderRadius: 14, padding: 7, gap: 6 }}>
+                <FrontFace design={d} logo={previewLogo} w={gridW} />
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
+                  <Text numberOfLines={1} style={{ flex: 1, fontSize: 11, fontWeight: "600", color: MT.ink }}>{String(i + 1).padStart(2, "0")} {d.name}</Text>
+                  <Pressable onPress={() => toggleFrontFav(d.id)} style={{ minWidth: 24, minHeight: 22, alignItems: "center", justifyContent: "center" }}><StarIcon on={on} /></Pressable>
+                </View>
+              </View>
+            );
+          })}
+        </View>
+      )}
     </View>
   );
 }
