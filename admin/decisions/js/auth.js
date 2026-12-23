@@ -1,30 +1,30 @@
 (function () {
   'use strict';
-  const STORE = 'faith-decisions-hub-v5';
+  const STORE = 'faith-decisions-hub-v6';
   const COPY = {
-    WORDMARK: "LOC'D IN WITH FAITH",
-    NAME: "Faith",
+    WORDMARK: "Loc'd In with Faith",
+    NAME: "Faith Cordero",
     NAME_A: "Loc'd In",
     NAME_B: "with Faith",
     ROLE: "Loctician & Loc Care Studio",
     TAGLINE: "Healthy locs, clean parting, timeless style",
     SERVICE: "Starter Locs \u00b7 Retwists \u00b7 Styling",
     WEB: "locdinwithfaith.oilgateai.com",
-    EMAIL: "owner to confirm",
-    PHONE: "owner to confirm",
+    EMAIL: "@locd.inwithfaith",
+    PHONE: "(480) 806-7675",
     LOCATION: "Central Phoenix, AZ",
     AZ: "AZ",
     PORTRAIT_ALT: "Loc'd In with Faith featured look"
   };
   const DESIGNS = [
-    { id: "d01", title: "Editorial Classic", palette: "Warm Ivory & Obsidian", orient: "landscape", qr: false, boards: 0, note: "Verified Central Phoenix label only — no street address." },
+    { id: "d01", title: "Editorial Classic", palette: "Warm Ivory & Obsidian", orient: "landscape", qr: false, boards: 0, note: "Verified Central Phoenix location label." },
     { id: "d02", title: "Split Portrait", palette: "Taupe, Ivory & Charcoal", orient: "landscape", qr: true, boards: 1, note: "Portrait paired with clean service details." },
     { id: "d03", title: "Name First Editorial", palette: "Ivory & Black", orient: "landscape", qr: true, boards: 2, note: "Bold typographic front with QR back." },
     { id: "d04", title: "Terracotta Half Panel", palette: "Terracotta & Cream", orient: "landscape", qr: true, boards: 2, note: "Warm studio split panel layout." },
     { id: "d05", title: "Minimal Monogram", palette: "Deep Charcoal & Sand", orient: "landscape", qr: false, boards: 1, note: "Minimal clean monogram card." },
     { id: "d06", title: "Framed Studio", palette: "Linen & Espresso", orient: "landscape", qr: true, boards: 1, note: "Classic framed layout with booking QR." }
   ];
-  const PROFILE = { name: "Faith", email: "locdinwithfaith.oilgateai.com" };
+  const PROFILE = { name: "Faith Cordero", email: "@locd.inwithfaith" };
   function jsonResp(obj) { return new Response(JSON.stringify(obj), { status: 200, headers: { 'Content-Type': 'application/json' } }); }
   window.MT_AUTH = {
     configured: () => true,

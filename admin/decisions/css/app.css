@@ -235,3 +235,10 @@ main{flex:1;width:100%;max-width:520px;margin:0 auto;display:flex;flex-direction
 }
 .dial-qr-row{grid-template-columns:54px 128px;justify-content:start}
 @media (prefers-reduced-motion: reduce){.slide{transform:none!important;opacity:1!important;filter:none!important;transition:none!important}}
+
+/* === P0 MOBILE SIZING & ZERO HORIZONTAL OVERFLOW (393x852) === */
+html, body { max-width: 100%; overflow-x: clip !important; }
+#app, main, .deck-group, .controls, .strip { max-width: 100%; min-width: 0; overflow-x: clip; }
+.track { max-width: 100%; min-width: 0; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+.filters, .seg-marks { min-width: 0; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+.deck-group.size-life .slide, .slide { flex: 0 0 min(336px, calc(100vw - 32px)); max-width: min(336px, calc(100vw - 32px)); }
