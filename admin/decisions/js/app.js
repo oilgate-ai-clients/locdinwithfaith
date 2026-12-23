@@ -62,7 +62,7 @@ function togglePickPair(fid,bid){
 function header(on){
   const fx=cfg.fixtureLabel?`<p class="fixture" role="note">${esc(cfg.fixtureLabel)}</p>`:'';
   const ac=on?`<div class="acct"><button type="button" class="acct-btn" id="acct-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="acct-menu" aria-label="Account">${esc(initials())}</button><div class="acct-menu" id="acct-menu" role="menu" hidden><div class="acct-who">${profile&&profile.name?`<p class="acct-name">${esc(profile.name)}</p>`:''}${profile&&profile.email?`<p class="acct-email">${esc(profile.email)}</p>`:''}</div><button type="button" role="menuitem" class="acct-item" id="sign-out">Sign Out</button></div></div>`:'';
-  let hMk='',hFont='sans';if(on&&pack&&pack.marks){const pk=state&&state.preview&&state.preview.logo||'none';const m=pack.marks[pk]||pack.marks.none;if(m&&m.svg)hMk=`<svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">${m.svg}</svg>`;const fl=filteredFor('front');const fc=fl[frontIdx];const fid=fc&&fc.d&&fc.d.id||'';if(/^(d01|d02|d12)$/.test(fid))hFont='serif';else if(/^(d05|d06|d07|d08|d10|d11|d15|d16|d17|d18|d19|d20)$/.test(fid))hFont='display';}return `${fx}<header class="top"><span class="top-sp"></span><p class="brand brand-${hFont}">${hMk}<span class="brand-wm">MINDTHERAPY</span></p><div class="top-right"><span class="brand-sub">Decisions</span>${ac}</div></header>`;
+  let hMk='',hFont='sans';if(on&&pack&&pack.marks){const pk=state&&state.preview&&state.preview.logo||'none';const m=pack.marks[pk]||pack.marks.none;if(m&&m.svg)hMk=`<svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">${m.svg}</svg>`;const fl=filteredFor('front');const fc=fl[frontIdx];const fid=fc&&fc.d&&fc.d.id||'';if(/^(d01|d02|d12)$/.test(fid))hFont='serif';else if(/^(d05|d06|d07|d08|d10|d11|d15|d16|d17|d18|d19|d20)$/.test(fid))hFont='display';}return `${fx}<header class="top"><span class="top-sp"></span><p class="brand brand-${hFont}">${hMk}<span class="brand-wm">${esc(cfg.brand||"Decisions")}</span></p><div class="top-right"><span class="brand-sub">Decisions</span>${ac}</div></header>`;
 }
 function bindHdr(){
   const b=document.getElementById('acct-btn');if(!b)return;const m=document.getElementById('acct-menu');
@@ -78,7 +78,7 @@ function clearCheckTimer(){if(checkTimer){clearTimeout(checkTimer);checkTimer=nu
 function setCheckStep(t){const el=document.getElementById('chk-step');if(el)el.textContent=t;}
 function viewSignIn(note){clearCheckTimer();page(`<section class="center"><h1>Sign In</h1><p>Sign in with your OG-ID to review the card and logo options.</p><p class="notice" id="sign-in-err" role="alert"${note?'':' hidden'}>${note?esc(note):''}</p><button type="button" class="primary" id="sign-in">Continue With OG-ID</button><p class="fine">Only people who have been given access can open Decisions.</p></section>`,false);const btn=document.getElementById('sign-in'),errEl=document.getElementById('sign-in-err');const reset=()=>{if(!btn)return;btn.disabled=false;btn.removeAttribute('aria-busy');btn.textContent='Continue With OG-ID';};const showErr=(msg,url)=>{reset();if(!errEl)return;errEl.hidden=false;errEl.innerHTML=esc(msg)+(url?` <a href="${esc(url)}">Tap here to continue</a>.`:'');};window.addEventListener('pageshow',reset,{once:true});btn.onclick=()=>{btn.disabled=true;btn.setAttribute('aria-busy','true');btn.textContent='Opening OG-ID\u2026';if(errEl&&!note){errEl.hidden=true;errEl.textContent='';}try{const res=A.startSignIn();if(!res||!res.ok){if(res&&res.error==='not_configured')viewNotReady();else showErr('Could not open OG-ID automatically.',res&&res.url);}}catch(e){showErr('Could not start OG-ID sign-in. Please try again.');}};}
 function viewChecking(msg){clearCheckTimer();page(`<section class="center" aria-busy="true"><h1>Checking Access</h1><p id="chk-step">${esc(msg||'One moment while we confirm your OG-ID.')}</p><div id="chk-fallback" hidden><p class="notice" role="alert">This is taking longer than expected. Check your connection and try again.</p><button type="button" class="primary" id="chk-retry">Try Again</button><p class="fine"><button type="button" class="acct-item" id="chk-out">Sign Out</button></p></div></section>`,false);const fb=document.getElementById('chk-fallback'),rb=document.getElementById('chk-retry'),ob=document.getElementById('chk-out');if(rb)rb.onclick=()=>boot();if(ob)ob.onclick=doSignOut;checkTimer=setTimeout(()=>{if(fb)fb.hidden=false;},15000);}
-function viewDenied(){clearCheckTimer();page(`<section class="center"><h1>No Access</h1><p>This OG-ID account hasn't been given access to MINDTHERAPY Decisions. If you think it should have, ask the person who invited you.</p><button type="button" class="primary" id="denied-out">Sign Out</button></section>`,false);document.getElementById('denied-out').onclick=doSignOut;}
+function viewDenied(){clearCheckTimer();page(`<section class="center"><h1>No Access</h1><p>This OG-ID account hasn't been given access to ${esc(cfg.brand||"Decisions")} Decisions. If you think it should have, ask the person who invited you.</p><button type="button" class="primary" id="denied-out">Sign Out</button></section>`,false);document.getElementById('denied-out').onclick=doSignOut;}
 function viewNotReady(reason){clearCheckTimer();const detail=reason?` (${esc(reason)})`:'';page(`<section class="center"><h1>Couldn't Load Decisions</h1><p>Decisions couldn't finish loading right now${detail}. Please try again or sign out and back in.</p><button type="button" class="primary" id="nr-retry">Try Again</button><p class="fine"><button type="button" class="acct-item" id="nr-out">Sign Out</button></p></section>`,false);document.getElementById('nr-retry').onclick=()=>boot();document.getElementById('nr-out').onclick=doSignOut;}
 function viewSignedOut(){clearCheckTimer();page(`<section class="center"><h1>Signed Out</h1><p>You're signed out on this device. Your saved choices stay linked to your OG-ID account.</p><a class="primary" href="#/sign-in">Sign In Again</a></section>`,false);}
 async function doSignOut(){await A.signOut();pack=null;profile=null;acct=null;history.replaceState(null,'',location.pathname+'#/signed-out');viewSignedOut();say('Signed out');}
@@ -282,12 +282,12 @@ function bindUI(fList,bList){
 }
 async function boot(){
   try{
-    const cb=A.consumeCallback();
+    const cb=(A&&typeof A.consumeCallback==="function")?A.consumeCallback():null;
     if(cb&&!cb.ok){viewSignIn(cb.error==='unexpected_sign_in'?'Please start sign-in from this page.':'Sign-in could not be completed. Please try again.');return;}
-    if(location.hash==='#/signed-out'&&!A.token()){viewSignIn();return;}
-    if(!A.token()){viewSignIn();return;}
+    const hasTok=A&&(typeof A.token==="function"?A.token():(typeof A.getToken==="function"));if(location.hash==='#/signed-out'&&!hasTok){viewSignIn();return;}
+    if(!hasTok){viewSignIn();return;}
     viewChecking('One moment while we confirm your OG-ID.');
-    const r=await A.checkAccess();
+    const r=(A&&typeof A.checkAccess==="function")?await A.checkAccess():{state:"open",profile:(A&&typeof A.getProfile==="function"?A.getProfile():{})};
     if(r.state==='signed-out'){clearCheckTimer();viewSignIn();return;}
     if(r.state==='denied'){clearCheckTimer();viewDenied();return;}
     if(r.state!=='open'){viewNotReady(r.reason||'access_check_failed');return;}
@@ -304,6 +304,6 @@ async function boot(){
     viewNotReady(e&&e.message?String(e.message).slice(0,60):'unexpected_error');
   }
 }
-window.addEventListener('hashchange',()=>{if(location.hash==='#/sign-in'&&!A.token())viewSignIn();});
+window.addEventListener('hashchange',()=>{if(location.hash==='#/sign-in'&&!(A&&typeof A.token==="function"&&A.token()))viewSignIn();});
 boot();
 })();

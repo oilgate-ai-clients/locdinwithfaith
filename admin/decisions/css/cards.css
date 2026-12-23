@@ -327,7 +327,7 @@
 .wm { max-width: 100%; }
 .t-contacts li { overflow-wrap: anywhere; }
 
-/* Wordmark proportions matched to Studio 11/15 so Icon + MINDTHERAPY + AZ never clip */
+/* Wordmark proportions matched to Studio 11/15 so Icon + brand wordmark + AZ never clip */
 .d01f .wm { font-size: 8.4cqw; }
 .d02f .wm { font-size: 8.2cqw; }
 .d05f .wm-lg { font-size: 6.6cqw; }
@@ -380,7 +380,7 @@
 .d19b .t-tag { font-size: 2.95cqw; margin: 1.4cqw 0; }
 .d19b .t-contacts { font-size: 2.75cqw; line-height: 1.3; }
 
-/* cohesive-az-lockup: balanced full-scale MINDTHERAPY AZ with 0 overflow */
+/* cohesive-az-lockup: balanced full-scale brand wordmark with 0 overflow */
 .wm-t, .wm-az { font-family: inherit; font-weight: inherit; line-height: 1; }
 .wm { gap: .26em; }
 .d01f .wm { font-size: 7.4cqw; }
