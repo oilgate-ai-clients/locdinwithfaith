@@ -17,6 +17,11 @@ window.MT_LAYOUTS = function (copy, photoUrl) {
   // ctx: { wm(cls) -> wordmark html, qr(cls) -> qr html or '' }
   const D = [
     {
+      id: 'f01', orient: 'landscape', qr: false,
+      front: () => `<div class="face f01f"><img class="flow-bg" src="${esc(C.FLOW_FRONT_URL || '/assets/cards/faith-flow-front-01.webp')}" alt="" aria-hidden="true" draggable="false"><div class="f01f-ov"><img class="f01f-logo" src="${esc(C.LOGO_DARK_URL || '/assets/brand/logo-faith-dark.png')}" alt="Loc'd In with Faith" draggable="false"><p class="f01f-name">${esc(C.NAME_A)} ${esc(C.NAME_B)}</p><p class="f01f-role">${esc(C.ROLE)}</p><p class="f01f-svc">${esc(C.SERVICE)}</p></div></div>`,
+      back: () => `<div class="face f01b"><img class="flow-bg" src="${esc(C.FLOW_BACK_URL || '/assets/cards/faith-flow-back-01.webp')}" alt="" aria-hidden="true" draggable="false"><div class="f01b-ov"><div class="txt"><p class="t-name caps">${esc(C.NAME)}</p><p class="t-role">${esc(C.ROLE)}</p><p class="t-svc">${esc(C.SERVICE)}</p>${T.contacts()}</div><div class="f01-logo-mark"><img class="wm-logo" src="${esc(C.LOGO_LIGHT_URL || '/assets/brand/logo-faith-light.png')}" alt="Loc'd In with Faith" draggable="false"></div></div></div>`
+    },
+    {
       id: 'd01', orient: 'landscape', qr: false,
       front: (x) => `<div class="face d01f">${x.wm('wm-vertical')}</div>`,
       back: (x) => `<div class="face d01b"><div class="panel"><div class="col-l">${T.photo('ph')}${T.name()}${T.role()}</div><div class="rule"></div><div class="col-r">${x.wm('wm-sm')}${T.tag()}${T.svc()}${T.contacts()}</div></div></div>`

@@ -1,4 +1,22 @@
 (function(){
+  try {
+    if (/(?:\?|&)embed=1(?:&|$)/.test(location.search)) {
+      document.documentElement.classList.add('embed-mode');
+      var _sendH = function () {
+        var el = document.getElementById('app') || document.body;
+        var h = Math.max(el ? el.scrollHeight : 0, document.body ? document.body.scrollHeight : 0);
+        if (h > 100 && window.parent && window.parent !== window) {
+          window.parent.postMessage({ type: 'oilgate-decisions-height', height: Math.ceil(h) + 12 }, '*');
+        }
+      };
+      if (window.ResizeObserver) new ResizeObserver(_sendH).observe(document.documentElement);
+      window.addEventListener('load', _sendH);
+      window.addEventListener('resize', _sendH);
+      setInterval(_sendH, 600);
+    }
+  } catch (e) {}
+})();
+(function(){
 'use strict';
 const A=window.MT_AUTH,cfg=window.MT_CONFIG||{},app=document.getElementById('app'),live=document.getElementById('live');
 const say=(m)=>{live.textContent='';setTimeout(()=>{live.textContent=m;},30);};

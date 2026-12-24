@@ -242,3 +242,9 @@ html, body { max-width: 100%; overflow-x: clip !important; }
 .track { max-width: 100%; min-width: 0; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
 .filters, .seg-marks { min-width: 0; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
 .deck-group.size-life .slide, .slide { flex: 0 0 min(336px, calc(100vw - 32px)); max-width: min(336px, calc(100vw - 32px)); }
+
+
+/* === SEAMLESS EMBED MODE 2026-12-23 === */
+html.embed-mode, html.embed-mode body { background: transparent !important; min-height: 0 !important; height: auto !important; overflow-x: hidden; overflow-y: hidden; }
+html.embed-mode .top, html.embed-mode .fixture { display: none !important; }
+html.embed-mode main { max-width: 640px !important; margin: 0 !important; padding: 0 0 8px !important; }

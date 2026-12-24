@@ -14,9 +14,14 @@
     PHONE: "(480) 806-7675",
     LOCATION: "Central Phoenix, AZ",
     AZ: "AZ",
-    PORTRAIT_ALT: "Loc'd In with Faith featured look"
+    PORTRAIT_ALT: "Loc'd In with Faith featured look",
+    LOGO_DARK_URL: "/assets/brand/logo-faith-dark.png",
+    LOGO_LIGHT_URL: "/assets/brand/logo-faith-light.png",
+    FLOW_FRONT_URL: "/assets/cards/faith-flow-front-01.webp",
+    FLOW_BACK_URL: "/assets/cards/faith-flow-back-01.webp"
   };
   const DESIGNS = [
+    { id: "f01", title: "Flow Concept", palette: "Warm Alabaster, Terracotta & Obsidian", orient: "landscape", qr: false, boards: 0, note: "Full-bleed edge-to-edge Google Flow surface with verified Loc'd In with Faith details." },
     { id: "d01", title: "Editorial Classic", palette: "Warm Ivory & Obsidian", orient: "landscape", qr: false, boards: 0, note: "Verified Central Phoenix location label." },
     { id: "d02", title: "Split Portrait", palette: "Taupe, Ivory & Charcoal", orient: "landscape", qr: true, boards: 1, note: "Portrait paired with clean service details." },
     { id: "d03", title: "Name First Editorial", palette: "Ivory & Black", orient: "landscape", qr: true, boards: 2, note: "Bold typographic front with QR back." },
