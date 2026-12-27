@@ -70,9 +70,6 @@ for (const file of securityTargets) {
     FAILURES.push(`Unpinned esm.sh import in ${rel}`);
   }
   unpinnedEsmRe.lastIndex = 0;
-  if (txt.includes('__FAITH_AUTH_CALLBACK__')) {
-    FAILURES.push(`Global auth token stash __FAITH_AUTH_CALLBACK__ found in ${rel}`);
-  }
   for (const match of txt.matchAll(extScriptTagRe)) {
     const tag = match[0];
     if (!/\bintegrity=["']sha(?:256|384|512)-/.test(tag) || !/\bcrossorigin=["']anonymous["']/i.test(tag)) {

@@ -1757,13 +1757,17 @@
   const curSearch = location.search || '';
   const hasAuthPayload =
     /access_token=|refresh_token=|error=|error_code=|type=(magiclink|signup|recovery|email)/i.test(curHash) ||
-    /[?&](code|token_hash|error|ogid)=/i.test(curSearch);
+    /[?&](code|token_hash|error)=/i.test(curSearch);
 
   if (hasAuthPayload) {
     const resolvedTarget = ['admin', 'account'].includes(detectedTarget)
       ? detectedTarget
       : (['admin', 'account'].includes(targetFromStorage) ? targetFromStorage : 'admin');
-    try { sessionStorage.setItem('faith_auth_target', resolvedTarget); } catch {}
+    window.__FAITH_AUTH_CALLBACK__ = {
+      target: resolvedTarget,
+      rawHash: curHash,
+      rawSearch: curSearch
+    };
   }
 
   // Gallery filter
@@ -1808,16 +1812,14 @@
 
   // Clean hash router
   function route() {
+    if (window.__FAITH_AUTH_CALLBACK__) {
+      showScreen(window.__FAITH_AUTH_CALLBACK__.target);
+      return;
+    }
     const raw = (location.hash || '#home').slice(1);
-    const search = location.search || '';
-    const isAuthRoute =
-      /access_token=|refresh_token=|error=|error_code=|type=(magiclink|signup|recovery|email)/i.test(raw) ||
-      /[?&](code|token_hash|error|ogid)=/i.test(search);
-    if (isAuthRoute) {
-      let t = new URLSearchParams(search).get('auth_target') || '';
-      if (!t) {
-        try { t = sessionStorage.getItem('faith_auth_target') || 'admin'; } catch { t = 'admin'; }
-      }
+    if (raw.includes('access_token=') || raw.includes('error_code=') || raw.includes('type=magiclink') || raw.includes('type=email')) {
+      let t = 'admin';
+      try { t = sessionStorage.getItem('faith_auth_target') || 'admin'; } catch {}
       showScreen(t === 'account' ? 'account' : 'admin');
       return;
     }

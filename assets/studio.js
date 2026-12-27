@@ -4212,18 +4212,20 @@ async function refreshGlobalAuth() {
 
 async function processAuthCallbackOnBoot() {
   if (!live) return;
-  const rawHash = location.hash || '';
-  const rawSearch = location.search || '';
+  const cb = window.__FAITH_AUTH_CALLBACK__;
+  const rawHash = cb?.rawHash ?? location.hash ?? '';
+  const rawSearch = cb?.rawSearch ?? location.search ?? '';
   const searchParamsInit = new URLSearchParams(rawSearch);
   let isOgIdCallback = searchParamsInit.get('ogid') === '1';
   if (!isOgIdCallback) {
     try { isOgIdCallback = sessionStorage.getItem('faith_ogid_oauth_pending') === '1' && /access_token=|error=/i.test(rawHash); } catch { /* ignore */ }
   }
-  const hasCallback =
+  const hasCallback = !!cb ||
     /access_token=|refresh_token=|error=|error_code=|type=(magiclink|signup|recovery|email)/i.test(rawHash) ||
     /[?&](code|token_hash|error|ogid)=/i.test(rawSearch);
 
-  let target = searchParamsInit.get('auth_target') || '';
+  let target = cb?.target || '';
+  if (!target) target = searchParamsInit.get('auth_target') || '';
   if (!target) {
     try { target = sessionStorage.getItem('faith_auth_target') || ''; } catch { target = ''; }
   }
@@ -4297,6 +4299,7 @@ async function processAuthCallbackOnBoot() {
       authCallbackError = { target, message: humanAuthError(err) };
     } finally {
       authCallbackInFlight = false;
+      window.__FAITH_AUTH_CALLBACK__ = null;
       try {
         sessionStorage.removeItem('faith_auth_target');
         sessionStorage.removeItem('faith_ogid_oauth_pending');
