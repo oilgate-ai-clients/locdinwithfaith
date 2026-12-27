@@ -1,16 +1,84 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 
-import {
-  DEFAULT_CHECKOUT_FUNCTION_URL,
-  assertNoClientSideCapture,
-  mountFaithUniversalPayments,
-  startServerGuardedCheckout
-} from '../payments/universal-payments.js';
-
 const ROOT = path.resolve(import.meta.dirname, '..');
+
+const MIGRATION_PATH = path.join(
+  ROOT,
+  'supabase/migrations/20261227190600_harden_site_settings_rls.sql'
+);
+const ROLLBACK_PATH = path.join(
+  ROOT,
+  'supabase/rollbacks/20261227190601_undo_harden_site_settings_rls.sql'
+);
+const VERIFY_SQL_PATH = path.join(ROOT, 'scripts/check-rls-and-constraints.sql');
+
+const REQUIRED_PUBLIC_SITE_SETTINGS_KEYS = [
+  // Expo app & shared public catalog/branding settings
+  'services_json',
+  'studio_hours_json',
+  'app_booking_rules_json',
+  'app_business_json',
+  'app_location_schedule_json',
+  'app_payment_methods_json',
+  'app_portfolio_json',
+  'app_review_meta_json',
+  'app_visibility_json',
+  'active_logo',
+  'brand_logo_key',
+  'deposit_retwist',
+  'deposit_all3',
+  'deposit_reattach',
+  'deposit_mobile',
+  // Stripe deposit links & public payment settings
+  'stripe_deposit_20_url',
+  'stripe_deposit_50_url',
+  'stripe_publishable_key',
+  'stripe_payment_intent_endpoint',
+  'paypal_client_id',
+  'universal_payments_wallets_json',
+  'pay_cashapp',
+  'pay_venmo',
+  'pay_zelle',
+  'pay_applepay',
+  'pay_other',
+  // Public web site booking, media, and schema readiness settings
+  'booking_settings_json',
+  'cal_com_url',
+  'cal_slug_retwist',
+  'cal_slug_all3',
+  'cal_slug_reattach',
+  'cal_slug_mobile',
+  'hair_photo_policy',
+  'brand_icon_urls',
+  'reel_url_1',
+  'reel_url_2',
+  'reel_url_3',
+  'reel_url_4',
+  'personal_url_1',
+  'personal_url_2',
+  'personal_url_3',
+  'personal_url_4',
+  'sms_notifications_live',
+  'round3_schema_ready',
+  'real_site_schema_ready',
+  'round5_repair_schema_ready',
+  'round6_ux_schema_ready'
+];
+
+const PRIVATE_ADMIN_ONLY_KEYS = [
+  'app_decisions_json',
+  'app_booking_outcomes_json',
+  'app_stylist_notes_json',
+  'app_templates_json',
+  'app_comm_voice_json',
+  'app_admin_notifications_json',
+  'app_client_prefs_json',
+  'notifications_json'
+];
 
 function loadAuthModule(hostname) {
   const code = fs.readFileSync(path.join(ROOT, 'admin/decisions/js/auth.js'), 'utf8');
@@ -34,27 +102,9 @@ function loadAuthModule(hostname) {
   return { auth: windowObj.MT_AUTH, store };
 }
 
-function createMockRoot() {
-  const msgEl = { textContent: '', className: '' };
-  const actionArea = {
-    innerHTML: '',
-    querySelector: () => null
-  };
-  return {
-    innerHTML: '',
-    msgEl,
-    actionArea,
-    querySelector(selector) {
-      if (selector === '[data-up-msg]') return msgEl;
-      if (selector === '[data-up-action-area]') return actionArea;
-      return null;
-    }
-  };
-}
-
 async function testDecisionsAuthFailClosed() {
   // 1. Production / non-localhost must fail closed and reject writes
-  const prod = loadAuthModule('locdinwithfaith.oilgateai.com');
+  const prod = loadAuthModule('studio.example.com');
   assert.equal(prod.auth.configured(), false, 'configured() must be false outside localhost');
   assert.equal(prod.auth.hasSession(), false, 'hasSession() must be false outside localhost');
   assert.equal(prod.auth.token(), null, 'token() must be null outside localhost');
@@ -66,14 +116,21 @@ async function testDecisionsAuthFailClosed() {
     'checkAccess() must return denied outside localhost'
   );
   assert.equal(prod.auth.startSignIn().ok, false, 'startSignIn() must not succeed');
+  assert.equal((await prod.auth.handleRedirect()).ok, false, 'handleRedirect() must not succeed');
 
   const putRes = await prod.auth.api('/decisions', {
     method: 'PUT',
-    body: JSON.stringify({ note: 'unauthorized write' })
+    body: JSON.stringify({ note: 'blocked write' })
   });
   assert.equal(putRes.ok, false, 'PUT /decisions must be rejected outside localhost');
   assert.equal(putRes.status, 403, 'PUT /decisions must return 403 outside localhost');
   assert.equal(prod.store.size, 0, 'PUT /decisions outside localhost must not write to localStorage');
+
+  const postRes = await prod.auth.api('/content/copy.json', {
+    method: 'POST',
+    body: '{}'
+  });
+  assert.equal(postRes.status, 403, 'POST requests must return 403 outside localhost');
 
   const getDecisionsRes = await prod.auth.api('/decisions');
   assert.equal(getDecisionsRes.status, 403, 'GET /decisions must return 403 outside localhost');
@@ -97,145 +154,131 @@ async function testDecisionsAuthFailClosed() {
   assert.equal(local.store.size, 1, 'Localhost PUT writes to localStorage');
 }
 
-async function testUniversalPaymentsGuards() {
-  // 1. Direct guard assertions
-  assert.throws(
-    () => assertNoClientSideCapture({ checkoutMode: 'stripe_elements' }),
-    /create-booking-checkout/i
-  );
-  assert.throws(
-    () => assertNoClientSideCapture({ paymentIntentEndpoint: 'https://example.com/pi' }),
-    /create-booking-checkout/i
-  );
-  assert.throws(
-    () => assertNoClientSideCapture({ readyForPayPal: true }),
-    /PayPal/i
-  );
-  assert.doesNotThrow(() =>
-    assertNoClientSideCapture({ checkoutMode: 'setup_required', readyForPayPal: false })
+function testSiteSettingsMigration() {
+  assert.equal(
+    fs.existsSync(MIGRATION_PATH),
+    true,
+    'Timestamped migration supabase/migrations/20261227190600_harden_site_settings_rls.sql must exist'
   );
 
-  // 2. Reject unverified client-side Stripe PaymentIntent mode & render fallback checkout link
-  const stripeRoot = createMockRoot();
-  await assert.rejects(
-    () =>
-      mountFaithUniversalPayments({
-        root: stripeRoot,
-        booking: { id: '11111111-1111-1111-1111-111111111111', depositAmount: 20, savedToDb: true },
-        settings: {
-          stripe_publishable_key: 'pk_live_1234567890abcdef',
-          stripe_payment_intent_endpoint: 'https://example.com/create-payment-intent'
-        },
-        submitRequest: async () => {},
-        isCurrent: () => true,
-        setStatus: () => {}
-      }),
-    /Stripe PaymentIntent.*disabled.*create-booking-checkout/i
-  );
-  assert.match(
-    stripeRoot.actionArea.innerHTML,
-    /https:\/\/locdinwithfaith\.oilgateai\.com\/book/,
-    'Legacy Stripe Elements fallback must render a link to server-guarded booking checkout'
+  // Ensure old migration filename is removed
+  assert.equal(
+    fs.existsSync(path.join(ROOT, 'supabase/migrations/20261227_harden_site_settings_and_client_photos.sql')),
+    false,
+    'Old migration file 20261227_harden_site_settings_and_client_photos.sql must be removed'
   );
 
-  // 3. Reject unverified client-side PayPal capture & render fallback checkout link
-  const paypalRoot = createMockRoot();
-  await assert.rejects(
-    () =>
-      mountFaithUniversalPayments({
-        root: paypalRoot,
-        booking: { id: '22222222-2222-2222-2222-222222222222', depositAmount: 20, savedToDb: true },
-        settings: {
-          paypal_client_id: 'paypal-client-id-123'
-        },
-        submitRequest: async () => {},
-        isCurrent: () => true,
-        setStatus: () => {}
-      }),
-    /PayPal capture.*disabled.*create-booking-checkout/i
-  );
-  assert.match(
-    paypalRoot.actionArea.innerHTML,
-    /https:\/\/locdinwithfaith\.oilgateai\.com\/book/,
-    'Legacy PayPal fallback must render a link to server-guarded booking checkout'
-  );
+  const sql = fs.readFileSync(MIGRATION_PATH, 'utf8');
 
-  // 4. Server-guarded checkout sends only { bookingId, paymentChoice, saveCardOnFile } (never depositCents)
-  let capturedUrl = '';
-  let capturedBody = null;
-  const redirectResult = await startServerGuardedCheckout({
-    bookingId: '33333333-3333-3333-3333-333333333333',
-    paymentChoice: 'deposit',
-    saveCardOnFile: false,
-    fetchImpl: async (url, init) => {
-      capturedUrl = url;
-      capturedBody = JSON.parse(init.body);
-      return new Response(
-        JSON.stringify({ mode: 'stripe_redirect', sessionId: 'cs_test_1', url: 'https://checkout.stripe.com/c/pay/cs_test_1' }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } }
-      );
-    }
-  });
-  assert.equal(capturedUrl, DEFAULT_CHECKOUT_FUNCTION_URL);
-  assert.deepEqual(capturedBody, {
-    bookingId: '33333333-3333-3333-3333-333333333333',
-    paymentChoice: 'deposit',
-    saveCardOnFile: false
-  });
-  assert.equal('depositCents' in capturedBody, false, 'Must never send client-computed depositCents');
-  assert.equal('amountCents' in capturedBody, false, 'Must never send client-computed amountCents');
-  assert.equal(redirectResult.mode, 'stripe_redirect');
-  assert.equal(redirectResult.url, 'https://checkout.stripe.com/c/pay/cs_test_1');
+  // Drops all 3 previous SELECT policies before recreating site_settings_public_read
+  assert.match(sql, /ALTER TABLE IF EXISTS public\.site_settings ENABLE ROW LEVEL SECURITY;/);
+  assert.match(sql, /DROP POLICY IF EXISTS "public read settings" ON public\.site_settings;/);
+  assert.match(sql, /DROP POLICY IF EXISTS "public read stripe payment links" ON public\.site_settings;/);
+  assert.match(sql, /DROP POLICY IF EXISTS "site_settings_public_read" ON public\.site_settings;/);
+  assert.match(sql, /CREATE POLICY "site_settings_public_read" ON public\.site_settings/);
+  assert.match(sql, /OR public\.is_studio_admin\(\)/);
 
-  // 5. Reject non-create-booking-checkout endpoints
-  await assert.rejects(
-    () =>
-      startServerGuardedCheckout({
-        bookingId: '33333333-3333-3333-3333-333333333333',
-        checkoutEndpoint: 'https://evil.example/steal-payment'
-      }),
-    /create-booking-checkout/i
+  // Extract policy body (excluding SQL comments) to check allowed/excluded keys
+  const sqlNoComments = sql.replace(/--.*$/gm, '');
+
+  for (const key of REQUIRED_PUBLIC_SITE_SETTINGS_KEYS) {
+    assert.equal(
+      sqlNoComments.includes(`'${key}'`),
+      true,
+      `Migration must keep public site_settings key '${key}' readable`
+    );
+  }
+
+  for (const key of PRIVATE_ADMIN_ONLY_KEYS) {
+    assert.equal(
+      sqlNoComments.includes(`'${key}'`),
+      false,
+      `Migration must NOT expose private/admin key '${key}' in public read policy`
+    );
+  }
+
+  // Must NOT touch client_photos at all
+  assert.equal(
+    /client_photos/i.test(sql),
+    false,
+    'Migration must not contain any public.client_photos statements'
   );
 }
 
-function testStaticInvariants() {
-  const studioJs = fs.readFileSync(path.join(ROOT, 'assets/studio.js'), 'utf8');
+function testRollbackSql() {
   assert.equal(
-    studioJs.includes("from('client-photos').getPublicUrl"),
-    false,
-    'assets/studio.js must not call getPublicUrl for client-photos'
-  );
-  assert.equal(
-    studioJs.includes('p.public_url'),
-    false,
-    'assets/studio.js must not render p.public_url'
-  );
-  assert.equal(
-    studioJs.includes('item.public_url'),
-    false,
-    'assets/studio.js must not render item.public_url'
-  );
-  assert.match(
-    studioJs,
-    /from\('client-photos'\)\.createSignedUrl\(/,
-    'assets/studio.js must use createSignedUrl for client-photos'
+    fs.existsSync(ROLLBACK_PATH),
+    true,
+    'Timestamped rollback supabase/rollbacks/20261227190601_undo_harden_site_settings_rls.sql must exist'
   );
 
-  const migrationSql = fs.readFileSync(
-    path.join(ROOT, 'supabase/migrations/20261227_harden_site_settings_and_client_photos.sql'),
-    'utf8'
-  );
-  assert.match(migrationSql, /DROP POLICY IF EXISTS "public read settings" ON public\.site_settings;/);
-  assert.match(migrationSql, /DROP POLICY IF EXISTS "public read stripe payment links" ON public\.site_settings;/);
+  // Confirm no undo/rollback file was placed inside supabase/migrations/
+  const migrations = fs.readdirSync(path.join(ROOT, 'supabase/migrations'));
+  for (const file of migrations) {
+    assert.equal(
+      /undo|rollback/i.test(file),
+      false,
+      `Rollback file must not be placed in supabase/migrations/: ${file}`
+    );
+  }
+
+  const sql = fs.readFileSync(ROLLBACK_PATH, 'utf8');
+
+  // Restores all 3 original policies from main
+  assert.match(sql, /CREATE POLICY "public read settings" ON public\.site_settings/i);
+  assert.match(sql, /CREATE POLICY "public read stripe payment links" ON public\.site_settings/i);
+  assert.match(sql, /CREATE POLICY "site_settings_public_read" ON public\.site_settings/i);
+
+  // Restores original Stripe links and app_decisions_json from main
+  assert.equal(sql.includes("'stripe_deposit_20_url'"), true, 'Rollback must restore stripe_deposit_20_url');
+  assert.equal(sql.includes("'stripe_deposit_50_url'"), true, 'Rollback must restore stripe_deposit_50_url');
+  assert.equal(sql.includes("'app_decisions_json'"), true, 'Rollback must restore original app_decisions_json policy on main');
+  assert.equal(sql.includes("'round6_ux_schema_ready'"), true, 'Rollback must restore round6-ux.sql public read settings keys');
+
+  // Must NOT touch client_photos
   assert.equal(
-    migrationSql.includes("'app_decisions_json'"),
+    /client_photos/i.test(sql),
     false,
-    'Migration must not include app_decisions_json in site_settings_public_read'
+    'Rollback must not contain any public.client_photos statements'
   );
-  assert.match(migrationSql, /ADD CONSTRAINT client_photos_public_url_check/);
+}
+
+function testVerifySqlAndUntouchedFiles() {
+  const verifySql = fs.readFileSync(VERIFY_SQL_PATH, 'utf8');
+  assert.equal(
+    /client_photos/i.test(verifySql),
+    false,
+    'Verification SQL must not include client_photos checks'
+  );
+  assert.match(verifySql, /stripe_deposit_20_url/);
+  assert.match(verifySql, /stripe_deposit_50_url/);
+  assert.match(verifySql, /app_decisions_json/);
+
+  // Verify payments/universal-payments.js and assets/studio.js are identical to origin/main (when git ref is available)
+  try {
+    const diffOut = execFileSync(
+      'git',
+      ['diff', 'origin/main', '--', 'assets/studio.js', 'payments/universal-payments.js'],
+      { cwd: ROOT, encoding: 'utf8' }
+    ).trim();
+    assert.equal(
+      diffOut,
+      '',
+      'assets/studio.js and payments/universal-payments.js must be identical to origin/main'
+    );
+  } catch (err) {
+    // Fallback static checks if origin/main ref is unavailable in a shallow clone
+    if (!/unknown revision|not a git repository/i.test(String(err.stderr || err.message))) {
+      throw err;
+    }
+    const paymentsJs = fs.readFileSync(path.join(ROOT, 'payments/universal-payments.js'), 'utf8');
+    assert.match(paymentsJs, /stripe_elements/, 'payments/universal-payments.js must remain untouched');
+    assert.match(paymentsJs, /paypal/i, 'payments/universal-payments.js must remain untouched');
+  }
 }
 
 await testDecisionsAuthFailClosed();
-await testUniversalPaymentsGuards();
-testStaticInvariants();
+testSiteSettingsMigration();
+testRollbackSql();
+testVerifySqlAndUntouchedFiles();
 console.log('LEGACY GATES & HARDENING CHECKS PASSED');

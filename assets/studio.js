@@ -1850,17 +1850,6 @@ function setClientAuthMode(mode) {
   if (pwForm) pwForm.hidden = mode !== 'password';
 }
 
-async function createClientPhotoSignedUrl(storagePath) {
-  if (!sb || !storagePath) return '';
-  try {
-    const { data, error } = await sb.storage.from('client-photos').createSignedUrl(storagePath, 300);
-    if (error) return '';
-    return data?.signedUrl || '';
-  } catch {
-    return '';
-  }
-}
-
 function renderClientPhotos(rows = [], note = '') {
   const grid = $('#client-photo-grid');
   if (!grid) return;
@@ -1872,7 +1861,7 @@ function renderClientPhotos(rows = [], note = '') {
     const fig = document.createElement('figure');
     fig.className = 'client-photo-item';
     const img = document.createElement('img');
-    if (item.signedUrl) img.src = item.signedUrl;
+    img.src = item.public_url;
     img.alt = item.caption || item.category || 'Client loc photo';
     const cap = document.createElement('figcaption');
     const txt = document.createElement('span');
@@ -1903,13 +1892,7 @@ async function loadClientPhotos() {
       .eq('user_id', session.user.id)
       .order('created_at', { ascending: false });
     if (error) throw error;
-    const rows = await Promise.all(
-      (data || []).map(async item => ({
-        ...item,
-        signedUrl: await createClientPhotoSignedUrl(item.storage_path)
-      }))
-    );
-    renderClientPhotos(rows);
+    renderClientPhotos(data || []);
   } catch {
     renderClientPhotos([], 'Could not load photos right now.');
   }
@@ -2389,13 +2372,14 @@ function wireClientAccount() {
           upsert: false
         });
         if (up.error) throw Error(up.error.message);
+        const publicUrl = sb.storage.from('client-photos').getPublicUrl(path).data.publicUrl;
         const ins = await sb.from('client_photos').insert({
           user_id: session.user.id,
           user_email: session.user.email || '',
           category,
           caption,
           storage_path: path,
-          public_url: ''
+          public_url: publicUrl
         });
         if (ins.error) throw Error(ins.error.message);
       }
@@ -2661,17 +2645,11 @@ async function loadAdminClientPhotos() {
       list.innerHTML = '<p style="color:var(--muted)">Client hair consultation and inspo photos uploaded in My Account appear here.</p>';
       return;
     }
-    const signedPhotos = await Promise.all(
-      clientPhotosAdmin.map(async p => ({
-        ...p,
-        signedUrl: await createClientPhotoSignedUrl(p.storage_path)
-      }))
-    );
-    list.replaceChildren(...signedPhotos.map(p => {
+    list.replaceChildren(...clientPhotosAdmin.map(p => {
       const card = document.createElement('div');
       card.className = 'slot-card';
       card.innerHTML = `
-        ${p.signedUrl ? `<img src="${escapeHtml(p.signedUrl)}" alt="${escapeHtml(p.caption || p.category || 'Client photo')}">` : ''}
+        <img src="${escapeHtml(p.public_url)}" alt="${escapeHtml(p.caption || p.category || 'Client photo')}">
         <div>
           <b style="display:block;font-size:12.5px">${escapeHtml(p.category || 'consultation')}</b>
           <span style="font-size:11.5px;color:var(--dmuted);display:block">${escapeHtml(p.user_email || 'Signed-in client')}</span>
