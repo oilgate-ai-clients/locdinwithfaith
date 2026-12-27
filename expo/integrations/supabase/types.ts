@@ -49,6 +49,8 @@ export type Database = {
         Insert: {
           appointment_label?: string
           appointment_time?: string | null
+          booking_access_token_expires_at?: string | null
+          booking_access_token_hash?: string | null
           cal_booking_uid?: string | null
           client_change_request?: string
           client_change_requested_at?: string | null
@@ -79,6 +81,8 @@ export type Database = {
         Update: {
           appointment_label?: string
           appointment_time?: string | null
+          booking_access_token_expires_at?: string | null
+          booking_access_token_hash?: string | null
           cal_booking_uid?: string | null
           client_change_request?: string
           client_change_requested_at?: string | null
@@ -305,11 +309,11 @@ export type Database = {
     Functions: {
       admin_email_allowed: { Args: { p_email: string }; Returns: boolean }
       attach_deposit_proof: {
-        Args: { p_booking_id: string; p_proof_path: string }
+        Args: { p_access_token?: string | null; p_booking_id: string; p_proof_path: string }
         Returns: boolean
       }
       attach_hair_photo: {
-        Args: { p_booking_id: string; p_path: string }
+        Args: { p_access_token?: string | null; p_booking_id: string; p_path: string }
         Returns: boolean
       }
       booking_busy_intervals: {

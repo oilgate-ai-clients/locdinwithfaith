@@ -1484,9 +1484,18 @@ function renderBookingScreen() {
   }
 }
 
+function generateBookingAccessToken() {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+}
+
 async function insertBookingRecord(record) {
   const client = await ensureSupabaseClient();
   if (!client) throw Error('Booking backend is temporarily unavailable.');
+
+  const guestAccessToken = session?.user?.id ? null : (record.booking_access_token || generateBookingAccessToken());
+  if (guestAccessToken) record.booking_access_token = guestAccessToken;
 
   const payload = {
     id: record.id,
@@ -1509,13 +1518,19 @@ async function insertBookingRecord(record) {
     payload.email_updates_opt_in = !!record.email_updates_opt_in;
     payload.sms_updates_opt_in = false;
   }
+  if (guestAccessToken) {
+    payload.booking_access_token_hash = guestAccessToken;
+  }
 
   let res = await client.from('bookings').insert(payload);
-  if (res.error && round5SchemaReady && ['PGRST204', '42703'].includes(res.error.code)) {
+  if (res.error && ['PGRST204', '42703'].includes(res.error.code)) {
     const fallbackPayload = { ...payload };
-    delete fallbackPayload.user_id;
-    delete fallbackPayload.email_updates_opt_in;
-    delete fallbackPayload.sms_updates_opt_in;
+    delete fallbackPayload.booking_access_token_hash;
+    if (round5SchemaReady) {
+      delete fallbackPayload.user_id;
+      delete fallbackPayload.email_updates_opt_in;
+      delete fallbackPayload.sms_updates_opt_in;
+    }
     res = await client.from('bookings').insert(fallbackPayload);
   }
   if (res.error) throw Error(res.error.message || 'Could not save booking request.');
@@ -1648,7 +1663,7 @@ function hairStatus(row) {
   return paths.length ? 'received' : 'needed';
 }
 
-async function uploadHairPhoto(bookingId, file) {
+async function uploadHairPhoto(bookingId, file, accessToken = null) {
   if (!isImageFile(file)) throw Error('Images only (JPG, PNG, WEBP, or HEIC).');
   if (file.size > MAX_CLIENT_PHOTO_BYTES) throw Error('Each photo must be under 10 MB.');
   const client = await ensureSupabaseClient();
@@ -1656,7 +1671,13 @@ async function uploadHairPhoto(bookingId, file) {
   const path = `${bookingId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeFileExt(file.name)}`;
   const up = await client.storage.from('hair-photos').upload(path, file, { contentType: file.type || 'image/jpeg', upsert: false });
   if (up.error) throw Error(up.error.message || 'Upload could not complete.');
-  const rpc = await client.rpc('attach_hair_photo', { p_booking_id: bookingId, p_path: path });
+  const rpcArgs = accessToken
+    ? { p_booking_id: bookingId, p_path: path, p_access_token: accessToken }
+    : { p_booking_id: bookingId, p_path: path };
+  let rpc = await client.rpc('attach_hair_photo', rpcArgs);
+  if (rpc.error && accessToken && rpc.error.code === 'PGRST202') {
+    rpc = await client.rpc('attach_hair_photo', { p_booking_id: bookingId, p_path: path });
+  }
   if (rpc.error) throw Error(rpc.error.message);
   if (rpc.data !== true) throw Error('Photo saved, but it could not be linked to this booking.');
   return path;
@@ -1706,7 +1727,7 @@ function wireHairStep() {
     }
     st.textContent = `Sending ${files.length} photo${files.length === 1 ? '' : 's'} privately to Faith…`;
     try {
-      for (const f of files) await uploadHairPhoto(activeBooking.id, f);
+      for (const f of files) await uploadHairPhoto(activeBooking.id, f, activeBooking.accessToken || null);
       st.textContent = 'Hair photo received! Faith will see it with your booking.';
       st.classList.add('ok');
       if (badge) { badge.textContent = 'Received ✓'; badge.className = 'status-badge ok'; }
@@ -1812,10 +1833,11 @@ function wireBookingInteractions() {
       const bookingId = (crypto?.randomUUID) ? crypto.randomUUID() : ('r-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10));
 
       const quote = bookingQuote();
+      const accessToken = session?.user?.id ? null : generateBookingAccessToken();
       activeBooking = {
         id: bookingId, name, email, phone, service: sel.serviceDisplay,
         timeIso: localIso, timeLabel, depositAmount: sel.depositAmount,
-        estimatedTotal: quote.total, savedToDb: false
+        estimatedTotal: quote.total, savedToDb: false, accessToken
       };
       st.textContent = '';
       showDepositProofStep(activeBooking, {
@@ -1823,7 +1845,8 @@ function wireBookingInteractions() {
         service_name: sel.serviceDisplay, duration_minutes: quote.duration,
         estimated_total: quote.total, appointment_time: localIso,
         appointment_label: timeLabel, deposit_amount: sel.depositAmount,
-        source: 'site_request', notes, email_updates_opt_in: emailOptIn
+        source: 'site_request', notes, email_updates_opt_in: emailOptIn,
+        booking_access_token: accessToken
       });
     };
   }

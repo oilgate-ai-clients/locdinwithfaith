@@ -23,7 +23,7 @@ import { Toggle } from "@/components/native";
 import { TopBar } from "@/components/top-bar";
 import { Input } from "@/components/ui/Input";
 import { Text } from "@/components/ui/Text";
-import { createBooking, plainError, readBusy, readMyProfile, sendBookingNotification, startBookingCheckout } from "@/lib/api";
+import { createBooking, generateBookingAccessToken, plainError, readBusy, readMyProfile, sendBookingNotification, startBookingCheckout } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { appointmentLabel, bookingDays, type Busy, dayParts, partOfDay, phoenixInstant, reconcileSlot, slotsForDay, timeLabel } from "@/lib/availability";
 import { bookingNote, serviceLine } from "@/lib/bookings";
@@ -378,6 +378,7 @@ export default function BookScreen() {
     const start = phoenixInstant(day.key, slot);
     const label = appointmentLabel(start);
     const bookingId = randomUUID();
+    const bookingAccessToken = userId ? undefined : generateBookingAccessToken();
     const paymentTag =
       payFull
         ? `Pay in full upfront (${money(q.total)})`
@@ -412,12 +413,14 @@ export default function BookScreen() {
         email_updates_opt_in: emailUpdates,
         sms_updates_opt_in: smsUpdates,
         user_id: userId,
+        ...(bookingAccessToken ? { booking_access_token_hash: bookingAccessToken } : {}),
       });
 
       const checkout = await startBookingCheckout({
         bookingId,
         paymentChoice: payFull ? "full" : "deposit",
         saveCardOnFile: !payFull && saveCardOnFile,
+        ...(bookingAccessToken ? { bookingAccessToken } : {}),
       });
 
       // Best-effort initial booking-received notification (server verifies bookingId + opt-ins).

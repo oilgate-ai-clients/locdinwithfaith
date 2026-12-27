@@ -65,6 +65,20 @@ export async function readSiteImages(): Promise<SiteImageRow[]> {
   return unwrap(await db().from("site_images").select("*").order("updated_at", { ascending: true }));
 }
 
+const BOOKING_CLIENT_COLUMNS =
+  "id,client_name,client_email,client_phone,service_name,duration_minutes,estimated_total,appointment_time,appointment_label,deposit_amount,status,source,notes,proof_path,proof_uploaded_at,confirmed_by,confirmed_at,created_at,cal_booking_uid,user_id,email_updates_opt_in,sms_updates_opt_in,sms_consent_at,client_change_request,client_change_requested_at,hair_photo_paths,hair_photo_received_at,hair_photo_reminded_at";
+
+/** Generates a 64-character lowercase hex access token for guest booking ownership verification. */
+export function generateBookingAccessToken(): string {
+  const bytes = new Uint8Array(32);
+  const webCrypto = (globalThis as { crypto?: { getRandomValues?: (arr: Uint8Array) => Uint8Array } }).crypto;
+  if (!webCrypto?.getRandomValues) {
+    throw new Error("Secure random generator is unavailable.");
+  }
+  webCrypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export interface NewBooking {
   id: string;
   client_name: string;
@@ -80,6 +94,7 @@ export interface NewBooking {
   email_updates_opt_in: boolean;
   sms_updates_opt_in: boolean;
   user_id?: string;
+  booking_access_token_hash?: string | null;
 }
 
 /** A booking request, saved awaiting Faith's confirmation and deposit, the same way her website saves one. */
@@ -103,6 +118,7 @@ export async function startBookingCheckout(input: {
   bookingId: string;
   paymentChoice: "deposit" | "full";
   saveCardOnFile: boolean;
+  bookingAccessToken?: string;
 }): Promise<CheckoutSessionResult> {
   try {
     const { data, error } = await db().functions.invoke("create-booking-checkout", { body: input });
@@ -144,7 +160,7 @@ export async function sendBookingNotification(input: {
 // ---- A signed-in client ------------------------------------------------------------------------------------------
 
 export async function readMyBookings(userId: string): Promise<BookingRow[]> {
-  return unwrap(await db().from("bookings").select("*").eq("user_id", userId).order("created_at", { ascending: false }).limit(200));
+  return unwrap(await db().from("bookings").select(BOOKING_CLIENT_COLUMNS).eq("user_id", userId).order("created_at", { ascending: false }).limit(200));
 }
 
 export async function readMyProfile(userId: string): Promise<ProfileRow | null> {
@@ -215,7 +231,7 @@ export async function readAdminEmailAllowed(email: string): Promise<boolean> {
 }
 
 export async function readAllBookings(): Promise<BookingRow[]> {
-  return unwrap(await db().from("bookings").select("*").order("created_at", { ascending: false }).limit(1000));
+  return unwrap(await db().from("bookings").select(BOOKING_CLIENT_COLUMNS).order("created_at", { ascending: false }).limit(1000));
 }
 
 export async function updateBooking(id: string, patch: Partial<Pick<BookingRow, "status" | "confirmed_by" | "confirmed_at" | "appointment_time" | "appointment_label" | "notes">>): Promise<void> {
