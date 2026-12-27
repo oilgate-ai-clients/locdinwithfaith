@@ -2,10 +2,10 @@
 // - Accepts `{ bookingId, type, turnstileToken }` (never trusts client recipient email/phone/opt-ins or dollar amounts)
 // - `booking_received` verifies Turnstile (when configured), enforces per-IP rate limits, and atomically claims the booking once
 // - All other types require a verified `is_studio_admin()` JWT
-// - Derives displayed pricing strictly from SERVER_MENU + site_settings
-// - Restricts SMS to valid US/Canada NANP (+1) numbers when sms_notifications_live is enabled
+// - Derives displayed pricing from SERVER_MENU + site_settings for `booking_received`, and uses saved booking amounts for studio-sent emails
+// - Restricts SMS to valid US/Canada NANP (+1) numbers unless sms_notifications_live is explicitly set to "false"
 
-import { deriveNotificationQuote, normalizeNanpPhone } from "../_shared/notification-guard.ts";
+import { deriveNotificationQuote, deriveSavedBookingQuote, normalizeNanpPhone } from "../_shared/notification-guard.ts";
 import { SERVER_MENU } from "../_shared/server-menu.ts";
 import { completedVisit } from "../_shared/visit-status.ts";
 
@@ -236,14 +236,22 @@ export async function handleRequest(req: Request, deps: NotificationDeps): Promi
   const serviceName = (booking.service_name ?? "Loc appointment").trim();
   const when = (booking.appointment_label ?? "Time to be confirmed").trim();
 
-  // Derive displayed pricing strictly from SERVER_MENU + studio settings, never client-written booking columns.
-  const quote = deriveNotificationQuote({
-    serviceName,
-    notes: booking.notes,
-    type,
-    menu: SERVER_MENU,
-    settings: settingsMap,
-  });
+  // For unauthenticated `booking_received` emails, derive pricing strictly from SERVER_MENU + studio settings.
+  // For studio-triggered emails, use the amount saved on the booking record.
+  const quote =
+    type === "booking_received"
+      ? deriveNotificationQuote({
+          serviceName,
+          notes: booking.notes,
+          type,
+          menu: SERVER_MENU,
+          settings: settingsMap,
+        })
+      : deriveSavedBookingQuote({
+          depositAmount: booking.deposit_amount,
+          estimatedTotal: booking.estimated_total,
+          type,
+        });
   const depositDollars = quote.depositDollars;
   const totalDollars = quote.totalDollars;
   const amountLine = quote.amountLine;
@@ -320,7 +328,7 @@ export async function handleRequest(req: Request, deps: NotificationDeps): Promi
     const to = normalizeNanpPhone(booking.client_phone);
     if (!to) {
       smsStatus = "skipped_invalid_region";
-    } else if (settingsMap.sms_notifications_live !== "true") {
+    } else if (String(settingsMap.sms_notifications_live ?? "").trim().toLowerCase() === "false") {
       smsStatus = "skipped_unconfigured";
     } else {
       const sid = getEnv("TWILIO_ACCOUNT_SID");

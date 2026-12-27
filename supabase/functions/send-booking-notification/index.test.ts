@@ -30,8 +30,8 @@ interface BookingRecord {
   client_phone: string;
   service_name: string;
   appointment_label: string;
-  deposit_amount: number;
-  estimated_total: number;
+  deposit_amount: number | null;
+  estimated_total: number | null;
   status: string;
   notes: string;
   created_at: string;
@@ -252,7 +252,8 @@ registerTest("2. International SMS blocking: admin booking_confirmed with +44770
   assertEquals(twilioCalls, 0, "Twilio must never be invoked for international numbers");
 });
 
-registerTest("3. Guest first SMS and email: valid booking_received with US/Canada phone sends both email and first SMS when sms_notifications_live is true", async () => {
+registerTest("3. Guest first SMS and email: missing sms_notifications_live is treated as ON, international blocked, and explicit false disables SMS", async () => {
+  // Missing sms_notifications_live setting (no row in site_settings) -> treated as ON
   const booking = makeBooking({
     client_phone: "(555) 555-0100",
     sms_updates_opt_in: true,
@@ -260,7 +261,7 @@ registerTest("3. Guest first SMS and email: valid booking_received with US/Canad
   });
   const stub = createStubSupabase({
     bookings: [booking],
-    settings: { sms_notifications_live: "true" },
+    settings: {},
   });
 
   let twilioCalls = 0;
@@ -293,8 +294,33 @@ registerTest("3. Guest first SMS and email: valid booking_received with US/Canad
   assertEquals(body.email, "sent");
   assertEquals(body.sms, "sent");
   assertEquals(resendCalls, 1);
-  assertEquals(twilioCalls, 1, "Twilio must be invoked for valid NANP guest booking_received when sms_notifications_live is true");
+  assertEquals(twilioCalls, 1, "Twilio must be invoked when sms_notifications_live is missing");
   assertEquals(twilioTo, "+15555550100");
+
+  // Empty string sms_notifications_live is also treated as ON
+  const emptySettingBooking = makeBooking({
+    id: "44444444-4444-4444-8444-444444444444",
+    client_phone: "(555) 555-0100",
+    sms_updates_opt_in: true,
+    email_updates_opt_in: true,
+  });
+  const emptySettingStub = createStubSupabase({
+    bookings: [emptySettingBooking],
+    settings: { sms_notifications_live: "" },
+  });
+  const emptySettingRes = await handleRequest(
+    new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "cf-connecting-ip": "203.0.113.14" },
+      body: JSON.stringify({ bookingId: emptySettingBooking.id, type: "booking_received" }),
+    }),
+    { createClient: emptySettingStub.createClient, getEnv: baseEnv(), fetchFn, now: () => BASE_NOW },
+  );
+  assertEquals(emptySettingRes.status, 200);
+  const emptySettingBody = (await emptySettingRes.json()) as { email: string; sms: string };
+  assertEquals(emptySettingBody.email, "sent");
+  assertEquals(emptySettingBody.sms, "sent");
+  assertEquals(twilioCalls, 2, "Twilio must be invoked when sms_notifications_live is empty string");
 
   // International phone on booking_received is still blocked without calling Twilio
   const intlBooking = makeBooking({
@@ -319,32 +345,34 @@ registerTest("3. Guest first SMS and email: valid booking_received with US/Canad
   const intlBody = (await intlRes.json()) as { email: string; sms: string };
   assertEquals(intlBody.email, "sent");
   assertEquals(intlBody.sms, "skipped_invalid_region");
-  assertEquals(twilioCalls, 1, "Twilio must not be invoked for international guest numbers");
+  assertEquals(twilioCalls, 2, "Twilio must not be invoked for international guest numbers");
 
-  // When sms_notifications_live is not enabled, guest SMS returns skipped_unconfigured while email still sends
-  const unliveBooking = makeBooking({
-    id: "33333333-3333-4333-8333-333333333333",
-    client_phone: "(555) 555-0100",
-    sms_updates_opt_in: true,
-    email_updates_opt_in: true,
-  });
-  const unliveStub = createStubSupabase({
-    bookings: [unliveBooking],
-    settings: { sms_notifications_live: "false" },
-  });
-  const unliveRes = await handleRequest(
-    new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "cf-connecting-ip": "203.0.113.16" },
-      body: JSON.stringify({ bookingId: unliveBooking.id, type: "booking_received" }),
-    }),
-    { createClient: unliveStub.createClient, getEnv: baseEnv(), fetchFn, now: () => BASE_NOW },
-  );
-  assertEquals(unliveRes.status, 200);
-  const unliveBody = (await unliveRes.json()) as { email: string; sms: string };
-  assertEquals(unliveBody.email, "sent");
-  assertEquals(unliveBody.sms, "skipped_unconfigured");
-  assertEquals(twilioCalls, 1, "Twilio must not be invoked when sms_notifications_live is false");
+  // When sms_notifications_live is explicitly "false" (case-insensitive), SMS returns skipped_unconfigured while email still sends
+  for (const [idx, flagVal] of ["false", "FALSE", " False "].entries()) {
+    const unliveBooking = makeBooking({
+      id: `33333333-3333-4333-8333-33333333333${idx}`,
+      client_phone: "(555) 555-0100",
+      sms_updates_opt_in: true,
+      email_updates_opt_in: true,
+    });
+    const unliveStub = createStubSupabase({
+      bookings: [unliveBooking],
+      settings: { sms_notifications_live: flagVal },
+    });
+    const unliveRes = await handleRequest(
+      new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "cf-connecting-ip": `203.0.113.${16 + idx}` },
+        body: JSON.stringify({ bookingId: unliveBooking.id, type: "booking_received" }),
+      }),
+      { createClient: unliveStub.createClient, getEnv: baseEnv(), fetchFn, now: () => BASE_NOW },
+    );
+    assertEquals(unliveRes.status, 200);
+    const unliveBody = (await unliveRes.json()) as { email: string; sms: string };
+    assertEquals(unliveBody.email, "sent");
+    assertEquals(unliveBody.sms, "skipped_unconfigured");
+    assertEquals(twilioCalls, 2, `Twilio must not be invoked when sms_notifications_live is ${JSON.stringify(flagVal)}`);
+  }
 });
 
 registerTest("4. Server-derived quote rendering: forged deposit_amount=0 and estimated_total=1 render SERVER_MENU pricing in email HTML", async () => {
@@ -515,13 +543,16 @@ registerTest("6. Admin auth guard, valid NANP admin SMS, and HTML escaping are p
   assert(capturedHtml.includes("&lt;script&gt;alert(1)&lt;/script&gt;"), "HTML should contain escaped client_name");
 });
 
-registerTest("7. Paid-in-full email with no exact server-side price renders Paid in full cleanly without $0 or variable estimate", async () => {
-  for (const serviceName of ["Full-Head Reattachment", "Custom Consultation"]) {
+registerTest("7. Paid-in-full email with no exact saved price (0 or null) renders Paid in full cleanly without $0", async () => {
+  for (const [serviceName, savedTotal] of [
+    ["Full-Head Reattachment", 0],
+    ["Custom Consultation", null],
+  ] as const) {
     const booking = makeBooking({
       status: "confirmed",
       service_name: serviceName,
       deposit_amount: 0,
-      estimated_total: 0,
+      estimated_total: savedTotal,
       email_updates_opt_in: true,
       sms_updates_opt_in: false,
     });
@@ -550,7 +581,57 @@ registerTest("7. Paid-in-full email with no exact server-side price renders Paid
   }
 });
 
-registerTest("8. All existing guest email types still send without regression", async () => {
+registerTest("8. Studio-sent emails use saved booking amounts (including custom/adjusted prices)", async () => {
+  const studioTypes = ["booking_confirmed", "paid_in_full", "tip_and_review", "reschedule"] as const;
+  for (const type of studioTypes) {
+    // Custom adjusted booking amounts that differ from SERVER_MENU ("Retwist + Style" is $20 / $70 in SERVER_MENU)
+    const booking = makeBooking({
+      status: "confirmed",
+      service_name: "Retwist + Style",
+      deposit_amount: 45,
+      estimated_total: 185,
+      email_updates_opt_in: true,
+      sms_updates_opt_in: false,
+    });
+    const stub = createStubSupabase({
+      bookings: [booking],
+      isAdmin: true,
+      settings: {
+        app_booking_outcomes_json: JSON.stringify({ [BOOKING_ID]: { outcome: "completed" } }),
+      },
+    });
+
+    let capturedHtml = "";
+    const fetchFn: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("api.resend.com")) {
+        capturedHtml = (JSON.parse(String(init?.body ?? "{}")) as { html?: string }).html ?? "";
+        return new Response(JSON.stringify({ id: `email_${type}` }), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch to ${url}`);
+    };
+
+    const req = new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer admin-jwt" },
+      body: JSON.stringify({ bookingId: BOOKING_ID, type }),
+    });
+    const res = await handleRequest(req, { createClient: stub.createClient, getEnv: baseEnv(), fetchFn, now: () => BASE_NOW });
+    assertEquals(res.status, 200, `${type} should return 200`);
+    if (type === "paid_in_full") {
+      assert(capturedHtml.includes("Total: $185 (paid in full)"), `paid_in_full should render saved $185 total, got: ${capturedHtml}`);
+      assert(capturedHtml.includes("is paid in full ($185)."), `paid_in_full body should include saved $185 total`);
+    } else {
+      assert(
+        capturedHtml.includes("Deposit: $45 toward $185 estimated total"),
+        `${type} should render saved $45 deposit and $185 total, got: ${capturedHtml}`,
+      );
+    }
+    assert(!capturedHtml.includes("$70"), `${type} must not overwrite saved booking amount with SERVER_MENU $70`);
+  }
+});
+
+registerTest("9. All existing guest email types still send without regression", async () => {
   const emailTypes = ["booking_received", "booking_confirmed", "paid_in_full", "tip_and_review", "reschedule"] as const;
   for (const type of emailTypes) {
     const booking = makeBooking({

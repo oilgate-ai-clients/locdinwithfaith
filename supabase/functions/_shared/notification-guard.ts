@@ -80,3 +80,41 @@ export function deriveNotificationQuote(input: {
     amountLine: `Estimated starting total: from $${minTotal} (Faith confirms final price and deposit)`,
   };
 }
+
+/** Format display pricing from saved booking amounts for studio/admin-triggered notifications. */
+export function deriveSavedBookingQuote(input: {
+  depositAmount?: number | null;
+  estimatedTotal?: number | null;
+  type: string;
+}): ServerQuoteSummary {
+  const rawDeposit = input.depositAmount === null || input.depositAmount === undefined ? NaN : Number(input.depositAmount);
+  const rawTotal = input.estimatedTotal === null || input.estimatedTotal === undefined ? NaN : Number(input.estimatedTotal);
+  const depositDollars = Number.isFinite(rawDeposit) && rawDeposit >= 0 ? rawDeposit : 0;
+  const hasPositiveTotal = Number.isFinite(rawTotal) && rawTotal > 0;
+
+  if (input.type === "paid_in_full") {
+    if (hasPositiveTotal) {
+      return {
+        knownService: true,
+        depositDollars,
+        totalDollars: rawTotal,
+        amountLine: `Total: $${rawTotal} (paid in full)`,
+      };
+    }
+    return {
+      knownService: true,
+      depositDollars,
+      totalDollars: null,
+      amountLine: "Paid in full",
+    };
+  }
+
+  const totalDollars = Number.isFinite(rawTotal) && rawTotal >= 0 ? rawTotal : 0;
+  return {
+    knownService: true,
+    depositDollars,
+    totalDollars,
+    amountLine: `Deposit: $${depositDollars} toward $${totalDollars} estimated total`,
+  };
+}
+

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { deriveNotificationQuote, normalizeNanpPhone } from "../../supabase/functions/_shared/notification-guard";
+import { deriveNotificationQuote, deriveSavedBookingQuote, normalizeNanpPhone } from "../../supabase/functions/_shared/notification-guard";
 import { SERVER_MENU } from "../../supabase/functions/_shared/server-menu";
 
 test("normalizeNanpPhone allows valid US/Canada numbers and blocks international numbers", () => {
@@ -126,6 +126,50 @@ test("deriveNotificationQuote renders Paid in full cleanly when paid_in_full has
   expect(unknownAddOnPaid.knownService).toBe(false);
   expect(unknownAddOnPaid.totalDollars).toBeNull();
   expect(unknownAddOnPaid.amountLine).toBe("Paid in full");
+});
+
+test("deriveSavedBookingQuote uses saved booking amounts for studio-sent emails and renders Paid in full when price is unset", () => {
+  const confirmed = deriveSavedBookingQuote({
+    depositAmount: 45,
+    estimatedTotal: 185,
+    type: "booking_confirmed",
+  });
+  expect(confirmed.depositDollars).toBe(45);
+  expect(confirmed.totalDollars).toBe(185);
+  expect(confirmed.amountLine).toBe("Deposit: $45 toward $185 estimated total");
+
+  const paidWithSavedPrice = deriveSavedBookingQuote({
+    depositAmount: 50,
+    estimatedTotal: 325,
+    type: "paid_in_full",
+  });
+  expect(paidWithSavedPrice.depositDollars).toBe(50);
+  expect(paidWithSavedPrice.totalDollars).toBe(325);
+  expect(paidWithSavedPrice.amountLine).toBe("Total: $325 (paid in full)");
+
+  for (const emptyTotal of [null, undefined, 0, -25]) {
+    const paidWithoutPrice = deriveSavedBookingQuote({
+      depositAmount: 20,
+      estimatedTotal: emptyTotal,
+      type: "paid_in_full",
+    });
+    expect(paidWithoutPrice.totalDollars).toBeNull();
+    expect(paidWithoutPrice.amountLine).toBe("Paid in full");
+  }
+
+  const rescheduled = deriveSavedBookingQuote({
+    depositAmount: 30,
+    estimatedTotal: 110,
+    type: "reschedule",
+  });
+  expect(rescheduled.amountLine).toBe("Deposit: $30 toward $110 estimated total");
+
+  const tipReview = deriveSavedBookingQuote({
+    depositAmount: 25,
+    estimatedTotal: 95,
+    type: "tip_and_review",
+  });
+  expect(tipReview.amountLine).toBe("Deposit: $25 toward $95 estimated total");
 });
 
 test("hardening migration revokes limiter function from public, anon, and authenticated and matching rollback restores main schema", () => {
