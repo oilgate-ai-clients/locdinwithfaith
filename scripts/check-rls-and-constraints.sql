@@ -31,6 +31,14 @@ BEGIN
     RAISE EXCEPTION 'site_settings_public_read must NOT expose app_decisions_json to anonymous readers';
   END IF;
 
+  IF position('stripe_publishable_key' IN COALESCE(v_qual, '')) > 0
+     OR position('stripe_payment_intent_endpoint' IN COALESCE(v_qual, '')) > 0
+     OR position('paypal_client_id' IN COALESCE(v_qual, '')) > 0
+     OR position('universal_payments_wallets_json' IN COALESCE(v_qual, '')) > 0
+     OR position('booking_settings_json' IN COALESCE(v_qual, '')) > 0 THEN
+    RAISE EXCEPTION 'site_settings_public_read must NOT expose keys that main keeps private';
+  END IF;
+
   IF position('stripe_deposit_20_url' IN COALESCE(v_qual, '')) = 0
      OR position('stripe_deposit_50_url' IN COALESCE(v_qual, '')) = 0 THEN
     RAISE EXCEPTION 'site_settings_public_read must keep Stripe deposit links readable';
@@ -41,13 +49,17 @@ END $$;
 INSERT INTO public.site_settings (key, value)
 VALUES
   ('app_decisions_json', '{"notes":"internal admin test"}'),
+  ('stripe_publishable_key', 'pk_test_private_check'),
+  ('stripe_payment_intent_endpoint', 'https://example.invalid/payment-intent'),
+  ('paypal_client_id', 'paypal_test_private_check'),
+  ('universal_payments_wallets_json', '{}'),
   ('stripe_deposit_20_url', 'https://buy.stripe.com/test_20'),
   ('stripe_deposit_50_url', 'https://buy.stripe.com/test_50'),
   ('services_json', '[]'),
   ('studio_hours_json', '{}')
 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
 
--- 3. Confirm anon cannot read app_decisions_json, while public keys remain readable
+-- 3. Confirm anon cannot read app_decisions_json or private payment/wallet keys, while public keys remain readable
 SET LOCAL ROLE anon;
 DO $$
 DECLARE
@@ -56,10 +68,16 @@ DECLARE
 BEGIN
   SELECT count(*) INTO v_private_count
   FROM public.site_settings
-  WHERE key = 'app_decisions_json';
+  WHERE key IN (
+    'app_decisions_json',
+    'stripe_publishable_key',
+    'stripe_payment_intent_endpoint',
+    'paypal_client_id',
+    'universal_payments_wallets_json'
+  );
 
   IF v_private_count <> 0 THEN
-    RAISE EXCEPTION 'Expected anon to read 0 rows for app_decisions_json, got %', v_private_count;
+    RAISE EXCEPTION 'Expected anon to read 0 rows for private keys, got %', v_private_count;
   END IF;
 
   SELECT count(*) INTO v_public_count

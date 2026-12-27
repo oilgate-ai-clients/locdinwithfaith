@@ -16,42 +16,33 @@ const ROLLBACK_PATH = path.join(
 );
 const VERIFY_SQL_PATH = path.join(ROOT, 'scripts/check-rls-and-constraints.sql');
 
-const REQUIRED_PUBLIC_SITE_SETTINGS_KEYS = [
-  // Expo app & shared public catalog/branding settings
-  'services_json',
-  'studio_hours_json',
-  'app_booking_rules_json',
-  'app_business_json',
-  'app_location_schedule_json',
-  'app_payment_methods_json',
-  'app_portfolio_json',
-  'app_review_meta_json',
-  'app_visibility_json',
+// Exact union of public.site_settings SELECT keys on main across:
+//   1. "public read settings" (supabase/round6-ux.sql)
+//   2. "public read stripe payment links" (supabase/round7-booking-calendar.sql)
+//   3. "site_settings_public_read" (supabase/migrations/20261221_faith_decisions_hub.sql)
+// MINUS 'app_decisions_json'.
+const EXPECTED_PUBLIC_SITE_SETTINGS_KEYS = [
   'active_logo',
-  'brand_logo_key',
-  'deposit_retwist',
-  'deposit_all3',
-  'deposit_reattach',
-  'deposit_mobile',
-  // Stripe deposit links & public payment settings
-  'stripe_deposit_20_url',
-  'stripe_deposit_50_url',
-  'stripe_publishable_key',
-  'stripe_payment_intent_endpoint',
-  'paypal_client_id',
-  'universal_payments_wallets_json',
-  'pay_cashapp',
-  'pay_venmo',
-  'pay_zelle',
-  'pay_applepay',
-  'pay_other',
-  // Public web site booking, media, and schema readiness settings
-  'booking_settings_json',
   'cal_com_url',
   'cal_slug_retwist',
   'cal_slug_all3',
   'cal_slug_reattach',
   'cal_slug_mobile',
+  'pay_cashapp',
+  'pay_venmo',
+  'pay_zelle',
+  'pay_applepay',
+  'pay_other',
+  'deposit_retwist',
+  'deposit_all3',
+  'deposit_reattach',
+  'deposit_mobile',
+  'round3_schema_ready',
+  'real_site_schema_ready',
+  'round5_repair_schema_ready',
+  'round6_ux_schema_ready',
+  'studio_hours_json',
+  'services_json',
   'hair_photo_policy',
   'brand_icon_urls',
   'reel_url_1',
@@ -63,14 +54,25 @@ const REQUIRED_PUBLIC_SITE_SETTINGS_KEYS = [
   'personal_url_3',
   'personal_url_4',
   'sms_notifications_live',
-  'round3_schema_ready',
-  'real_site_schema_ready',
-  'round5_repair_schema_ready',
-  'round6_ux_schema_ready'
+  'stripe_deposit_20_url',
+  'stripe_deposit_50_url',
+  'app_booking_rules_json',
+  'app_business_json',
+  'app_location_schedule_json',
+  'app_payment_methods_json',
+  'app_portfolio_json',
+  'app_review_meta_json',
+  'app_visibility_json',
+  'brand_logo_key'
 ];
 
 const PRIVATE_ADMIN_ONLY_KEYS = [
   'app_decisions_json',
+  'stripe_publishable_key',
+  'stripe_payment_intent_endpoint',
+  'paypal_client_id',
+  'universal_payments_wallets_json',
+  'booking_settings_json',
   'app_booking_outcomes_json',
   'app_stylist_notes_json',
   'app_templates_json',
@@ -80,9 +82,9 @@ const PRIVATE_ADMIN_ONLY_KEYS = [
   'notifications_json'
 ];
 
-function loadAuthModule(hostname) {
+function loadAuthModule({ hostname = 'studio.example.com', initialStorage = {}, fetchImpl } = {}) {
   const code = fs.readFileSync(path.join(ROOT, 'admin/decisions/js/auth.js'), 'utf8');
-  const store = new Map();
+  const store = new Map(Object.entries(initialStorage));
   const localStorage = {
     getItem: (k) => (store.has(k) ? store.get(k) : null),
     setItem: (k, v) => { store.set(k, String(v)); },
@@ -92,66 +94,171 @@ function loadAuthModule(hostname) {
   const windowObj = {
     location: { hostname }
   };
+  const fetchCalls = [];
   const sandbox = {
     window: windowObj,
     localStorage,
     Response,
-    fetch: async () => new Response('', { status: 200 })
+    fetch: async (url, init) => {
+      fetchCalls.push({ url, init });
+      if (fetchImpl) return fetchImpl(url, init);
+      return new Response('false', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
   };
   vm.runInNewContext(code, sandbox, { filename: 'admin/decisions/js/auth.js' });
-  return { auth: windowObj.MT_AUTH, store };
+  return { auth: windowObj.MT_AUTH, store, fetchCalls };
 }
 
-async function testDecisionsAuthFailClosed() {
-  // 1. Production / non-localhost must fail closed and reject writes
-  const prod = loadAuthModule('studio.example.com');
-  assert.equal(prod.auth.configured(), false, 'configured() must be false outside localhost');
-  assert.equal(prod.auth.hasSession(), false, 'hasSession() must be false outside localhost');
-  assert.equal(prod.auth.token(), null, 'token() must be null outside localhost');
-  assert.equal(await prod.auth.getToken(), null, 'getToken() must be null outside localhost');
-  assert.equal(prod.auth.getProfile(), null, 'getProfile() must be null outside localhost');
+async function testDecisionsAuth() {
+  // 1. Unauthenticated visitor must fail closed and be denied API access
+  const anon = loadAuthModule();
+  assert.equal(anon.auth.configured(), true, 'configured() reflects Supabase config presence');
+  assert.equal(anon.auth.hasSession(), false, 'hasSession() must be false without stored session');
+  assert.equal(anon.auth.token(), null, 'token() must be null without stored session');
+  assert.equal(await anon.auth.getToken(), null, 'getToken() must be null without stored session');
+  assert.equal(anon.auth.getProfile(), null, 'getProfile() must be null without stored session');
   assert.deepEqual(
-    { ...(await prod.auth.checkAccess()) },
-    { state: 'denied', profile: null },
-    'checkAccess() must return denied outside localhost'
+    { ...(await anon.auth.checkAccess()) },
+    { state: 'signed-out', profile: null },
+    'checkAccess() must return signed-out without stored session'
   );
-  assert.equal(prod.auth.startSignIn().ok, false, 'startSignIn() must not succeed');
-  assert.equal((await prod.auth.handleRedirect()).ok, false, 'handleRedirect() must not succeed');
+  assert.equal(anon.auth.startSignIn().ok, false, 'startSignIn() must not auto-grant access');
+  assert.equal((await anon.auth.handleRedirect()).ok, false, 'handleRedirect() must not auto-grant access');
 
-  const putRes = await prod.auth.api('/decisions', {
+  const anonPut = await anon.auth.api('/decisions', {
     method: 'PUT',
     body: JSON.stringify({ note: 'blocked write' })
   });
-  assert.equal(putRes.ok, false, 'PUT /decisions must be rejected outside localhost');
-  assert.equal(putRes.status, 403, 'PUT /decisions must return 403 outside localhost');
-  assert.equal(prod.store.size, 0, 'PUT /decisions outside localhost must not write to localStorage');
+  assert.equal(anonPut.status, 403, 'PUT /decisions must return 403 for unauthenticated visitors');
+  assert.equal(anon.store.size, 0, 'Unauthenticated PUT /decisions must not write to localStorage');
 
-  const postRes = await prod.auth.api('/content/copy.json', {
-    method: 'POST',
-    body: '{}'
+  const anonGet = await anon.auth.api('/decisions');
+  assert.equal(anonGet.status, 403, 'GET /decisions must return 403 for unauthenticated visitors');
+
+  const anonCopy = await anon.auth.api('/content/copy.json');
+  assert.equal(anonCopy.status, 403, 'GET /content/copy.json must return 403 for unauthenticated visitors');
+
+  // 2. Expired session must be treated as signed out
+  const expired = loadAuthModule({
+    initialStorage: {
+      'faith-studio-auth': JSON.stringify({
+        access_token: 'expired-token',
+        expires_at: Math.floor(Date.now() / 1000) - 60,
+        user: { email: 'admin@example.test' }
+      })
+    }
   });
-  assert.equal(postRes.status, 403, 'POST requests must return 403 outside localhost');
-
-  const getDecisionsRes = await prod.auth.api('/decisions');
-  assert.equal(getDecisionsRes.status, 403, 'GET /decisions must return 403 outside localhost');
-
-  const fallbackRes = await prod.auth.api('/me');
-  assert.equal(fallbackRes.status, 403, 'Unknown API routes must return 403 outside localhost');
-
-  // 2. Localhost still fails closed for session/access by default, while permitting local preview writes
-  const local = loadAuthModule('localhost');
-  assert.equal(local.auth.hasSession(), false, 'hasSession() must remain false by default on localhost');
+  assert.equal(expired.auth.hasSession(), false, 'Expired session must not count as active session');
+  assert.equal(expired.auth.token(), null, 'Expired session must return null token');
   assert.deepEqual(
-    { ...(await local.auth.checkAccess()) },
-    { state: 'denied', profile: null },
-    'checkAccess() must remain denied by default on localhost'
+    { ...(await expired.auth.checkAccess()) },
+    { state: 'signed-out', profile: null },
+    'Expired session must return signed-out'
   );
-  const localPut = await local.auth.api('/decisions', {
-    method: 'PUT',
-    body: JSON.stringify({ note: 'local preview' })
+
+  // 3. Signed-in NON-admin user (is_studio_admin returns false) must be denied
+  const nonAdmin = loadAuthModule({
+    initialStorage: {
+      'faith-studio-auth': JSON.stringify({
+        access_token: 'client-jwt-token',
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+        user: { email: 'client@example.test' }
+      })
+    },
+    fetchImpl: async (url) => {
+      assert.match(String(url), /\/rest\/v1\/rpc\/is_studio_admin$/);
+      return new Response('false', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
   });
-  assert.equal(localPut.status, 200, 'PUT /decisions may succeed on localhost');
-  assert.equal(local.store.size, 1, 'Localhost PUT writes to localStorage');
+  assert.equal(nonAdmin.auth.hasSession(), true, 'Non-admin has a stored session');
+  assert.deepEqual(
+    { ...(await nonAdmin.auth.checkAccess()) },
+    { state: 'denied', profile: null },
+    'Non-admin must receive denied from checkAccess()'
+  );
+  assert.equal(nonAdmin.auth.getProfile(), null, 'Non-admin must not receive a profile');
+  const nonAdminPut = await nonAdmin.auth.api('/decisions', {
+    method: 'PUT',
+    body: JSON.stringify({ note: 'blocked non-admin write' })
+  });
+  assert.equal(nonAdminPut.status, 403, 'Non-admin PUT /decisions must return 403');
+  assert.equal(nonAdmin.store.has('faith-decisions-hub-v6'), false, 'Non-admin write must not persist');
+
+  // 4. Network error during is_studio_admin RPC must fail closed
+  const rpcErr = loadAuthModule({
+    initialStorage: {
+      'faith-studio-auth': JSON.stringify({
+        access_token: 'err-jwt-token',
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+        user: { email: 'admin@example.test' }
+      })
+    },
+    fetchImpl: async () => {
+      throw new Error('network down');
+    }
+  });
+  assert.deepEqual(
+    { ...(await rpcErr.auth.checkAccess()) },
+    { state: 'denied', profile: null },
+    'RPC network failure must fail closed with denied'
+  );
+  assert.equal((await rpcErr.auth.api('/decisions')).status, 403, 'RPC network failure must deny API access');
+
+  // 5. Verified signed-in studio admin (both web & Expo storage keys) can open and use Decisions
+  for (const storageKey of ['faith-studio-auth', 'sb-ibialnlmhcdinleajkud-auth-token']) {
+    const admin = loadAuthModule({
+      initialStorage: {
+        [storageKey]: JSON.stringify({
+          access_token: 'admin-jwt-token',
+          expires_at: Math.floor(Date.now() / 1000) + 3600,
+          user: {
+            email: 'admin@example.test',
+            user_metadata: { full_name: 'Test Admin' }
+          }
+        })
+      },
+      fetchImpl: async (url, init) => {
+        if (String(url).endsWith('/rest/v1/rpc/is_studio_admin')) {
+          assert.equal(init.method, 'POST');
+          assert.equal(init.headers.Authorization, 'Bearer admin-jwt-token');
+          return new Response('true', { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return new Response('', { status: 200 });
+      }
+    });
+
+    assert.equal(admin.auth.hasSession(), true, `Admin session in ${storageKey} must be detected`);
+    assert.equal(admin.auth.token(), 'admin-jwt-token', `Admin token in ${storageKey} must be returned`);
+    const access = await admin.auth.checkAccess();
+    assert.deepEqual(
+      { ...access, profile: { ...access.profile } },
+      { state: 'open', profile: { name: 'Test Admin', email: 'admin@example.test' } },
+      `Verified studio admin (${storageKey}) must be granted open access`
+    );
+    assert.deepEqual(
+      { ...admin.auth.getProfile() },
+      { name: 'Test Admin', email: 'admin@example.test' },
+      'Verified studio admin must have profile populated'
+    );
+
+    const copyRes = await admin.auth.api('/content/copy.json');
+    assert.equal(copyRes.status, 200, 'Verified admin can read /content/copy.json');
+
+    const putRes = await admin.auth.api('/decisions', {
+      method: 'PUT',
+      body: JSON.stringify({ decisions: { card: 'd01' } })
+    });
+    assert.equal(putRes.status, 200, 'Verified admin can save decisions');
+
+    const getRes = await admin.auth.api('/decisions');
+    assert.equal(getRes.status, 200, 'Verified admin can read saved decisions');
+    assert.deepEqual(await getRes.json(), { decisions: { card: 'd01' } });
+
+    await admin.auth.signOut();
+    assert.equal(admin.auth.hasSession(), false, 'signOut() must clear stored session');
+    assert.equal(admin.auth.getProfile(), null, 'signOut() must clear verified profile');
+    assert.equal((await admin.auth.api('/decisions')).status, 403, 'Signed-out admin must be denied API access');
+  }
 }
 
 function testSiteSettingsMigration() {
@@ -178,16 +285,24 @@ function testSiteSettingsMigration() {
   assert.match(sql, /CREATE POLICY "site_settings_public_read" ON public\.site_settings/);
   assert.match(sql, /OR public\.is_studio_admin\(\)/);
 
-  // Extract policy body (excluding SQL comments) to check allowed/excluded keys
+  // Extract policy body (excluding SQL comments) to check exact allowed/excluded keys
   const sqlNoComments = sql.replace(/--.*$/gm, '');
 
-  for (const key of REQUIRED_PUBLIC_SITE_SETTINGS_KEYS) {
-    assert.equal(
-      sqlNoComments.includes(`'${key}'`),
-      true,
-      `Migration must keep public site_settings key '${key}' readable`
-    );
-  }
+  // Must NOT introduce wildcard LIKE predicates that main does not have
+  assert.equal(
+    /\bLIKE\b/i.test(sqlNoComments),
+    false,
+    'Migration must NOT add LIKE wildcards that main does not expose publicly'
+  );
+
+  const inMatch = sqlNoComments.match(/key\s+IN\s*\(([\s\S]*?)\)/i);
+  assert.ok(inMatch, 'Migration must define key IN (...) list');
+  const actualKeys = [...inMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  assert.deepEqual(
+    [...actualKeys].sort(),
+    [...EXPECTED_PUBLIC_SITE_SETTINGS_KEYS].sort(),
+    'Migration must expose STRICTLY the exact union of main public site_settings keys minus app_decisions_json'
+  );
 
   for (const key of PRIVATE_ADMIN_ONLY_KEYS) {
     assert.equal(
@@ -253,6 +368,8 @@ function testVerifySqlAndUntouchedFiles() {
   assert.match(verifySql, /stripe_deposit_20_url/);
   assert.match(verifySql, /stripe_deposit_50_url/);
   assert.match(verifySql, /app_decisions_json/);
+  assert.match(verifySql, /stripe_publishable_key/);
+  assert.match(verifySql, /paypal_client_id/);
 
   // Verify payments/universal-payments.js and assets/studio.js are identical to origin/main (when git ref is available)
   try {
@@ -277,7 +394,7 @@ function testVerifySqlAndUntouchedFiles() {
   }
 }
 
-await testDecisionsAuthFailClosed();
+await testDecisionsAuth();
 testSiteSettingsMigration();
 testRollbackSql();
 testVerifySqlAndUntouchedFiles();
