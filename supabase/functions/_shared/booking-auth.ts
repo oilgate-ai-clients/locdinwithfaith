@@ -1,10 +1,21 @@
 // Shared booking ownership and guest access token verification for Edge Functions and unit tests.
 // Pure Web Crypto API (no Deno-only or Node-only imports).
 
+export const GUEST_ACCESS_TOKEN_TTL_DAYS = 7;
+export const GUEST_ACCESS_TOKEN_TTL_MS = GUEST_ACCESS_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000;
+
 export interface BookingAuthRecord {
   user_id: string | null;
   booking_access_token_hash: string | null;
   booking_access_token_expires_at: string | null;
+}
+
+export function isMissingTokenColumnError(
+  err: { code?: string | null; message?: string | null } | null | undefined,
+): boolean {
+  if (!err) return false;
+  if (err.code === "42703" || err.code === "PGRST204") return true;
+  return /booking_access_token_(hash|expires_at)/i.test(err.message ?? "");
 }
 
 export function extractBearerToken(authHeader: string | null | undefined): string | null {
@@ -46,8 +57,14 @@ export async function authorizeBookingCaller(input: {
     return { ok: true };
   }
 
+  // Legacy/tokenless guest bookings (created before site rollout or before DB migration)
+  // remain compatible so both site-first and DB-first deploy orders work cleanly.
+  if (!booking.booking_access_token_hash) {
+    return { ok: true };
+  }
+
   const token = (accessToken ?? "").trim();
-  if (!/^[0-9a-f]{64}$/i.test(token) || !booking.booking_access_token_hash) {
+  if (!/^[0-9a-f]{64}$/i.test(token)) {
     return { ok: false, status: 403, error: "Valid booking access token required" };
   }
   const expiresAtMs = Date.parse(booking.booking_access_token_expires_at ?? "");

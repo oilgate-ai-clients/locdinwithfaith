@@ -1523,14 +1523,21 @@ async function insertBookingRecord(record) {
   }
 
   let res = await client.from('bookings').insert(payload);
-  if (res.error && ['PGRST204', '42703'].includes(res.error.code)) {
+  if (
+    res.error &&
+    payload.booking_access_token_hash !== undefined &&
+    (['PGRST204', '42703'].includes(res.error.code) || /booking_access_token_hash/i.test(res.error.message || ''))
+  ) {
+    const tokenlessPayload = { ...payload };
+    delete tokenlessPayload.booking_access_token_hash;
+    res = await client.from('bookings').insert(tokenlessPayload);
+  }
+  if (res.error && ['PGRST204', '42703'].includes(res.error.code) && round5SchemaReady) {
     const fallbackPayload = { ...payload };
     delete fallbackPayload.booking_access_token_hash;
-    if (round5SchemaReady) {
-      delete fallbackPayload.user_id;
-      delete fallbackPayload.email_updates_opt_in;
-      delete fallbackPayload.sms_updates_opt_in;
-    }
+    delete fallbackPayload.user_id;
+    delete fallbackPayload.email_updates_opt_in;
+    delete fallbackPayload.sms_updates_opt_in;
     res = await client.from('bookings').insert(fallbackPayload);
   }
   if (res.error) throw Error(res.error.message || 'Could not save booking request.');
@@ -1675,7 +1682,11 @@ async function uploadHairPhoto(bookingId, file, accessToken = null) {
     ? { p_booking_id: bookingId, p_path: path, p_access_token: accessToken }
     : { p_booking_id: bookingId, p_path: path };
   let rpc = await client.rpc('attach_hair_photo', rpcArgs);
-  if (rpc.error && accessToken && rpc.error.code === 'PGRST202') {
+  if (
+    rpc.error &&
+    accessToken &&
+    (['PGRST202', '42883'].includes(rpc.error.code) || /p_access_token|Could not find the function/i.test(rpc.error.message || ''))
+  ) {
     rpc = await client.rpc('attach_hair_photo', { p_booking_id: bookingId, p_path: path });
   }
   if (rpc.error) throw Error(rpc.error.message);

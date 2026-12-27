@@ -99,11 +99,24 @@ export interface NewBooking {
 
 /** A booking request, saved awaiting Faith's confirmation and deposit, the same way her website saves one. */
 export async function createBooking(booking: NewBooking): Promise<void> {
-  check(
-    await db()
-      .from("bookings")
-      .insert({ ...booking, status: "pending_deposit", source: "site_request", sms_consent_at: booking.sms_updates_opt_in ? new Date().toISOString() : null }),
-  );
+  const row = {
+    ...booking,
+    status: "pending_deposit",
+    source: "site_request",
+    sms_consent_at: booking.sms_updates_opt_in ? new Date().toISOString() : null,
+  };
+  let res = await db().from("bookings").insert(row);
+  if (
+    res.error &&
+    row.booking_access_token_hash !== undefined &&
+    (res.error.code === "PGRST204" ||
+      res.error.code === "42703" ||
+      /booking_access_token_hash/i.test(res.error.message ?? ""))
+  ) {
+    const { booking_access_token_hash: _omit, ...legacyRow } = row;
+    res = await db().from("bookings").insert(legacyRow);
+  }
+  check(res);
 }
 
 export interface CheckoutSessionResult {
