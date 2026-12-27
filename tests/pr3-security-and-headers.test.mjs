@@ -67,7 +67,11 @@ test('pinned and vendored browser & Edge Function dependencies are present and u
 
   const denoJson = JSON.parse(read('supabase/functions/deno.json'));
   assert.equal(denoJson.lock, './deno.lock');
-  assert.equal(denoJson.imports?.['@supabase/supabase-js'], 'npm:@supabase/supabase-js@2.120.1');
+  assert.equal(
+    denoJson.imports?.['@supabase/supabase-js'],
+    undefined,
+    'supabase/functions/deno.json must not define a shared @supabase/supabase-js alias'
+  );
 
   for (const fnName of [
     'create-booking-checkout',
@@ -77,8 +81,13 @@ test('pinned and vendored browser & Edge Function dependencies are present and u
     const fnSrc = read(`supabase/functions/${fnName}/index.ts`);
     assert.match(
       fnSrc,
+      /from\s+["']npm:@supabase\/supabase-js@2\.120\.1["']/,
+      `${fnName} must directly import npm:@supabase/supabase-js@2.120.1`
+    );
+    assert.doesNotMatch(
+      fnSrc,
       /from\s+["']@supabase\/supabase-js["']/,
-      `${fnName} must import @supabase/supabase-js via deno.json`
+      `${fnName} must not import @supabase/supabase-js through a shared alias`
     );
     assert.doesNotMatch(
       fnSrc,

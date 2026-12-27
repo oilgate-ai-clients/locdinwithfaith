@@ -1,6 +1,3 @@
 {
-  "lock": "./deno.lock",
-  "imports": {
-    "@supabase/supabase-js": "npm:@supabase/supabase-js@2.120.1"
-  }
+  "lock": "./deno.lock"
 }
