@@ -3,6 +3,72 @@
 // establish a real Supabase session verified via public.is_studio_admin(),
 // and remain compatible regardless of site vs. database deploy order.
 
+function classifyExchangeHttpError(status, data) {
+  const code = typeof data?.code === 'string' ? data.code : '';
+  const appError = typeof data?.error === 'string' ? data.error.trim() : '';
+  const gatewayDetail = String(data?.message || data?.msg || appError || '').trim();
+
+  if (status === 401) {
+    const isExpiredOgId =
+      code === 'ogid_session_expired' ||
+      (appError.length > 0 && /oilgate id|og-id/i.test(appError));
+    if (isExpiredOgId) {
+      return {
+        ok: false,
+        invalidToken: true,
+        reason: 'expired_signin',
+        error: 'Your Oilgate ID sign-in expired. Please sign in again.'
+      };
+    }
+    return {
+      ok: false,
+      gatewayRefused: true,
+      reason: 'gateway_refusal',
+      status,
+      error: gatewayDetail
+        ? `Studio sign-in gateway refused the request (HTTP ${status}: ${gatewayDetail}).`
+        : `Studio sign-in gateway refused the request (HTTP ${status}).`
+    };
+  }
+
+  if (status === 403) {
+    if (code === 'email_not_confirmed' || (appError.length > 0 && /confirm/i.test(appError))) {
+      return {
+        ok: false,
+        unauthorized: true,
+        emailUnconfirmed: true,
+        reason: 'email_not_confirmed',
+        error: appError || 'Confirm your Oilgate ID email address before signing in to Studio Admin.'
+      };
+    }
+    if (code === 'not_authorized' || (appError.length > 0 && /not authorized/i.test(appError))) {
+      return {
+        ok: false,
+        unauthorized: true,
+        reason: 'not_authorized',
+        error: "That email isn't authorized for Studio Admin."
+      };
+    }
+    return {
+      ok: false,
+      gatewayRefused: true,
+      reason: 'gateway_refusal',
+      status,
+      error: gatewayDetail
+        ? `Studio sign-in gateway refused the request (HTTP ${status}: ${gatewayDetail}).`
+        : `Studio sign-in gateway refused the request (HTTP ${status}).`
+    };
+  }
+
+  return {
+    ok: false,
+    unavailable: true,
+    reason: 'unavailable',
+    status,
+    error: appError || gatewayDetail || 'Could not establish a studio session.'
+  };
+}
+
 export async function exchangeOgIdForStudioSession({
   sb,
   ogIdAccessToken,
@@ -12,7 +78,12 @@ export async function exchangeOgIdForStudioSession({
 }) {
   const token = String(ogIdAccessToken || '').trim();
   if (!sb || !token) {
-    return { ok: false, invalidToken: true, error: 'OG-ID session missing.' };
+    return {
+      ok: false,
+      invalidToken: true,
+      reason: 'expired_signin',
+      error: 'Your Oilgate ID sign-in expired or is missing. Please sign in again.'
+    };
   }
 
   let status = 0;
@@ -32,7 +103,7 @@ export async function exchangeOgIdForStudioSession({
       status = res.status;
       data = await res.json().catch(() => null);
     } catch {
-      return { ok: false, unavailable: true, error: 'Could not reach studio session exchange.' };
+      return { ok: false, unavailable: true, reason: 'unavailable', error: 'Could not reach studio session exchange.' };
     }
   } else if (sb.functions && typeof sb.functions.invoke === 'function') {
     try {
@@ -41,25 +112,24 @@ export async function exchangeOgIdForStudioSession({
       });
       if (invoked.error) {
         status = invoked.error?.context?.status || invoked.error?.status || 503;
+        if (typeof invoked.error?.context?.json === 'function') {
+          data = await invoked.error.context.json().catch(() => null);
+        } else if (invoked.data && typeof invoked.data === 'object') {
+          data = invoked.data;
+        }
       } else {
         status = 200;
         data = invoked.data;
       }
     } catch {
-      return { ok: false, unavailable: true, error: 'Could not reach studio session exchange.' };
+      return { ok: false, unavailable: true, reason: 'unavailable', error: 'Could not reach studio session exchange.' };
     }
   } else {
-    return { ok: false, unavailable: true, error: 'Studio session exchange is unavailable.' };
+    return { ok: false, unavailable: true, reason: 'unavailable', error: 'Studio session exchange is unavailable.' };
   }
 
-  if (status === 403) {
-    return { ok: false, unauthorized: true, error: "That email isn't authorized for Studio Admin." };
-  }
-  if (status === 401) {
-    return { ok: false, invalidToken: true, error: 'OG-ID session expired. Please sign in again.' };
-  }
   if (status !== 200 || !data?.token_hash) {
-    return { ok: false, unavailable: true, error: data?.error || 'Could not establish a studio session.' };
+    return classifyExchangeHttpError(status, data);
   }
 
   const verifyRes = await sb.auth.verifyOtp({
@@ -134,11 +204,32 @@ export async function submitAdminOgIdPassword({
     }
     if (exchanged.unauthorized) {
       if (typeof clearOgIdSession === 'function') clearOgIdSession();
-      return { ok: false, unauthorized: true, error: exchanged.error || "That email isn't authorized for Studio Admin." };
+      return {
+        ok: false,
+        unauthorized: true,
+        emailUnconfirmed: Boolean(exchanged.emailUnconfirmed),
+        reason: exchanged.reason || 'not_authorized',
+        error: exchanged.error || "That email isn't authorized for Studio Admin."
+      };
+    }
+    if (exchanged.gatewayRefused) {
+      if (typeof clearOgIdSession === 'function') clearOgIdSession();
+      return {
+        ok: false,
+        gatewayRefused: true,
+        reason: 'gateway_refusal',
+        status: exchanged.status,
+        error: exchanged.error || 'Studio sign-in gateway refused the request.'
+      };
     }
     if (exchanged.invalidToken) {
       if (typeof clearOgIdSession === 'function') clearOgIdSession();
-      return { ok: false, error: exchanged.error || 'OG-ID session expired. Please sign in again.' };
+      return {
+        ok: false,
+        invalidToken: true,
+        reason: 'expired_signin',
+        error: exchanged.error || 'Your Oilgate ID sign-in expired. Please sign in again.'
+      };
     }
     // Transitional fallback if the Edge Function has not been deployed yet:
     // try establishing a studio session directly if credentials match.
@@ -176,10 +267,33 @@ export async function verifyAdminAccess({
       if (typeof setSession === 'function') setSession(activeSession);
       if (typeof clearOgIdSession === 'function') clearOgIdSession();
     } else if (exchanged.unauthorized) {
-      return { allowed: false, session: null, via: 'ogid_denied' };
+      if (exchanged.emailUnconfirmed && typeof clearOgIdSession === 'function') clearOgIdSession();
+      return {
+        allowed: false,
+        session: null,
+        via: 'ogid_denied',
+        reason: exchanged.reason || 'not_authorized',
+        error: exchanged.error || "That email isn't authorized for Studio Admin."
+      };
+    } else if (exchanged.gatewayRefused) {
+      if (typeof clearOgIdSession === 'function') clearOgIdSession();
+      return {
+        allowed: false,
+        session: null,
+        via: 'ogid_gateway_refused',
+        reason: 'gateway_refusal',
+        status: exchanged.status,
+        error: exchanged.error || 'Studio sign-in gateway refused the request.'
+      };
     } else if (exchanged.invalidToken) {
       if (typeof clearOgIdSession === 'function') clearOgIdSession();
-      return { allowed: false, session: null, via: 'ogid_invalid' };
+      return {
+        allowed: false,
+        session: null,
+        via: 'ogid_invalid',
+        reason: 'expired_signin',
+        error: exchanged.error || 'Your Oilgate ID sign-in expired. Please sign in again.'
+      };
     } else if (exchanged.unavailable) {
       exchangeUnavailable = true;
     }

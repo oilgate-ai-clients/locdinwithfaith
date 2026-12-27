@@ -25,7 +25,7 @@ export function normalizeEmail(raw: unknown): string {
 export async function verifyOgIdAccessToken(
   accessToken: string,
   deps: Pick<OgIdSessionDeps, "ogIdSupabaseUrl" | "ogIdAnonKey" | "fetchImpl">,
-): Promise<{ email: string } | null> {
+): Promise<{ email: string; emailConfirmed: boolean } | null> {
   const token = String(accessToken ?? "").trim();
   if (!token) return null;
 
@@ -41,10 +41,16 @@ export async function verifyOgIdAccessToken(
       },
     });
     if (!res.ok) return null;
-    const user = (await res.json().catch(() => null)) as { email?: unknown } | null;
+    const user = (await res.json().catch(() => null)) as {
+      email?: unknown;
+      email_confirmed_at?: unknown;
+      confirmed_at?: unknown;
+    } | null;
     const email = normalizeEmail(user?.email);
     if (!email || !email.includes("@")) return null;
-    return { email };
+    const emailConfirmed =
+      typeof user?.email_confirmed_at === "string" && user.email_confirmed_at.trim().length > 0;
+    return { email, emailConfirmed };
   } catch {
     return null;
   }
@@ -56,27 +62,55 @@ export async function handleOgIdAdminSessionExchange(
 ): Promise<OgIdExchangeResult> {
   const accessToken = typeof payload?.access_token === "string" ? payload.access_token.trim() : "";
   if (!accessToken) {
-    return { status: 400, body: { error: "Oilgate ID access_token is required." } };
+    return {
+      status: 400,
+      body: { code: "missing_access_token", error: "Oilgate ID access_token is required." },
+    };
   }
 
   const verified = await verifyOgIdAccessToken(accessToken, deps);
   if (!verified) {
-    return { status: 401, body: { error: "Could not verify Oilgate ID session." } };
+    return {
+      status: 401,
+      body: {
+        code: "ogid_session_expired",
+        error: "Oilgate ID sign-in expired or is invalid. Please sign in again.",
+      },
+    };
+  }
+
+  if (!verified.emailConfirmed) {
+    return {
+      status: 403,
+      body: {
+        code: "email_not_confirmed",
+        error: "Oilgate ID email must be confirmed before signing in to Studio Admin.",
+      },
+    };
   }
 
   const { emails, error: listError } = await deps.listAdminEmails();
   if (listError) {
-    return { status: 500, body: { error: "Could not verify studio admin access right now." } };
+    return {
+      status: 500,
+      body: { code: "admin_lookup_failed", error: "Could not verify studio admin access right now." },
+    };
   }
 
   const allowed = emails.some((entry) => normalizeEmail(entry) === verified.email);
   if (!allowed) {
-    return { status: 403, body: { error: "Not authorized for Studio Admin." } };
+    return {
+      status: 403,
+      body: { code: "not_authorized", error: "Not authorized for Studio Admin." },
+    };
   }
 
   const { tokenHash, error: linkError } = await deps.generateMagicLinkTokenHash(verified.email);
   if (linkError || !tokenHash) {
-    return { status: 500, body: { error: "Could not create studio session." } };
+    return {
+      status: 500,
+      body: { code: "session_mint_failed", error: "Could not create studio session." },
+    };
   }
 
   return {

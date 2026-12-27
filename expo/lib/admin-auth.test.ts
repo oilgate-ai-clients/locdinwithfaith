@@ -84,7 +84,7 @@ function createExchangeFetch({
   ogUsersByToken,
   adminEmails,
 }: {
-  ogUsersByToken: Record<string, { email: string }>;
+  ogUsersByToken: Record<string, { email: string; email_confirmed_at?: string | null }>;
   adminEmails: string[];
 }) {
   return async (input: string | URL | Request, init?: RequestInit) => {
@@ -129,25 +129,65 @@ describe("ogid-admin-session server exchange handler", () => {
     expect(res.status).toBe(401);
   });
 
-  test("rejects verified OG-ID user not on studio_admins with 403", async () => {
+  test("rejects unconfirmed OG-ID email (email_confirmed_at missing or null) with 403 even if allowlisted", async () => {
+    for (const userPayload of [
+      { email: "admin@example.com" },
+      { email: "admin@example.com", email_confirmed_at: null },
+      { email: "admin@example.com", email_confirmed_at: "" },
+      { email: "admin@example.com", email_confirmed_at: null, confirmed_at: "2026-12-27T00:00:00Z" },
+    ]) {
+      let generateCalled = false;
+      const res = await handleOgIdAdminSessionExchange(
+        { access_token: "og-unconfirmed-token" },
+        {
+          fetchImpl: (async () =>
+            new Response(JSON.stringify(userPayload), { status: 200 })) as typeof fetch,
+          listAdminEmails: async () => ({ emails: ["admin@example.com"] }),
+          generateMagicLinkTokenHash: async () => {
+            generateCalled = true;
+            return { tokenHash: "should-not-run" };
+          },
+        },
+      );
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe("email_not_confirmed");
+      expect(String(res.body.error)).toMatch(/confirm/i);
+      expect(generateCalled).toBe(false);
+    }
+  });
+
+  test("rejects verified confirmed OG-ID user not on studio_admins with 403", async () => {
     const res = await handleOgIdAdminSessionExchange(
       { access_token: "og-visitor-token" },
       {
         fetchImpl: (async () =>
-          new Response(JSON.stringify({ email: "visitor@example.com" }), { status: 200 })) as typeof fetch,
+          new Response(
+            JSON.stringify({
+              email: "visitor@example.com",
+              email_confirmed_at: "2026-12-27T00:00:00Z",
+            }),
+            { status: 200 },
+          )) as typeof fetch,
         listAdminEmails: async () => ({ emails: ["admin@example.com"] }),
         generateMagicLinkTokenHash: async () => ({ tokenHash: "should-not-run" }),
       },
     );
     expect(res.status).toBe(403);
+    expect(res.body.code).toBe("not_authorized");
   });
 
-  test("mints a magiclink token_hash for an allowlisted OG-ID admin (case-insensitive)", async () => {
+  test("mints a magiclink token_hash for an allowlisted confirmed OG-ID admin (case-insensitive)", async () => {
     const res = await handleOgIdAdminSessionExchange(
       { access_token: "og-admin-token" },
       {
         fetchImpl: (async () =>
-          new Response(JSON.stringify({ email: "  Admin@Example.com " }), { status: 200 })) as typeof fetch,
+          new Response(
+            JSON.stringify({
+              email: "  Admin@Example.com ",
+              email_confirmed_at: "2026-12-27T00:00:00Z",
+            }),
+            { status: 200 },
+          )) as typeof fetch,
         listAdminEmails: async () => ({ emails: ["admin@example.com"] }),
         generateMagicLinkTokenHash: async (email) => ({ tokenHash: `hash:${email}` }),
       },
@@ -158,6 +198,145 @@ describe("ogid-admin-session server exchange handler", () => {
       type: "magiclink",
       email: "admin@example.com",
     });
+  });
+});
+
+describe("admin-auth distinguishes expired sign-in from gateway refusal", () => {
+  test("exchangeOgIdForStudioSession reports expired sign-in for application 401", async () => {
+    const sb = createMockSupabase({ adminEmails: ["stylist@example.com"], dbMigrated: true });
+    const expiredRes = await exchangeOgIdForStudioSession({
+      sb,
+      ogIdAccessToken: "expired-ogid-token",
+      supabaseUrl: "https://studio.supabase.co",
+      supabaseAnonKey: "anon-key",
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify({
+            code: "ogid_session_expired",
+            error: "Oilgate ID sign-in expired or is invalid. Please sign in again.",
+          }),
+          { status: 401 },
+        )) as typeof fetch,
+    });
+
+    expect(expiredRes.ok).toBe(false);
+    expect(expiredRes.invalidToken).toBe(true);
+    expect(expiredRes.gatewayRefused).toBeUndefined();
+    expect(expiredRes.reason).toBe("expired_signin");
+    expect(expiredRes.error).toMatch(/Oilgate ID sign-in expired/i);
+    expect(expiredRes.error).not.toMatch(/gateway/i);
+  });
+
+  test("exchangeOgIdForStudioSession reports gateway refusal for Supabase gateway 401 Invalid JWT", async () => {
+    const sb = createMockSupabase({ adminEmails: ["stylist@example.com"], dbMigrated: true });
+    const gatewayRes = await exchangeOgIdForStudioSession({
+      sb,
+      ogIdAccessToken: "valid-ogid-token",
+      supabaseUrl: "https://studio.supabase.co",
+      supabaseAnonKey: "anon-key",
+      fetchImpl: (async () =>
+        new Response(JSON.stringify({ code: 401, message: "Invalid JWT" }), { status: 401 })) as typeof fetch,
+    });
+
+    expect(gatewayRes.ok).toBe(false);
+    expect(gatewayRes.gatewayRefused).toBe(true);
+    expect(gatewayRes.invalidToken).toBeUndefined();
+    expect(gatewayRes.reason).toBe("gateway_refusal");
+    expect(gatewayRes.error).toMatch(/gateway refused/i);
+    expect(gatewayRes.error).toContain("Invalid JWT");
+    expect(gatewayRes.error).not.toMatch(/Oilgate ID sign-in expired/i);
+  });
+
+  test("exchangeOgIdForStudioSession reports gateway refusal for Supabase gateway 403 Forbidden", async () => {
+    const sb = createMockSupabase({ adminEmails: ["stylist@example.com"], dbMigrated: true });
+    const gatewayRes = await exchangeOgIdForStudioSession({
+      sb,
+      ogIdAccessToken: "valid-ogid-token",
+      supabaseUrl: "https://studio.supabase.co",
+      supabaseAnonKey: "anon-key",
+      fetchImpl: (async () =>
+        new Response(JSON.stringify({ message: "Forbidden" }), { status: 403 })) as typeof fetch,
+    });
+
+    expect(gatewayRes.ok).toBe(false);
+    expect(gatewayRes.gatewayRefused).toBe(true);
+    expect(gatewayRes.unauthorized).toBeUndefined();
+    expect(gatewayRes.reason).toBe("gateway_refusal");
+    expect(gatewayRes.error).toMatch(/gateway refused/i);
+    expect(gatewayRes.error).toContain("403");
+  });
+
+  test("verifyAdminAccess and submitAdminOgIdPassword surface distinct messages for expired sign-in vs. gateway refusal", async () => {
+    const sb = createMockSupabase({ adminEmails: ["stylist@example.com"], dbMigrated: true });
+
+    const expiredAccess = await verifyAdminAccess({
+      sb,
+      session: null,
+      ogIdSession: { access_token: "expired-token", user: { email: "stylist@example.com" } },
+      exchangeOgId: (token: string) =>
+        exchangeOgIdForStudioSession({
+          sb,
+          ogIdAccessToken: token,
+          supabaseUrl: "https://studio.supabase.co",
+          supabaseAnonKey: "anon-key",
+          fetchImpl: (async () =>
+            new Response(
+              JSON.stringify({
+                code: "ogid_session_expired",
+                error: "Oilgate ID sign-in expired or is invalid. Please sign in again.",
+              }),
+              { status: 401 },
+            )) as typeof fetch,
+        }),
+    });
+
+    const gatewayAccess = await verifyAdminAccess({
+      sb,
+      session: null,
+      ogIdSession: { access_token: "valid-token", user: { email: "stylist@example.com" } },
+      exchangeOgId: (token: string) =>
+        exchangeOgIdForStudioSession({
+          sb,
+          ogIdAccessToken: token,
+          supabaseUrl: "https://studio.supabase.co",
+          supabaseAnonKey: "anon-key",
+          fetchImpl: (async () =>
+            new Response(JSON.stringify({ code: 401, message: "Invalid JWT" }), { status: 401 })) as typeof fetch,
+        }),
+    });
+
+    expect(expiredAccess.allowed).toBe(false);
+    expect(expiredAccess.via).toBe("ogid_invalid");
+    expect(expiredAccess.reason).toBe("expired_signin");
+    expect(expiredAccess.error).toMatch(/Oilgate ID sign-in expired/i);
+
+    expect(gatewayAccess.allowed).toBe(false);
+    expect(gatewayAccess.via).toBe("ogid_gateway_refused");
+    expect(gatewayAccess.reason).toBe("gateway_refusal");
+    expect(gatewayAccess.error).toMatch(/gateway refused/i);
+    expect(gatewayAccess.error).not.toBe(expiredAccess.error);
+
+    const gatewaySubmit = await submitAdminOgIdPassword({
+      email: "stylist@example.com",
+      password: "synthetic-password",
+      signInOgIdPassword: async () => ({
+        session: { access_token: "valid-token", user: { email: "stylist@example.com" } },
+      }),
+      exchangeOgId: (token: string) =>
+        exchangeOgIdForStudioSession({
+          sb,
+          ogIdAccessToken: token,
+          supabaseUrl: "https://studio.supabase.co",
+          supabaseAnonKey: "anon-key",
+          fetchImpl: (async () =>
+            new Response(JSON.stringify({ code: 401, message: "Invalid JWT" }), { status: 401 })) as typeof fetch,
+        }),
+      sb,
+    });
+    expect(gatewaySubmit.ok).toBe(false);
+    expect(gatewaySubmit.gatewayRefused).toBe(true);
+    expect(gatewaySubmit.reason).toBe("gateway_refusal");
+    expect(gatewaySubmit.error).toMatch(/gateway refused/i);
   });
 });
 
@@ -219,7 +398,12 @@ describe("all three admin sign-in flows work in both deploy orders", () => {
       test("3. Oilgate ID sign-in (#admin-ogid-pw-form & OAuth) establishes a real Supabase session and uses is_studio_admin()", async () => {
         const sb = createMockSupabase({ adminEmails: ["stylist@example.com"], dbMigrated });
         const fetchImpl = createExchangeFetch({
-          ogUsersByToken: { "og-valid-token": { email: "stylist@example.com" } },
+          ogUsersByToken: {
+            "og-valid-token": {
+              email: "stylist@example.com",
+              email_confirmed_at: "2026-12-27T00:00:00Z",
+            },
+          },
           adminEmails: ["stylist@example.com"],
         });
 
@@ -268,7 +452,12 @@ describe("all three admin sign-in flows work in both deploy orders", () => {
       test("Oilgate ID rejects non-admin email (fails closed with no session)", async () => {
         const sb = createMockSupabase({ adminEmails: ["stylist@example.com"], dbMigrated });
         const fetchImpl = createExchangeFetch({
-          ogUsersByToken: { "og-visitor-token": { email: "visitor@example.com" } },
+          ogUsersByToken: {
+            "og-visitor-token": {
+              email: "visitor@example.com",
+              email_confirmed_at: "2026-12-27T00:00:00Z",
+            },
+          },
           adminEmails: ["stylist@example.com"],
         });
 
@@ -297,7 +486,12 @@ describe("all three admin sign-in flows work in both deploy orders", () => {
       test("Existing persisted OG-ID session automatically upgrades to a real Supabase session in verifyAdminAccess", async () => {
         const sb = createMockSupabase({ adminEmails: ["stylist@example.com"], dbMigrated });
         const fetchImpl = createExchangeFetch({
-          ogUsersByToken: { "og-persisted-token": { email: "stylist@example.com" } },
+          ogUsersByToken: {
+            "og-persisted-token": {
+              email: "stylist@example.com",
+              email_confirmed_at: "2026-12-27T00:00:00Z",
+            },
+          },
           adminEmails: ["stylist@example.com"],
         });
 
@@ -374,6 +568,13 @@ describe("migration, rollback SQL, and hardcoded email sanitization", () => {
     expect(undoSql).toContain("revoke all on function public.admin_email_allowed(text) from public;");
     expect(undoSql).toContain("grant execute on function public.admin_email_allowed(text) to anon, authenticated;");
     expect(undoSql).toContain("grant execute on function public.is_studio_admin() to authenticated;");
+  });
+
+  test("ogid-admin-session/index.ts pins @supabase/supabase-js to npm:@supabase/supabase-js@2.120.1 directly", () => {
+    const indexPath = path.join(REPO_ROOT, "supabase/functions/ogid-admin-session/index.ts");
+    const source = fs.readFileSync(indexPath, "utf8");
+    expect(source).toContain('import { createClient } from "npm:@supabase/supabase-js@2.120.1";');
+    expect(source).not.toContain("esm.sh");
   });
 
   test("no hardcoded personal emails remain in SQL, auth helpers, or auth tests", () => {

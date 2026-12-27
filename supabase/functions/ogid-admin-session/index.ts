@@ -3,7 +3,7 @@
 // server-side using SUPABASE_SERVICE_ROLE_KEY, and issues a one-time magiclink token_hash
 // so the client establishes a real authenticated studio Supabase session (verified via is_studio_admin()).
 
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.120.1";
 import {
   DEFAULT_OGID_ANON_KEY,
   DEFAULT_OGID_SUPABASE_URL,

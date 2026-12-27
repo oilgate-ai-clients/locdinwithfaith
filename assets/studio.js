@@ -3842,6 +3842,22 @@ async function refreshAdminView() {
   }
 
   isAdminVerified = allowed;
+  if (!allowed && (
+    accessCheck.via === 'ogid_invalid' ||
+    accessCheck.via === 'ogid_gateway_refused' ||
+    accessCheck.reason === 'email_not_confirmed'
+  )) {
+    if (userBar) userBar.hidden = true;
+    if (signedEmail) signedEmail.textContent = '';
+    if ($('#admin-acct-label')) $('#admin-acct-label').textContent = 'Not signed in';
+    $('#admin-acct-btn')?.classList.remove('is-signed-in');
+    if (notAdminBox) notAdminBox.hidden = true;
+    if (gate) gate.hidden = false;
+    if (app) app.hidden = true;
+    const st = $('#signin-status');
+    if (st && accessCheck.error) st.textContent = accessCheck.error;
+    return;
+  }
   if (gate) gate.hidden = true;
   if (notAdminBox) notAdminBox.hidden = allowed;
   if (app) app.hidden = !allowed;
@@ -4268,9 +4284,12 @@ async function processAuthCallbackOnBoot() {
             } else if (exchanged.unauthorized) {
               saveOgIdSession(null);
               authCallbackError = { target: 'admin', message: exchanged.error || "That email isn't authorized for Studio Admin." };
+            } else if (exchanged.gatewayRefused) {
+              saveOgIdSession(null);
+              authCallbackError = { target: 'admin', message: exchanged.error || 'Studio sign-in gateway refused the request.' };
             } else if (exchanged.invalidToken) {
               saveOgIdSession(null);
-              authCallbackError = { target: 'admin', message: 'Could not verify OG-ID session. Try signing in again.' };
+              authCallbackError = { target: 'admin', message: exchanged.error || 'Your Oilgate ID sign-in expired. Please sign in again.' };
             } else {
               saveOgIdSession({
                 access_token: at,
