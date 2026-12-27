@@ -29,20 +29,40 @@
     { id: "d05", title: "Minimal Monogram", palette: "Deep Charcoal & Sand", orient: "landscape", qr: false, boards: 1, note: "Minimal clean monogram card." },
     { id: "d06", title: "Framed Studio", palette: "Linen & Espresso", orient: "landscape", qr: true, boards: 1, note: "Classic framed layout with booking QR." }
   ];
-  const PROFILE = { name: "Faith Cordero", email: "@locd.inwithfaith" };
-  function jsonResp(obj) { return new Response(JSON.stringify(obj), { status: 200, headers: { 'Content-Type': 'application/json' } }); }
+  function isLocalhost() {
+    try {
+      const host = String(window?.location?.hostname || '').toLowerCase();
+      return host === 'localhost' || host === '127.0.0.1' || host === '::1';
+    } catch {
+      return false;
+    }
+  }
+  function jsonResp(obj, status = 200) {
+    return new Response(JSON.stringify(obj), {
+      status,
+      headers: { 'Content-Type': 'application/json' }
+    });
+  }
   window.MT_AUTH = {
-    configured: () => true,
-    hasSession: () => true,
-    token: () => 'local-preview',
+    configured: () => false,
+    hasSession: () => false,
+    token: () => null,
     consumeCallback: () => null,
-    checkAccess: async () => ({ state: 'open', profile: PROFILE }),
-    startSignIn: () => ({ ok: true }),
-    handleRedirect: async () => ({ ok: true }),
+    checkAccess: async () => ({ state: 'denied', profile: null }),
+    startSignIn: () => ({ ok: false, error: 'legacy_decisions_disabled' }),
+    handleRedirect: async () => ({ ok: false, error: 'legacy_decisions_disabled' }),
     signOut: async () => {},
-    getToken: async () => 'local-preview',
-    getProfile: () => PROFILE,
+    getToken: async () => null,
+    getProfile: () => null,
     api: async (path, opts) => {
+      const method = String(opts?.method || 'GET').toUpperCase();
+      const isWrite = method !== 'GET' && method !== 'HEAD';
+      if (isWrite && !isLocalhost()) {
+        return jsonResp(
+          { ok: false, error: 'Legacy decisions writes are disabled outside localhost. Use /admin/decisions.' },
+          403
+        );
+      }
       if (path === '/content/copy.json') return jsonResp(COPY);
       if (path === '/content/designs.json') return jsonResp(DESIGNS);
       if (path === '/content/portrait.jpg') return fetch('/assets/hero-locs.webp');
@@ -51,13 +71,16 @@
         return new Response(svg, { status: 200, headers: { 'Content-Type': 'image/svg+xml' } });
       }
       if (path === '/decisions') {
-        if (opts && opts.method === 'PUT' && opts.body) {
+        if (!isLocalhost()) {
+          return jsonResp({ ok: false, error: 'access_denied' }, 403);
+        }
+        if (method === 'PUT' && opts && opts.body) {
           localStorage.setItem(STORE, opts.body);
           return jsonResp({ ok: true, updated_at: new Date().toISOString() });
         }
         try { return jsonResp(JSON.parse(localStorage.getItem(STORE) || '{}')); } catch { return jsonResp({}); }
       }
-      return jsonResp({ ok: true, name: PROFILE.name, email: PROFILE.email, allowed: true });
+      return jsonResp({ ok: false, allowed: false, error: 'access_denied' }, 403);
     }
   };
 })();
