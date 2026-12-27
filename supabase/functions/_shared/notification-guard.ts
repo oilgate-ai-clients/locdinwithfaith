@@ -27,6 +27,7 @@ export function deriveNotificationQuote(input: {
   menu: ServerService[];
   settings?: Record<string, string>;
 }): ServerQuoteSummary {
+  const isPaidInFull = input.type === "paid_in_full";
   const { base, addOns } = splitServiceLine(input.serviceName ?? "");
   const service = input.menu.find((s) => s.name === base);
   if (!service) {
@@ -34,7 +35,7 @@ export function deriveNotificationQuote(input: {
       knownService: false,
       depositDollars: null,
       totalDollars: null,
-      amountLine: "Final price and deposit will be confirmed by Faith.",
+      amountLine: isPaidInFull ? "Paid in full" : "Final price and deposit will be confirmed by Faith.",
     };
   }
 
@@ -46,7 +47,7 @@ export function deriveNotificationQuote(input: {
         knownService: false,
         depositDollars: null,
         totalDollars: null,
-        amountLine: "Final price and deposit will be confirmed by Faith.",
+        amountLine: isPaidInFull ? "Paid in full" : "Final price and deposit will be confirmed by Faith.",
       };
     }
     addOnTotal += match.price;
@@ -58,8 +59,11 @@ export function deriveNotificationQuote(input: {
   const exactTotal = service.exactPrice === undefined || mobile ? null : service.exactPrice + addOnTotal;
   const minTotal = service.minPrice + addOnTotal;
 
-  if (input.type === "paid_in_full" && exactTotal !== null) {
-    return { knownService: true, depositDollars, totalDollars: exactTotal, amountLine: `Total: $${exactTotal} (paid in full)` };
+  if (isPaidInFull) {
+    if (exactTotal !== null) {
+      return { knownService: true, depositDollars, totalDollars: exactTotal, amountLine: `Total: $${exactTotal} (paid in full)` };
+    }
+    return { knownService: true, depositDollars, totalDollars: null, amountLine: "Paid in full" };
   }
   if (exactTotal !== null) {
     return {

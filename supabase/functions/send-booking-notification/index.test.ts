@@ -157,7 +157,7 @@ function baseEnv(overrides: Record<string, string> = {}): (key: string) => strin
     RESEND_API_KEY: "re_test_123",
     TWILIO_ACCOUNT_SID: "AC123",
     TWILIO_AUTH_TOKEN: "auth_123",
-    TWILIO_FROM_NUMBER: "+14805550100",
+    TWILIO_FROM_NUMBER: "+15555550199",
     ...overrides,
   };
   return (key: string) => map[key] ?? "";
@@ -166,9 +166,9 @@ function baseEnv(overrides: Record<string, string> = {}): (key: string) => strin
 function makeBooking(overrides: Partial<BookingRecord> = {}): BookingRecord {
   return {
     id: BOOKING_ID,
-    client_name: "Maya",
-    client_email: "maya@example.test",
-    client_phone: "(480) 806-7675",
+    client_name: "Guest Client",
+    client_email: "guest@example.com",
+    client_phone: "(555) 555-0100",
     service_name: "Retwist + Style",
     appointment_label: "Mon, Dec 28 at 10:00 AM",
     deposit_amount: 20,
@@ -252,9 +252,9 @@ registerTest("2. International SMS blocking: admin booking_confirmed with +44770
   assertEquals(twilioCalls, 0, "Twilio must never be invoked for international numbers");
 });
 
-registerTest("3. Guest SMS disabled: valid booking_received with sms_updates_opt_in=true and US phone skips Twilio with skipped_unverified_guest", async () => {
+registerTest("3. Guest first SMS and email: valid booking_received with US/Canada phone sends both email and first SMS when sms_notifications_live is true", async () => {
   const booking = makeBooking({
-    client_phone: "(480) 806-7675",
+    client_phone: "(555) 555-0100",
     sms_updates_opt_in: true,
     email_updates_opt_in: true,
   });
@@ -264,8 +264,9 @@ registerTest("3. Guest SMS disabled: valid booking_received with sms_updates_opt
   });
 
   let twilioCalls = 0;
+  let twilioTo = "";
   let resendCalls = 0;
-  const fetchFn: typeof fetch = async (input) => {
+  const fetchFn: typeof fetch = async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     if (url.includes("api.resend.com")) {
       resendCalls += 1;
@@ -273,6 +274,8 @@ registerTest("3. Guest SMS disabled: valid booking_received with sms_updates_opt
     }
     if (url.includes("api.twilio.com")) {
       twilioCalls += 1;
+      const form = new URLSearchParams(String(init?.body ?? ""));
+      twilioTo = form.get("To") ?? "";
       return new Response("{}", { status: 201 });
     }
     throw new Error(`Unexpected fetch to ${url}`);
@@ -288,9 +291,60 @@ registerTest("3. Guest SMS disabled: valid booking_received with sms_updates_opt
   assertEquals(res.status, 200);
   const body = (await res.json()) as { email: string; sms: string };
   assertEquals(body.email, "sent");
-  assertEquals(body.sms, "skipped_unverified_guest");
+  assertEquals(body.sms, "sent");
   assertEquals(resendCalls, 1);
-  assertEquals(twilioCalls, 0, "Twilio must never be invoked on unauthenticated booking_received");
+  assertEquals(twilioCalls, 1, "Twilio must be invoked for valid NANP guest booking_received when sms_notifications_live is true");
+  assertEquals(twilioTo, "+15555550100");
+
+  // International phone on booking_received is still blocked without calling Twilio
+  const intlBooking = makeBooking({
+    id: "22222222-2222-4222-8222-222222222222",
+    client_phone: "+447700900123",
+    sms_updates_opt_in: true,
+    email_updates_opt_in: true,
+  });
+  const intlStub = createStubSupabase({
+    bookings: [intlBooking],
+    settings: { sms_notifications_live: "true" },
+  });
+  const intlRes = await handleRequest(
+    new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "cf-connecting-ip": "203.0.113.15" },
+      body: JSON.stringify({ bookingId: intlBooking.id, type: "booking_received" }),
+    }),
+    { createClient: intlStub.createClient, getEnv: baseEnv(), fetchFn, now: () => BASE_NOW },
+  );
+  assertEquals(intlRes.status, 200);
+  const intlBody = (await intlRes.json()) as { email: string; sms: string };
+  assertEquals(intlBody.email, "sent");
+  assertEquals(intlBody.sms, "skipped_invalid_region");
+  assertEquals(twilioCalls, 1, "Twilio must not be invoked for international guest numbers");
+
+  // When sms_notifications_live is not enabled, guest SMS returns skipped_unconfigured while email still sends
+  const unliveBooking = makeBooking({
+    id: "33333333-3333-4333-8333-333333333333",
+    client_phone: "(555) 555-0100",
+    sms_updates_opt_in: true,
+    email_updates_opt_in: true,
+  });
+  const unliveStub = createStubSupabase({
+    bookings: [unliveBooking],
+    settings: { sms_notifications_live: "false" },
+  });
+  const unliveRes = await handleRequest(
+    new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "cf-connecting-ip": "203.0.113.16" },
+      body: JSON.stringify({ bookingId: unliveBooking.id, type: "booking_received" }),
+    }),
+    { createClient: unliveStub.createClient, getEnv: baseEnv(), fetchFn, now: () => BASE_NOW },
+  );
+  assertEquals(unliveRes.status, 200);
+  const unliveBody = (await unliveRes.json()) as { email: string; sms: string };
+  assertEquals(unliveBody.email, "sent");
+  assertEquals(unliveBody.sms, "skipped_unconfigured");
+  assertEquals(twilioCalls, 1, "Twilio must not be invoked when sms_notifications_live is false");
 });
 
 registerTest("4. Server-derived quote rendering: forged deposit_amount=0 and estimated_total=1 render SERVER_MENU pricing in email HTML", async () => {
@@ -400,7 +454,7 @@ registerTest("6. Admin auth guard, valid NANP admin SMS, and HTML escaping are p
   const booking = makeBooking({
     status: "confirmed",
     client_name: "<script>alert(1)</script>",
-    client_phone: "(480) 806-7675",
+    client_phone: "(555) 555-0100",
     email_updates_opt_in: true,
     sms_updates_opt_in: true,
   });
@@ -424,7 +478,7 @@ registerTest("6. Admin auth guard, valid NANP admin SMS, and HTML escaping are p
   const nonAdminRes = await handleRequest(nonAdminReq, { createClient: stubNonAdmin.createClient, getEnv: baseEnv(), now: () => BASE_NOW });
   assertEquals(nonAdminRes.status, 403);
 
-  // Admin JWT with valid NANP phone and sms_notifications_live="true" -> sends email (escaped) + SMS (+14808067675)
+  // Admin JWT with valid NANP phone and sms_notifications_live="true" -> sends email (escaped) + SMS (+15555550100)
   const stubAdmin = createStubSupabase({
     bookings: [booking],
     isAdmin: true,
@@ -456,7 +510,82 @@ registerTest("6. Admin auth guard, valid NANP admin SMS, and HTML escaping are p
   const body = (await adminRes.json()) as { email: string; sms: string };
   assertEquals(body.email, "sent");
   assertEquals(body.sms, "sent");
-  assertEquals(twilioTo, "+14808067675");
+  assertEquals(twilioTo, "+15555550100");
   assert(!capturedHtml.includes("<script>"), "HTML must escape script tags");
   assert(capturedHtml.includes("&lt;script&gt;alert(1)&lt;/script&gt;"), "HTML should contain escaped client_name");
+});
+
+registerTest("7. Paid-in-full email with no exact server-side price renders Paid in full cleanly without $0 or variable estimate", async () => {
+  for (const serviceName of ["Full-Head Reattachment", "Custom Consultation"]) {
+    const booking = makeBooking({
+      status: "confirmed",
+      service_name: serviceName,
+      deposit_amount: 0,
+      estimated_total: 0,
+      email_updates_opt_in: true,
+      sms_updates_opt_in: false,
+    });
+    const stub = createStubSupabase({ bookings: [booking], isAdmin: true });
+
+    let capturedHtml = "";
+    const fetchFn: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("api.resend.com")) {
+        capturedHtml = (JSON.parse(String(init?.body ?? "{}")) as { html?: string }).html ?? "";
+        return new Response(JSON.stringify({ id: "email_paid" }), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch to ${url}`);
+    };
+
+    const req = new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer admin-jwt" },
+      body: JSON.stringify({ bookingId: BOOKING_ID, type: "paid_in_full" }),
+    });
+    const res = await handleRequest(req, { createClient: stub.createClient, getEnv: baseEnv(), fetchFn, now: () => BASE_NOW });
+    assertEquals(res.status, 200, `paid_in_full should succeed for ${serviceName}`);
+    assert(capturedHtml.includes(">Paid in full<"), `amountLine should render Paid in full for ${serviceName}`);
+    assert(capturedHtml.includes("is paid in full. Just pull up and relax!"), `body should say paid in full without dollar amount for ${serviceName}`);
+    assert(!capturedHtml.includes("$0"), `paid_in_full must never render $0 for ${serviceName}`);
+  }
+});
+
+registerTest("8. All existing guest email types still send without regression", async () => {
+  const emailTypes = ["booking_received", "booking_confirmed", "paid_in_full", "tip_and_review", "reschedule"] as const;
+  for (const type of emailTypes) {
+    const booking = makeBooking({
+      status: type === "booking_received" ? "pending_deposit" : "confirmed",
+      email_updates_opt_in: true,
+      sms_updates_opt_in: false,
+    });
+    const stub = createStubSupabase({
+      bookings: [booking],
+      isAdmin: type !== "booking_received",
+      settings: {
+        app_booking_outcomes_json: JSON.stringify({ [BOOKING_ID]: { outcome: "completed" } }),
+      },
+    });
+    let sentEmailCount = 0;
+    const fetchFn: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("api.resend.com")) {
+        sentEmailCount += 1;
+        return new Response(JSON.stringify({ id: `email_${type}` }), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch to ${url}`);
+    };
+
+    const headers: Record<string, string> = { "Content-Type": "application/json", "cf-connecting-ip": `203.0.113.${emailTypes.indexOf(type) + 20}` };
+    if (type !== "booking_received") headers.Authorization = "Bearer admin-jwt";
+    const req = new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ bookingId: BOOKING_ID, type }),
+    });
+    const res = await handleRequest(req, { createClient: stub.createClient, getEnv: baseEnv(), fetchFn, now: () => BASE_NOW });
+    assertEquals(res.status, 200, `${type} should return 200`);
+    const body = (await res.json()) as { email: string; sms: string };
+    assertEquals(body.email, "sent", `${type} should send email`);
+    assertEquals(sentEmailCount, 1, `${type} should invoke Resend once`);
+  }
 });

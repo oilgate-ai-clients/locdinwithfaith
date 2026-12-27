@@ -3,7 +3,7 @@
 // - `booking_received` verifies Turnstile (when configured), enforces per-IP rate limits, and atomically claims the booking once
 // - All other types require a verified `is_studio_admin()` JWT
 // - Derives displayed pricing strictly from SERVER_MENU + site_settings
-// - Disables guest SMS on `booking_received`, and restricts admin SMS to valid US/Canada NANP (+1) numbers
+// - Restricts SMS to valid US/Canada NANP (+1) numbers when sms_notifications_live is enabled
 
 import { deriveNotificationQuote, normalizeNanpPhone } from "../_shared/notification-guard.ts";
 import { SERVER_MENU } from "../_shared/server-menu.ts";
@@ -278,7 +278,7 @@ export async function handleRequest(req: Request, deps: NotificationDeps): Promi
     date: when,
     time: when,
     deposit: depositDollars !== null ? `$${depositDollars}` : "Confirmed by Faith",
-    total: totalDollars !== null ? `$${totalDollars}` : "Confirmed by Faith",
+    total: totalDollars !== null ? `$${totalDollars}` : type === "paid_in_full" ? "paid in full" : "Confirmed by Faith",
     balance: depositDollars !== null && totalDollars !== null ? `$${Math.max(0, totalDollars - depositDollars)}` : "Confirmed by Faith",
     address: studioAddress,
     tip_link: `${siteUrl}/account`,
@@ -290,7 +290,7 @@ export async function handleRequest(req: Request, deps: NotificationDeps): Promi
   const body = tpl ? fillTemplate(tpl, vars) : fallbackBodyByType[type] ?? fallbackBodyByType.booking_received;
 
   let emailStatus: "sent" | "skipped_unconfigured" | "skipped_opt_out" | "error" = "skipped_opt_out";
-  let smsStatus: "sent" | "skipped_unconfigured" | "skipped_opt_out" | "skipped_unverified_guest" | "skipped_invalid_region" | "error" = "skipped_opt_out";
+  let smsStatus: "sent" | "skipped_unconfigured" | "skipped_opt_out" | "skipped_invalid_region" | "error" = "skipped_opt_out";
 
   if (booking.email_updates_opt_in && booking.client_email) {
     const resendKey = getEnv("RESEND_API_KEY");
@@ -317,35 +317,31 @@ export async function handleRequest(req: Request, deps: NotificationDeps): Promi
   }
 
   if (booking.sms_updates_opt_in && booking.client_phone) {
-    if (type === "booking_received") {
-      smsStatus = "skipped_unverified_guest";
+    const to = normalizeNanpPhone(booking.client_phone);
+    if (!to) {
+      smsStatus = "skipped_invalid_region";
+    } else if (settingsMap.sms_notifications_live !== "true") {
+      smsStatus = "skipped_unconfigured";
     } else {
-      const to = normalizeNanpPhone(booking.client_phone);
-      if (!to) {
-        smsStatus = "skipped_invalid_region";
-      } else if (settingsMap.sms_notifications_live !== "true") {
+      const sid = getEnv("TWILIO_ACCOUNT_SID");
+      const token = getEnv("TWILIO_AUTH_TOKEN");
+      const from = getEnv("TWILIO_FROM_NUMBER");
+      if (!sid || !token || !from) {
         smsStatus = "skipped_unconfigured";
       } else {
-        const sid = getEnv("TWILIO_ACCOUNT_SID");
-        const token = getEnv("TWILIO_AUTH_TOKEN");
-        const from = getEnv("TWILIO_FROM_NUMBER");
-        if (!sid || !token || !from) {
-          smsStatus = "skipped_unconfigured";
-        } else {
-          try {
-            const smsBody = `${studioName}: ${body.slice(0, 260)}`;
-            const res = await fetchFn(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`, {
-              method: "POST",
-              headers: {
-                Authorization: `Basic ${btoa(`${sid}:${token}`)}`,
-                "Content-Type": "application/x-www-form-urlencoded",
-              },
-              body: new URLSearchParams({ From: from, To: to, Body: smsBody }).toString(),
-            });
-            smsStatus = res.ok ? "sent" : "error";
-          } catch {
-            smsStatus = "error";
-          }
+        try {
+          const smsBody = `${studioName}: ${body.slice(0, 260)}`;
+          const res = await fetchFn(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`, {
+            method: "POST",
+            headers: {
+              Authorization: `Basic ${btoa(`${sid}:${token}`)}`,
+              "Content-Type": "application/x-www-form-urlencoded",
+            },
+            body: new URLSearchParams({ From: from, To: to, Body: smsBody }).toString(),
+          });
+          smsStatus = res.ok ? "sent" : "error";
+        } catch {
+          smsStatus = "error";
         }
       }
     }

@@ -124,7 +124,7 @@ export async function startBookingCheckout(input: {
 
 export interface NotificationResult {
   email: "sent" | "skipped_unconfigured" | "skipped_opt_out" | "error";
-  sms: "sent" | "skipped_unconfigured" | "skipped_opt_out" | "skipped_unverified_guest" | "skipped_invalid_region" | "error";
+  sms: "sent" | "skipped_unconfigured" | "skipped_opt_out" | "skipped_invalid_region" | "error";
 }
 
 /** Best-effort confirmation email/SMS trigger via Edge Function. Sends bookingId, type, and optional Turnstile token; server reads recipient & opt-ins. */
