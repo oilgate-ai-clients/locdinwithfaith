@@ -33,7 +33,7 @@ export default function PhotosScreen() {
     return Promise.all(
       rows.map(async (r) => ({
         ...r,
-        displayUrl: r.public_url || (await clientPhotoSignedUrl(r.storage_path).catch(() => "")),
+        displayUrl: await clientPhotoSignedUrl(r.storage_path).catch(() => ""),
       })),
     );
   }, []);
