@@ -4095,14 +4095,6 @@ async function ensureAdminBooted() {
       const statusEl = $('#signin-status');
       if (!email || !password || !statusEl) return;
 
-      statusEl.textContent = 'Checking studio admin list…';
-      if (sb) {
-        const allowCheck = await sb.rpc('admin_email_allowed', { p_email: email });
-        if (allowCheck.error || allowCheck.data !== true) {
-          statusEl.textContent = "That email isn't on the studio admin list.";
-          return;
-        }
-      }
       statusEl.textContent = 'Signing in with OG-ID…';
       const res = await signInOgIdPassword(email, password);
       if (res.error) {
@@ -4124,17 +4116,6 @@ async function ensureAdminBooted() {
       pendingEmail = $('#signin-email').value.trim();
       if (!pendingEmail) return;
       const statusEl = $('#signin-status');
-      statusEl.textContent = 'Checking studio admin list…';
-
-      const allowCheck = await sb.rpc('admin_email_allowed', { p_email: pendingEmail });
-      if (allowCheck.error) {
-        statusEl.textContent = 'Could not verify studio admin list right now. Please try again.';
-        return;
-      }
-      if (allowCheck.data !== true) {
-        statusEl.textContent = "That email isn't on the studio admin list.";
-        return;
-      }
 
       statusEl.textContent = 'Sending sign-in link…';
       if (sendBtn) sendBtn.disabled = true;
@@ -4153,7 +4134,7 @@ async function ensureAdminBooted() {
         if (sendBtn) sendBtn.disabled = false;
         return;
       }
-      statusEl.textContent = `Sign-in link sent to ${pendingEmail}. Open the email on this device and tap the sign-in button to return right into Studio Admin.`;
+      statusEl.textContent = `If ${pendingEmail} is authorized for Studio Admin, a sign-in link has been sent. Open the email on this device to continue.`;
       startButtonCooldown(sendBtn, 'Send sign-in link', 'faith_admin_cooldown_until', 60, 'admin');
     };
   }
@@ -4166,12 +4147,6 @@ async function ensureAdminBooted() {
       const statusEl = $('#signin-status');
       if (!email || !password || !statusEl) return;
 
-      statusEl.textContent = 'Checking studio admin list…';
-      const allowCheck = await sb.rpc('admin_email_allowed', { p_email: email });
-      if (allowCheck.error || allowCheck.data !== true) {
-        statusEl.textContent = "That email isn't on the studio admin list.";
-        return;
-      }
       statusEl.textContent = 'Signing in…';
       const { error } = await sb.auth.signInWithPassword({ email, password });
       if (error) {
