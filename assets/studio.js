@@ -10,6 +10,13 @@ import { inMenuOrder, orderControls, wireServiceOrder } from './service-order.js
 import { phoenixDate, phoenixISO, openSlots, groupSlotsByPeriod, formatSelectedDay, calendarMarkup, shiftMonth, durationMinutes } from './booking-calendar.js?v=r23-20261216';
 import { mountFaithUniversalPayments } from '../payments/universal-payments.js?v=r24-20261216';
 import { isValidStripePublishableKey, isValidStripePaymentLink, isValidHttpsEndpoint } from '../payments/payments-core.js?v=r24-20261216';
+import {
+  exchangeOgIdForStudioSession,
+  submitAdminMagicLink,
+  submitAdminPassword,
+  submitAdminOgIdPassword,
+  verifyAdminAccess
+} from './admin-auth.js?v=r27-20261227';
 
 const MAX_CLIENT_PHOTO_BYTES = 10 * 1024 * 1024;
 const AUTH_STORAGE_KEY = 'faith-studio-auth';
@@ -3752,6 +3759,17 @@ async function signInOgIdPassword(email, password) {
   return { session: s };
 }
 
+async function exchangeOgIdToken(accessToken) {
+  const client = sb || await ensureSupabaseClient();
+  if (!client) return { ok: false, unavailable: true, error: 'Studio database is not configured.' };
+  return exchangeOgIdForStudioSession({
+    sb: client,
+    ogIdAccessToken: accessToken,
+    supabaseUrl: cfg.url,
+    supabaseAnonKey: cfg.key
+  });
+}
+
 async function refreshAdminView() {
   const loading = $('#admin-auth-loading');
   const gate = $('#admin-signin-gate');
@@ -3795,28 +3813,20 @@ async function refreshAdminView() {
   if ($('#admin-acct-label')) $('#admin-acct-label').textContent = 'Studio account';
   $('#admin-acct-btn')?.classList.add('is-signed-in');
 
-  // Verify studio admin privilege via is_studio_admin() (Supabase session) or OG-ID user + admin_email_allowed() (fail closed)
-  let allowed = false;
-  if (session && sb) {
-    try {
-      const { data, error } = await sb.rpc('is_studio_admin');
-      allowed = !error && data === true;
-    } catch {
-      allowed = false;
-    }
-  } else if (ogIdSession && sb) {
-    try {
-      const verifiedUser = await fetchOgIdUser(ogIdSession.access_token);
-      if (verifiedUser?.email) {
-        const { data, error } = await sb.rpc('admin_email_allowed', { p_email: verifiedUser.email });
-        allowed = !error && data === true;
-      } else {
-        saveOgIdSession(null);
-      }
-    } catch {
-      allowed = false;
-    }
-  }
+  // Verify studio admin privilege via real Supabase session + is_studio_admin()
+  // (upgrading any OG-ID session via ogid-admin-session first; fail closed on denial).
+  const accessCheck = await verifyAdminAccess({
+    sb,
+    session,
+    ogIdSession,
+    exchangeOgId: exchangeOgIdToken,
+    fetchOgIdUser,
+    clearOgIdSession: () => saveOgIdSession(null),
+    setSession: next => { session = next; }
+  });
+  if (accessCheck.session) session = accessCheck.session;
+  const allowed = accessCheck.allowed;
+  if (signedEmail && session) signedEmail.textContent = session.user?.email || activeEmail || 'Signed in';
 
   if (allowed && session && sb) {
     try {
@@ -4096,12 +4106,20 @@ async function ensureAdminBooted() {
       if (!email || !password || !statusEl) return;
 
       statusEl.textContent = 'Signing in with OG-ID…';
-      const res = await signInOgIdPassword(email, password);
-      if (res.error) {
-        statusEl.textContent = res.error;
+      const res = await submitAdminOgIdPassword({
+        email,
+        password,
+        signInOgIdPassword,
+        exchangeOgId: exchangeOgIdToken,
+        clearOgIdSession: () => saveOgIdSession(null),
+        setSession: next => { session = next; },
+        sb
+      });
+      if (!res.ok) {
+        statusEl.textContent = typeof res.error === 'string' ? res.error : humanAuthError(res.error);
         return;
       }
-      statusEl.textContent = 'Signed in with OG-ID!';
+      statusEl.textContent = res.message || 'Signed in with OG-ID!';
       await refreshGlobalAuth();
     };
   }
@@ -4121,20 +4139,18 @@ async function ensureAdminBooted() {
       if (sendBtn) sendBtn.disabled = true;
       try { sessionStorage.setItem('faith_auth_target', 'admin'); } catch { /* ignore */ }
 
-      const { error } = await sb.auth.signInWithOtp({
+      const res = await submitAdminMagicLink({
+        sb,
         email: pendingEmail,
-        options: {
-          // Clean path (zero hash!) avoids #admin#access_token double-hash loop
-          emailRedirectTo: location.origin + '/admin/',
-          shouldCreateUser: true
-        }
+        // Clean path (zero hash!) avoids #admin#access_token double-hash loop
+        redirectTo: location.origin + '/admin/'
       });
-      if (error) {
-        statusEl.textContent = humanAuthError(error);
+      if (!res.ok) {
+        statusEl.textContent = typeof res.error === 'string' ? res.error : humanAuthError(res.error);
         if (sendBtn) sendBtn.disabled = false;
         return;
       }
-      statusEl.textContent = `If ${pendingEmail} is authorized for Studio Admin, a sign-in link has been sent. Open the email on this device to continue.`;
+      statusEl.textContent = res.message;
       startButtonCooldown(sendBtn, 'Send sign-in link', 'faith_admin_cooldown_until', 60, 'admin');
     };
   }
@@ -4148,12 +4164,13 @@ async function ensureAdminBooted() {
       if (!email || !password || !statusEl) return;
 
       statusEl.textContent = 'Signing in…';
-      const { error } = await sb.auth.signInWithPassword({ email, password });
-      if (error) {
-        statusEl.textContent = humanAuthError(error);
+      const res = await submitAdminPassword({ sb, email, password });
+      if (!res.ok) {
+        statusEl.textContent = typeof res.error === 'string' ? res.error : humanAuthError(res.error);
         return;
       }
-      statusEl.textContent = 'Signed in!';
+      if (res.session) session = res.session;
+      statusEl.textContent = res.message || 'Signed in!';
       await refreshGlobalAuth();
     };
   }
@@ -4244,12 +4261,24 @@ async function processAuthCallbackOnBoot() {
         if (at) {
           const user = await fetchOgIdUser(at);
           if (user && user.email) {
-            saveOgIdSession({
-              access_token: at,
-              refresh_token: rt,
-              expires_at: Math.floor(Date.now() / 1000) + exp,
-              user
-            });
+            const exchanged = await exchangeOgIdToken(at);
+            if (exchanged.ok && exchanged.session) {
+              session = exchanged.session;
+              saveOgIdSession(null);
+            } else if (exchanged.unauthorized) {
+              saveOgIdSession(null);
+              authCallbackError = { target: 'admin', message: exchanged.error || "That email isn't authorized for Studio Admin." };
+            } else if (exchanged.invalidToken) {
+              saveOgIdSession(null);
+              authCallbackError = { target: 'admin', message: 'Could not verify OG-ID session. Try signing in again.' };
+            } else {
+              saveOgIdSession({
+                access_token: at,
+                refresh_token: rt,
+                expires_at: Math.floor(Date.now() / 1000) + exp,
+                user
+              });
+            }
           } else {
             authCallbackError = { target: 'admin', message: 'Could not verify OG-ID session. Try signing in again.' };
           }
