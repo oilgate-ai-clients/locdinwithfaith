@@ -4,7 +4,7 @@
 // - `booking_received` allowed for a fresh pending booking (<15 min old); all other types require `is_studio_admin()` JWT
 // - Uses Resend (RESEND_API_KEY, FROM_EMAIL) and Twilio (TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER)
 
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "@supabase/supabase-js";
 import { completedVisit } from "../_shared/visit-status.ts";
 
 const corsHeaders = {

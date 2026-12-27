@@ -8,7 +8,7 @@
 //   - Returns `{ mode: "pending_setup" }` (HTTP 200) if STRIPE_SECRET_KEY is not configured yet
 //   - Returns `{ mode: "error" }` with generic message on Stripe API error (logs detail server-side only)
 
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "@supabase/supabase-js";
 import { evaluateCheckout, launchGateFrom } from "../_shared/checkout-guard.ts";
 import { SERVER_MENU } from "../_shared/server-menu.ts";
 

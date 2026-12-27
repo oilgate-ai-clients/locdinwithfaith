@@ -1,0 +1,20 @@
+/*
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://www.googletagmanager.com; connect-src 'self' https://ibialnlmhcdinleajkud.supabase.co https://qapbcjvcslablonfpuyd.supabase.co https://geocode.arcgis.com https://router.project-osrm.org https://www.google-analytics.com https://oilgateai.com; img-src 'self' data: blob: https://ibialnlmhcdinleajkud.supabase.co https://oilgateai.com; manifest-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://buy.stripe.com
+
+/admin/*
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Content-Security-Policy: default-src 'self'; script-src 'self'; connect-src 'self' https://ibialnlmhcdinleajkud.supabase.co https://qapbcjvcslablonfpuyd.supabase.co; img-src 'self' data: blob: https://ibialnlmhcdinleajkud.supabase.co; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
+
+/sign-in
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Content-Security-Policy: default-src 'self'; script-src 'self'; connect-src 'self' https://ibialnlmhcdinleajkud.supabase.co https://qapbcjvcslablonfpuyd.supabase.co; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
