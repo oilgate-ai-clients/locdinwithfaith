@@ -80,7 +80,7 @@ function togglePickPair(fid,bid){
 function header(on){
   const fx=cfg.fixtureLabel?`<p class="fixture" role="note">${esc(cfg.fixtureLabel)}</p>`:'';
   const ac=on?`<div class="acct"><button type="button" class="acct-btn" id="acct-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="acct-menu" aria-label="Account">${esc(initials())}</button><div class="acct-menu" id="acct-menu" role="menu" hidden><div class="acct-who">${profile&&profile.name?`<p class="acct-name">${esc(profile.name)}</p>`:''}${profile&&profile.email?`<p class="acct-email">${esc(profile.email)}</p>`:''}</div><button type="button" role="menuitem" class="acct-item" id="sign-out">Sign Out</button></div></div>`:'';
-  let hMk='',hFont='sans';if(on&&pack&&pack.marks){const pk=state&&state.preview&&state.preview.logo||'none';const m=pack.marks[pk]||pack.marks.none;if(m&&m.svg)hMk=`<svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">${m.svg}</svg>`;const fl=filteredFor('front');const fc=fl[frontIdx];const fid=fc&&fc.d&&fc.d.id||'';if(/^(d01|d02|d12)$/.test(fid))hFont='serif';else if(/^(d05|d06|d07|d08|d10|d11|d15|d16|d17|d18|d19|d20)$/.test(fid))hFont='display';}return `${fx}<header class="top"><span class="top-sp"></span><p class="brand brand-${hFont}">${hMk}<span class="brand-wm">${esc(cfg.brand||"Decisions")}</span></p><div class="top-right"><span class="brand-sub">Decisions</span>${ac}</div></header>`;
+  let hMk='',hFont='sans';if(on&&pack&&pack.marks){const pk=state&&state.preview&&state.preview.logo||'none';const m=pack.marks[pk]||pack.marks.none;if(m&&m.svg)hMk=`<svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">${m.svg}</svg>`;const fl=filteredFor('front');const fc=fl[frontIdx];const fid=fc&&fc.d&&fc.d.id||'';if(/^(d01|d02|d12)$/.test(fid))hFont='serif';else if(/^(d05|d06|d07|d08|d10|d11|d15|d16|d17|d18|d19|d20)$/.test(fid))hFont='display';}const bTag=on?'h1':'p';return `${fx}<header class="top"><span class="top-sp"></span><${bTag} class="brand brand-${hFont}">${hMk}<span class="brand-wm">${esc(cfg.brand||"Decisions")}</span></${bTag}><div class="top-right">${ac}</div></header>`;
 }
 function bindHdr(){
   const b=document.getElementById('acct-btn');if(!b)return;const m=document.getElementById('acct-menu');
@@ -90,11 +90,11 @@ function bindHdr(){
   document.onclick=(e)=>{if(!e.target.closest('.acct'))close();};
   document.getElementById('sign-out').onclick=doSignOut;
 }
-function page(body,on){app.innerHTML=`${header(on)}<main id="main" tabindex="-1">${body}</main>`;bindHdr();}
+function page(body,on,mainCls){const cls=mainCls?` class="${mainCls}"`:'';app.innerHTML=`${header(on)}<main id="main"${cls} tabindex="-1">${body}</main>`;bindHdr();}
 let checkTimer=null;
 function clearCheckTimer(){if(checkTimer){clearTimeout(checkTimer);checkTimer=null;}}
 function setCheckStep(t){const el=document.getElementById('chk-step');if(el)el.textContent=t;}
-function viewSignIn(note){clearCheckTimer();page(`<section class="center"><h1>Sign In</h1><p>Sign in with your OG-ID to review the card and logo options.</p><p class="notice" id="sign-in-err" role="alert"${note?'':' hidden'}>${note?esc(note):''}</p><button type="button" class="primary" id="sign-in">Continue With OG-ID</button><p class="fine">Only people who have been given access can open Decisions.</p></section>`,false);const btn=document.getElementById('sign-in'),errEl=document.getElementById('sign-in-err');const reset=()=>{if(!btn)return;btn.disabled=false;btn.removeAttribute('aria-busy');btn.textContent='Continue With OG-ID';};const showErr=(msg,url)=>{reset();if(!errEl)return;errEl.hidden=false;errEl.innerHTML=esc(msg)+(url?` <a href="${esc(url)}">Tap here to continue</a>.`:'');};window.addEventListener('pageshow',reset,{once:true});btn.onclick=()=>{btn.disabled=true;btn.setAttribute('aria-busy','true');btn.textContent='Opening OG-ID\u2026';if(errEl&&!note){errEl.hidden=true;errEl.textContent='';}try{const res=A.startSignIn();if(!res||!res.ok){if(res&&res.error==='not_configured')viewNotReady();else showErr('Could not open OG-ID automatically.',res&&res.url);}}catch(e){showErr('Could not start OG-ID sign-in. Please try again.');}};}
+function viewSignIn(note){clearCheckTimer();page(`<section class="center"><h1>Sign In</h1><p class="notice" id="sign-in-err" role="alert"${note?'':' hidden'}>${note?esc(note):''}</p><button type="button" class="primary" id="sign-in">Continue With OG-ID</button></section>`,false);const btn=document.getElementById('sign-in'),errEl=document.getElementById('sign-in-err');const reset=()=>{if(!btn)return;btn.disabled=false;btn.removeAttribute('aria-busy');btn.textContent='Continue With OG-ID';};const showErr=(msg,url)=>{reset();if(!errEl)return;errEl.hidden=false;errEl.innerHTML=esc(msg)+(url?` <a href="${esc(url)}">Tap here to continue</a>.`:'');};window.addEventListener('pageshow',reset,{once:true});btn.onclick=()=>{btn.disabled=true;btn.setAttribute('aria-busy','true');btn.textContent='Opening OG-ID\u2026';if(errEl&&!note){errEl.hidden=true;errEl.textContent='';}try{const res=A.startSignIn();if(!res||!res.ok){if(res&&res.error==='not_configured')viewNotReady();else showErr('Could not open OG-ID automatically.',res&&res.url);}}catch(e){showErr('Could not start OG-ID sign-in. Please try again.');}};}
 function viewChecking(msg){clearCheckTimer();page(`<section class="center" aria-busy="true"><h1>Checking Access</h1><p id="chk-step">${esc(msg||'One moment while we confirm your OG-ID.')}</p><div id="chk-fallback" hidden><p class="notice" role="alert">This is taking longer than expected. Check your connection and try again.</p><button type="button" class="primary" id="chk-retry">Try Again</button><p class="fine"><button type="button" class="acct-item" id="chk-out">Sign Out</button></p></div></section>`,false);const fb=document.getElementById('chk-fallback'),rb=document.getElementById('chk-retry'),ob=document.getElementById('chk-out');if(rb)rb.onclick=()=>boot();if(ob)ob.onclick=doSignOut;checkTimer=setTimeout(()=>{if(fb)fb.hidden=false;},15000);}
 function viewDenied(){clearCheckTimer();page(`<section class="center"><h1>No Access</h1><p>This OG-ID account hasn't been given access to ${esc(cfg.brand||"Decisions")} Decisions. If you think it should have, ask the person who invited you.</p><button type="button" class="primary" id="denied-out">Sign Out</button></section>`,false);document.getElementById('denied-out').onclick=doSignOut;}
 function viewNotReady(reason){clearCheckTimer();const detail=reason?` (${esc(reason)})`:'';page(`<section class="center"><h1>Couldn't Load Decisions</h1><p>Decisions couldn't finish loading right now${detail}. Please try again or sign out and back in.</p><button type="button" class="primary" id="nr-retry">Try Again</button><p class="fine"><button type="button" class="acct-item" id="nr-out">Sign Out</button></p></section>`,false);document.getElementById('nr-retry').onclick=()=>boot();document.getElementById('nr-out').onclick=doSignOut;}
@@ -147,16 +147,28 @@ function counts(){
 function slideHTML(item,side){
   const {d,i}=item,L=pack.layouts[d.id],ctx=cardCtx(d),on=hasSideStar(side,d.id),lbl=side==='back'?'Back':'Front';
   const html=side==='back'?L.back(ctx):L.front(ctx);
-  return `<article class="slide" data-side="${side}" data-id="${d.id}"><div class="face-wrap" data-inspect="${d.id}" data-side="${side}"><div class="card ${d.orient}" data-side="${side}" role="img" aria-label="${esc(d.title)}, ${lbl.toLowerCase()}">${html}</div></div><div class="side-cap"><p class="side-title" data-inspect="${d.id}" data-side="${side}"><span class="cap-num">${String(i+1).padStart(2,'0')}</span>${esc(d.title)}</p><button type="button" class="star-btn" data-star="${d.id}" data-side="${side}" aria-pressed="${on}" aria-label="${on?'Remove':'Save'} ${lbl.toLowerCase()} star">${STAR}</button></div></article>`;
+  return `<article class="slide" data-side="${side}" data-id="${d.id}"><div class="face-wrap" data-inspect="${d.id}" data-side="${side}" tabindex="0" role="button" aria-label="Inspect ${esc(d.title)}, ${lbl.toLowerCase()}"><div class="card ${d.orient}" data-side="${side}" role="img" aria-label="${esc(d.title)}, ${lbl.toLowerCase()}">${html}</div></div><div class="side-cap"><button type="button" class="side-title" data-inspect="${d.id}" data-side="${side}"><span class="cap-num">${String(i+1).padStart(2,'0')}</span>${esc(d.title)}</button><button type="button" class="star-btn" data-star="${d.id}" data-side="${side}" aria-pressed="${on}" aria-label="${on?'Remove':'Save'} ${lbl.toLowerCase()} star">${STAR}</button></div></article>`;
+}
+function updateMarkChevrons(rail){
+  const prev=document.getElementById('mark-prev'),next=document.getElementById('mark-next');
+  if(!rail||!prev||!next)return;
+  const overflows=rail.scrollWidth>rail.clientWidth+2;
+  prev.hidden=!overflows;
+  next.hidden=!overflows;
+  if(overflows){
+    prev.disabled=rail.scrollLeft<=1;
+    next.disabled=rail.scrollLeft+rail.clientWidth>=rail.scrollWidth-1;
+  }
 }
 function centerMarkPill(rail,force){
   if(!rail)return;
-  if(!force&&markRailTouched){rail.scrollLeft=markScrollLeft;return;}
+  if(!force&&markRailTouched){rail.scrollLeft=markScrollLeft;updateMarkChevrons(rail);return;}
   const act=rail.querySelector('.seg-opt[aria-pressed="true"]');
-  if(!act)return;
+  if(!act){updateMarkChevrons(rail);return;}
   const target=Math.max(0,act.offsetLeft-(rail.clientWidth-act.offsetWidth)/2);
   rail.scrollLeft=target;
   markScrollLeft=rail.scrollLeft;
+  updateMarkChevrons(rail);
 }
 function renderUI(){
   const prevMr=document.querySelector('.seg-marks.dial-rail');
@@ -167,6 +179,8 @@ function renderUI(){
   if(backIdx>=bList.length)backIdx=Math.max(0,bList.length-1);
   const fCur=fList[frontIdx]||null,bCur=bList[backIdx]||null;
   const isPicked=fCur&&bCur&&isPairPicked(fCur.d.id,bCur.d.id);
+  const atStart=frontIdx<=0&&backIdx<=0;
+  const atEnd=frontIdx>=Math.max(0,fList.length-1)&&backIdx>=Math.max(0,bList.length-1);
   const pv=state.preview,markKeys=Object.keys(pack.marks);
   const strip=`<div class="strip"><div class="filters" role="group" aria-label="Filter cards">${[['all','All',c.all],['saved','Saved',c.savedPair],['qr','QR',c.qr],['decided','Decided',c.decided]].map(([k,lbl,n])=>`<button type="button" class="ftab" data-filter="${k}" aria-pressed="${activeFilter===k}">${lbl}<span class="fc">${n}</span></button>`).join('')}</div><div class="strip-right"><div class="vtoggle" role="group" aria-label="View mode"><button type="button" class="vbtn" data-mode="slider" aria-pressed="${viewMode==='slider'}" aria-label="Slider view">${IC_SL}</button><button type="button" class="vbtn" data-mode="grid" aria-pressed="${viewMode==='grid'}" aria-label="Grid view">${IC_GR}</button></div></div></div>`;
   let body='';
@@ -175,14 +189,14 @@ function renderUI(){
   }else if(viewMode==='slider'){
     const fTrack=fList.length?`<div class="track" id="track-f" aria-label="Front designs">${fList.map(x=>slideHTML(x,'front')).join('')}</div>`:`<div class="empty-box">No saved fronts yet.</div>`;
     const bTrack=bList.length?`<div class="track" id="track-b" aria-label="Back designs">${bList.map(x=>slideHTML(x,'back')).join('')}</div>`:`<div class="empty-box">No saved backs yet.</div>`;
-    const navLabel=(fCur&&bCur)?(fCur.d.id===bCur.d.id?`${String(fCur.i+1).padStart(2,'0')} / ${pack.designs.length}`:`F${String(fCur.i+1).padStart(2,'0')} + B${String(bCur.i+1).padStart(2,'0')}`):'ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â';
+    const navLabel=(fCur&&bCur)?(fCur.d.id===bCur.d.id?`${String(fCur.i+1).padStart(2,'0')} / ${pack.designs.length}`:`F${String(fCur.i+1).padStart(2,'0')} + B${String(bCur.i+1).padStart(2,'0')}`):'\u2014';
     const pickText=isPicked?'&#10003; Picked':(fCur&&bCur&&fCur.d.id!==bCur.d.id?'Pick Pair':'Pick Card');
-    const fHead=`<div class="track-head"><span class="side-tag">Front</span></div>`;const linkDiv=`<div class="link-divider"><span class="ld-sp"></span><button type="button" class="link-btn" id="link-btn" aria-pressed="${linked}" title="Lock Front and Back together">${IC_LK}<span>${linked?'Linked':'Mix'}</span></button><span class="side-tag">Back</span></div>`;body=`<section class="deck-group size-life">${fHead}${fTrack}${linkDiv}${bTrack}</section><section class="controls dial-dock"><div class="nav-row"><button type="button" class="pick-btn" id="pick-btn" ${!(fCur&&bCur)?'disabled':''} aria-pressed="${!!isPicked}">${pickText}</button><span class="sync-pill" id="sync-pill">${esc(syncMsg)}</span><div class="pager"><button type="button" class="pbtn" id="prev-btn" aria-label="Previous">&#8249;</button><span id="pager-lbl">${navLabel}</span><button type="button" class="pbtn" id="next-btn" aria-label="Next">&#8250;</button></div></div><div class="dial-row"><span class="dial-lbl">Mark</span><div class="seg seg-marks dial-rail" role="group" aria-label="Logo mark">${markKeys.map(k=>`<button type="button" class="seg-opt" data-logo="${esc(k)}" aria-pressed="${pv.logo===k}">${esc(String((pack.marks[k]&&pack.marks[k].label)||k).replace(/\s*\(.*/,""))}</button>`).join('')}</div></div><div class="dial-row dial-qr-row"><span class="dial-lbl">QR Code</span><div class="seg dial-seg" role="group" aria-label="QR code"><button type="button" class="seg-opt" data-qr="0" aria-pressed="${!pv.qr}">Off</button><button type="button" class="seg-opt" data-qr="1" aria-pressed="${!!pv.qr}">On</button></div></div></section>`;
+    const fHead=`<div class="track-head"><span class="side-tag">Front</span></div>`;const linkDiv=`<div class="link-divider"><span class="ld-sp"></span><button type="button" class="link-btn" id="link-btn" aria-pressed="${linked}" title="Lock Front and Back together">${IC_LK}<span>${linked?'Linked':'Mix'}</span></button><span class="side-tag">Back</span></div>`;body=`<section class="deck-group size-life">${fHead}${fTrack}${linkDiv}${bTrack}</section><section class="controls dial-dock"><div class="nav-row"><button type="button" class="pick-btn" id="pick-btn" ${!(fCur&&bCur)?'disabled':''} aria-pressed="${!!isPicked}">${pickText}</button><span class="sync-pill" id="sync-pill">${esc(syncMsg)}</span><div class="pager"><button type="button" class="pbtn" id="prev-btn" aria-label="Previous"${atStart?' disabled':''}>&#8249;</button><span id="pager-lbl">${navLabel}</span><button type="button" class="pbtn" id="next-btn" aria-label="Next"${atEnd?' disabled':''}>&#8250;</button></div></div><div class="dial-row"><span class="dial-lbl">Mark</span><div class="rail-wrap"><button type="button" class="rail-chev rail-prev" id="mark-prev" aria-label="Scroll logo marks left" hidden>&#8249;</button><div class="seg seg-marks dial-rail" role="group" aria-label="Logo mark">${markKeys.map(k=>`<button type="button" class="seg-opt" data-logo="${esc(k)}" aria-pressed="${pv.logo===k}">${esc(String((pack.marks[k]&&pack.marks[k].label)||k).replace(/\s*\(.*/,""))}</button>`).join('')}</div><button type="button" class="rail-chev rail-next" id="mark-next" aria-label="Scroll logo marks right" hidden>&#8250;</button></div></div><div class="dial-row dial-qr-row"><span class="dial-lbl">QR Code</span><div class="seg dial-seg" role="group" aria-label="QR code"><button type="button" class="seg-opt" data-qr="0" aria-pressed="${!pv.qr}">Off</button><button type="button" class="seg-opt" data-qr="1" aria-pressed="${!!pv.qr}">On</button></div></div></section>`;
   }else{
     const gList=activeFilter==='saved'?pack.designs.map((d,i)=>({d,i})).filter(({d})=>hasSideStar('front',d.id)||hasSideStar('back',d.id)):fList;
-    body=`<section class="grid">${gList.map(({d,i})=>{const on=hasSideStar('front',d.id),ctx=cardCtx(d),L=pack.layouts[d.id];return `<article class="gcard" data-inspect="${d.id}" data-side="front"><div class="gthumb"><div class="card ${d.orient}" data-side="front">${L.front(ctx)}</div></div><div class="gmeta"><span class="gtitle">${String(i+1).padStart(2,'0')} ${esc(d.title)}</span><button type="button" class="star-btn" data-star="${d.id}" data-side="front" aria-pressed="${on}" aria-label="Save front">${STAR}</button></div></article>`;}).join('')}</section>`;
+    body=`<section class="grid">${gList.map(({d,i})=>{const on=hasSideStar('front',d.id),ctx=cardCtx(d),L=pack.layouts[d.id];return `<article class="gcard" data-inspect="${d.id}" data-side="front" tabindex="0" role="button" aria-label="Inspect ${esc(d.title)}"><div class="gthumb"><div class="card ${d.orient}" data-side="front">${L.front(ctx)}</div></div><div class="gmeta"><span class="gtitle">${String(i+1).padStart(2,'0')} ${esc(d.title)}</span><button type="button" class="star-btn" data-star="${d.id}" data-side="front" aria-pressed="${on}" aria-label="Save front">${STAR}</button></div></article>`;}).join('')}</section>`;
   }
-  page(strip+body+`<dialog class="sheet" id="sheet" aria-label="Card details"></dialog>`,true);
+  page(strip+body+`<dialog class="sheet" id="sheet" aria-label="Card details"></dialog>`,true,viewMode==='grid'?'mode-grid':'');
   bindUI(fList,bList);
   if(viewMode==='slider'){
     const tf=document.getElementById('track-f'),tb=document.getElementById('track-b');
@@ -199,7 +213,7 @@ function openSheet(id,side){
   const fCur=filteredFor('front')[frontIdx],bCur=filteredFor('back')[backIdx];
   const pFid=side==='back'&&fCur?fCur.d.id:id,pBid=side==='front'&&bCur?bCur.d.id:id;
   const pk=isPairPicked(pFid,pBid);
-  dlg.innerHTML=`<div class="sheet-head"><h2>${String(i+1).padStart(2,'0')}. ${esc(d.title)}</h2><button type="button" class="sheet-close" id="sh-x" aria-label="Close">&times;</button></div><div class="sheet-pair ${d.orient}"><div class="face-wrap"><div class="card ${d.orient}" data-side="front">${L.front(ctx)}</div><span class="side-pill">Front</span></div><div class="face-wrap"><div class="card ${d.orient}" data-side="back">${L.back(ctx)}</div><span class="side-pill">Back</span></div></div><div class="sheet-actions"><button type="button" id="sh-star-f" aria-pressed="${fOn}">${fOn?'&#9733; Front':'&#9734; Front'}</button><button type="button" id="sh-star-b" aria-pressed="${bOn}">${bOn?'&#9733; Back':'&#9734; Back'}</button><button type="button" id="sh-pick" aria-pressed="${pk}">${pk?'&#10003; Picked':'Pick'}</button></div>${(state.preview.qr&&d.qr)?`<div class="sheet-sec"><h3>Provisional QR</h3><div class="sheet-qr"><img src="${pack.qrUrl}" alt="Provisional QR code"></div><p class="sheet-note">Opens ${esc(site())} (printed on card).</p><select class="sheet-sel" id="sh-qrdest"><option value="site-printed" ${state.decisions.qrdest!=='other'?'selected':''}>${esc(site())} (Printed on Card)</option><option value="other" ${state.decisions.qrdest==='other'?'selected':''}>Something Else (Confirm Later)</option></select></div>`:''}<div class="sheet-sec"><h3>Card Copy</h3><ul class="sheet-lines" id="sh-lines"></ul></div>${d.note?`<div class="sheet-sec"><h3>Notes</h3><p class="sheet-note">${esc(d.note)}</p></div>`:''}`;
+  dlg.innerHTML=`<div class="sheet-head"><h2>${String(i+1).padStart(2,'0')}. ${esc(d.title)}</h2><button type="button" class="sheet-close" id="sh-x" aria-label="Close">&times;</button></div><div class="sheet-pair ${d.orient}"><div class="face-wrap"><div class="card ${d.orient}" data-side="front">${L.front(ctx)}</div><span class="side-pill">Front</span></div><div class="face-wrap"><div class="card ${d.orient}" data-side="back">${L.back(ctx)}</div><span class="side-pill">Back</span></div></div><div class="sheet-actions"><button type="button" id="sh-star-f" aria-pressed="${fOn}">${fOn?'&#9733; Front':'&#9734; Front'}</button><button type="button" id="sh-star-b" aria-pressed="${bOn}">${bOn?'&#9733; Back':'&#9734; Back'}</button><button type="button" id="sh-pick" aria-pressed="${pk}">${pk?'&#10003; Picked':'Pick'}</button></div>${(state.preview.qr&&d.qr)?`<div class="sheet-sec"><h3>Provisional QR</h3><div class="sheet-qr"><img src="${pack.qrUrl}" alt="Provisional QR code"></div><p class="sheet-note">Opens ${esc(site())} (printed on card).</p><label class="sr" for="sh-qrdest">QR destination</label><select class="sheet-sel" id="sh-qrdest" aria-label="QR destination"><option value="site-printed" ${state.decisions.qrdest!=='other'?'selected':''}>${esc(site())} (Printed on Card)</option><option value="other" ${state.decisions.qrdest==='other'?'selected':''}>Something Else (Confirm Later)</option></select></div>`:''}<div class="sheet-sec"><h3>Card Copy</h3><ul class="sheet-lines" id="sh-lines"></ul></div>${d.note?`<div class="sheet-sec"><h3>Notes</h3><p class="sheet-note">${esc(d.note)}</p></div>`:''}`;
   const lines=[...dlg.querySelectorAll('.wm,.t-name,.t-role,.t-tag,.t-svc,.t-contacts li')].map(el=>el.textContent.replace(/\s+/g,' ').trim());
   const seen=new Set();dlg.querySelector('#sh-lines').innerHTML=lines.filter(t=>t&&!seen.has(t)&&seen.add(t)).map(t=>`<li>${esc(t)}</li>`).join('');
   dlg.querySelector('#sh-x').onclick=()=>dlg.close();
@@ -220,6 +234,9 @@ function updateNavReadout(fList,bList){
     pb.setAttribute('aria-pressed',String(on));
     pb.innerHTML=on?'&#10003; Picked':(fCur.d.id!==bCur.d.id?'Pick Pair':'Pick Card');
   }
+  const pv=document.getElementById('prev-btn'),nx=document.getElementById('next-btn');
+  if(pv)pv.disabled=frontIdx<=0&&backIdx<=0;
+  if(nx)nx.disabled=frontIdx>=Math.max(0,fList.length-1)&&backIdx>=Math.max(0,bList.length-1);
 }
 const REDUCED_MOTION=typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
 function applyFocusPull(tr){
@@ -255,23 +272,43 @@ function bindUI(fList,bList){
     renderUI();
   };
   app.querySelectorAll('[data-star]').forEach(b=>{b.onpointerdown=(e)=>e.stopPropagation();b.ontouchstart=(e)=>e.stopPropagation();b.onclick=(e)=>{e.preventDefault();e.stopPropagation();toggleSideStar(b.dataset.side||'front',b.dataset.star);};});
-  app.querySelectorAll('[data-inspect]').forEach(el=>el.onclick=(e)=>{if(e.target.closest('[data-star]'))return;openSheet(el.dataset.inspect,el.dataset.side||'front');});
+  app.querySelectorAll('[data-inspect]').forEach(el=>{
+    const act=(e)=>{if(e.target.closest('[data-star]'))return;openSheet(el.dataset.inspect,el.dataset.side||'front');};
+    el.onclick=act;
+    if(el.tagName!=='BUTTON'){
+      el.onkeydown=(e)=>{if(e.key==='Enter'||e.key===' '){if(e.target.closest('[data-star]'))return;e.preventDefault();act(e);}};
+    }
+  });
   app.querySelectorAll('[data-logo]').forEach(b=>b.onclick=()=>{state.preview.logo=b.dataset.logo;state.decisions.logo=b.dataset.logo;persist();renderUI();});
   app.querySelectorAll('[data-az]').forEach(b=>b.onclick=()=>{const v=b.dataset.az==='1';state.preview.az=v;state.decisions.az=v?'yes':'no';persist();renderUI();});
   app.querySelectorAll('[data-qr]').forEach(b=>b.onclick=()=>{const v=b.dataset.qr==='1';state.preview.qr=v;state.decisions.qr=v?'qr':'none';persist();renderUI();});
   const pk=document.getElementById('pick-btn');
   if(pk&&fList[frontIdx]&&bList[backIdx])pk.onclick=()=>togglePickPair(fList[frontIdx].d.id,bList[backIdx].d.id);
   const mr=document.querySelector('.seg-marks.dial-rail');
-  if(mr)mr.addEventListener('scroll',()=>{markScrollLeft=mr.scrollLeft;markRailTouched=true;},{passive:true});
+  if(mr){
+    mr.addEventListener('scroll',()=>{markScrollLeft=mr.scrollLeft;markRailTouched=true;updateMarkChevrons(mr);},{passive:true});
+    const mp=document.getElementById('mark-prev'),mn=document.getElementById('mark-next');
+    const step=()=>Math.max(120,Math.floor(mr.clientWidth*0.65));
+    if(mp)mp.onclick=()=>{markRailTouched=true;mr.scrollBy({left:-step(),behavior:'smooth'});};
+    if(mn)mn.onclick=()=>{markRailTouched=true;mr.scrollBy({left:step(),behavior:'smooth'});};
+  }
   const tf=document.getElementById('track-f'),tb=document.getElementById('track-b');
-  const go=(delta)=>{
+  const go=(delta,focusId)=>{
     frontIdx=Math.max(0,Math.min(fList.length-1,frontIdx+delta));
     if(linked&&fList[frontIdx]){const m=bList.findIndex(x=>x.d.id===fList[frontIdx].d.id);backIdx=m>=0?m:Math.max(0,Math.min(bList.length-1,backIdx+delta));}
     else backIdx=Math.max(0,Math.min(bList.length-1,backIdx+delta));
     renderUI();
+    if(focusId){
+      const target=document.getElementById(focusId);
+      if(target&&!target.disabled){target.focus();}
+      else{
+        const alt=document.getElementById(focusId==='prev-btn'?'next-btn':'prev-btn');
+        if(alt&&!alt.disabled)alt.focus();
+      }
+    }
   };
-  const pv=document.getElementById('prev-btn');if(pv)pv.onclick=()=>go(-1);
-  const nx=document.getElementById('next-btn');if(nx)nx.onclick=()=>go(1);
+  const pv=document.getElementById('prev-btn');if(pv)pv.onclick=()=>go(-1,'prev-btn');
+  const nx=document.getElementById('next-btn');if(nx)nx.onclick=()=>go(1,'next-btn');
   const attach=(tr,side,list,otherTr,otherList)=>{
     if(!tr)return;
     tr.onscroll=()=>{
@@ -322,6 +359,7 @@ async function boot(){
     viewNotReady(e&&e.message?String(e.message).slice(0,60):'unexpected_error');
   }
 }
+window.addEventListener('resize',()=>{const mr=document.querySelector('.seg-marks.dial-rail');if(mr)updateMarkChevrons(mr);});
 window.addEventListener('hashchange',()=>{if(location.hash==='#/sign-in'&&!(A&&typeof A.token==="function"&&A.token()))viewSignIn();});
 boot();
 })();
