@@ -1,25 +1,41 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
-import { cleanCode, codeLooksComplete, emailLooksRight, readAuthLink } from "./auth-link";
+import { cleanCode, codeLooksComplete, emailLooksRight, readAuthLink, stripAuthCallbackParams } from "./auth-link";
 
-test("a magic link or Google return carries the session after the #", () => {
-  expect(readAuthLink("https://app.example/sign-in#access_token=aaa&refresh_token=bbb&type=magiclink")).toEqual({ kind: "tokens", accessToken: "aaa", refreshToken: "bbb" });
-  expect(readAuthLink("myapp://sign-in#access_token=aaa&expires_in=3600&refresh_token=bbb")).toEqual({ kind: "tokens", accessToken: "aaa", refreshToken: "bbb" });
-});
-
-test("an access token without its refresh token is not a session", () => {
-  expect(readAuthLink("https://app.example/sign-in#access_token=aaa")).toEqual({ kind: "none" });
+test("raw session tokens in a link hash or query string are rejected", () => {
+  expect(readAuthLink("https://app.example/sign-in#access_token=inert-test-access-token&refresh_token=inert-test-refresh-token&type=magiclink")).toEqual({ kind: "none" });
+  expect(readAuthLink("https://app.example/sign-in?access_token=inert-test-access-token-q&refresh_token=inert-test-refresh-token-q")).toEqual({ kind: "none" });
+  expect(readAuthLink("myapp://sign-in#access_token=inert-a&expires_in=3600&refresh_token=inert-b")).toEqual({ kind: "none" });
+  expect(readAuthLink("https://app.example/sign-in#access_token=inert-a")).toEqual({ kind: "none" });
 });
 
 test("an expired or refused link is reported as a problem, never as a sign-in", () => {
   expect(readAuthLink("https://app.example/sign-in#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid")).toEqual({ kind: "problem", code: "otp_expired" });
-  expect(readAuthLink("https://app.example/sign-in?error=access_denied#access_token=aaa&refresh_token=bbb")).toEqual({ kind: "problem", code: "access_denied" });
+  expect(readAuthLink("https://app.example/sign-in?error=access_denied#access_token=inert-a&refresh_token=inert-b")).toEqual({ kind: "problem", code: "access_denied" });
 });
 
-test("a one-time code or a token hash in the address is recognised", () => {
+test("a PKCE code or a token hash in the address is recognised", () => {
   expect(readAuthLink("https://app.example/sign-in?code=abc-123")).toEqual({ kind: "code", code: "abc-123" });
   expect(readAuthLink("https://app.example/sign-in?token_hash=h4sh&type=magiclink")).toEqual({ kind: "hash", tokenHash: "h4sh", type: "magiclink" });
   expect(readAuthLink("https://app.example/sign-in?token_hash=h4sh&type=nonsense")).toEqual({ kind: "none" });
+});
+
+test("stripAuthCallbackParams clears sensitive callback params while keeping unrelated params", () => {
+  expect(stripAuthCallbackParams("https://app.example/sign-in#access_token=inert-a&refresh_token=inert-b")).toBe("https://app.example/sign-in");
+  expect(stripAuthCallbackParams("https://app.example/sign-in?access_token=inert-a&refresh_token=inert-b")).toBe("https://app.example/sign-in");
+  expect(stripAuthCallbackParams("https://app.example/sign-in?code=abc-123&mode=up")).toBe("https://app.example/sign-in?mode=up");
+  expect(stripAuthCallbackParams("https://app.example/sign-in?mode=up#error=access_denied&error_code=otp_expired")).toBe("https://app.example/sign-in?mode=up");
+  expect(stripAuthCallbackParams("https://app.example/sign-in?mode=up")).toBe("https://app.example/sign-in?mode=up");
+});
+
+test("Supabase client enforces PKCE with detectSessionInUrl disabled and auth.tsx never calls auth.setSession", () => {
+  const clientSource = readFileSync(join(import.meta.dir, "..", "integrations", "supabase", "client.ts"), "utf8");
+  expect(clientSource).toContain('flowType: "pkce"');
+  expect(clientSource).toContain("detectSessionInUrl: false");
+  const authSource = readFileSync(join(import.meta.dir, "auth.tsx"), "utf8");
+  expect(authSource).not.toContain("auth.setSession");
 });
 
 test("an ordinary address carries no sign-in", () => {
