@@ -611,6 +611,7 @@ export default function BookScreen() {
                 <Text className="font-body-medium text-[13px] text-muted-foreground">Mobile street address</Text>
                 <Input
                   value={address}
+                  aria-invalid={Boolean(show(problems.address))}
                   onChangeText={(t) => {
                     setAddress(t);
                     estimateSeq.current += 1;
@@ -933,13 +934,25 @@ export default function BookScreen() {
           ) : (
             <View onLayout={(e) => setFormHeight(e.nativeEvent.layout.height)} className="gap-item">
               <View className="gap-stack">
-                <Input ref={nameRef} nativeID="book-name" aria-invalid={Boolean(show(problems.name))} value={name} onChangeText={setName} placeholder="Your full name" autoComplete="name" textContentType="name" accessibilityLabel="Your full name, required" />
+                <View className="gap-inline">
+                  <Text className="font-body-medium text-[13px] text-muted-foreground">Full name</Text>
+                  <Input ref={nameRef} nativeID="book-name" aria-invalid={Boolean(show(problems.name))} value={name} onChangeText={setName} placeholder="Your full name" autoComplete="name" textContentType="name" accessibilityLabel="Your full name, required" />
+                </View>
                 <Problem>{show(problems.name)}</Problem>
-                <Input ref={emailRef} nativeID="book-email" aria-invalid={Boolean(show(problems.email))} value={email} onChangeText={setEmail} placeholder="Email address" keyboardType="email-address" autoCapitalize="none" autoComplete="email" textContentType="emailAddress" accessibilityLabel="Email address, required" />
+                <View className="gap-inline">
+                  <Text className="font-body-medium text-[13px] text-muted-foreground">Email address</Text>
+                  <Input ref={emailRef} nativeID="book-email" aria-invalid={Boolean(show(problems.email))} value={email} onChangeText={setEmail} placeholder="Email address" keyboardType="email-address" autoCapitalize="none" autoComplete="email" textContentType="emailAddress" accessibilityLabel="Email address, required" />
+                </View>
                 <Problem>{show(problems.email)}</Problem>
-                <Input ref={phoneRef} nativeID="book-phone" aria-invalid={Boolean(show(problems.phone))} value={phone} onChangeText={setPhone} placeholder="Phone number" keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" accessibilityLabel="Phone number, required" />
+                <View className="gap-inline">
+                  <Text className="font-body-medium text-[13px] text-muted-foreground">Phone number</Text>
+                  <Input ref={phoneRef} nativeID="book-phone" aria-invalid={Boolean(show(problems.phone))} value={phone} onChangeText={setPhone} placeholder="Phone number" keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" accessibilityLabel="Phone number, required" />
+                </View>
                 <Problem>{show(problems.phone)}</Problem>
-                <Input value={notes} onChangeText={setNotes} placeholder="Notes for Faith (optional)" multiline className="min-h-[88px]" textAlignVertical="top" accessibilityLabel="Notes for Faith, optional" />
+                <View className="gap-inline">
+                  <Text className="font-body-medium text-[13px] text-muted-foreground">Notes for Faith (optional)</Text>
+                  <Input value={notes} onChangeText={setNotes} placeholder="Notes for Faith (optional)" multiline className="min-h-[88px]" textAlignVertical="top" accessibilityLabel="Notes for Faith, optional" />
+                </View>
               </View>
 
               {q && !q.needsChoice ? (
