@@ -4,6 +4,7 @@
 // handles duplicate deliveries idempotently, and confirms atomically via Postgres RPC
 // confirm_booking_payment under pg_advisory_xact_lock(731030).
 
+import { SECURITY_HEADERS } from "../_shared/security-headers.ts";
 import { buildEffectiveServerMenu, SERVER_MENU } from "../_shared/server-menu.ts";
 import {
   extractCompletedCheckoutSession,
@@ -57,7 +58,7 @@ export interface StripeWebhookDeps {
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: { ...SECURITY_HEADERS, "Content-Type": "application/json" },
   });
 }
 

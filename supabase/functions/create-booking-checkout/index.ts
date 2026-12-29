@@ -16,7 +16,7 @@ import { buildCheckoutIdempotencyKey, evaluateCheckout, launchGateFrom } from ".
 import { buildStripeExceptionLog, buildStripeFailureLog } from "../_shared/log-redact.ts";
 import { checkSlidingWindowRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts";
 import { buildEffectiveServerMenu, SERVER_MENU } from "../_shared/server-menu.ts";
-
+import { buildEdgeHeaders, handleCorsPreflight, jsonResponse } from "../_shared/security-headers.ts";
 const PAYMENT_COLUMN_RE = /stripe_checkout_session_id|paid_at|payment_choice|amount_paid_cents|payment_slot_conflict/i;
 
 function isMissingPaymentColumnError(
@@ -31,27 +31,17 @@ function isMissingPaymentColumnError(
   return false;
 }
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
-
 const CHECKOUT_RATE_LIMIT_MAX_REQUESTS = 10;
 const CHECKOUT_RATE_LIMIT_WINDOW_SECONDS = 15 * 60;
 
-function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
-  });
-}
+
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ACCESS_TOKEN_RE = /^[0-9a-f]{64}$/i;
 
 Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (req.method === "OPTIONS") return handleCorsPreflight(req);
+  const json = (body: unknown, status = 200) => jsonResponse(req, body, status);
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
   let payload: {
@@ -94,8 +84,7 @@ Deno.serve(async (req: Request) => {
     rpcClient: typeof adminClient.rpc === "function" ? adminClient : null,
   });
   if (!rateCheck.allowed) {
-    return rateLimitResponse(
-      corsHeaders,
+    return rateLimitResponse(buildEdgeHeaders(req),
       rateCheck.retryAfterSeconds,
       "Too many checkout requests. Please try again later.",
     );

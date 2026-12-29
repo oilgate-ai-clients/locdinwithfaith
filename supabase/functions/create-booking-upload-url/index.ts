@@ -16,24 +16,15 @@ import {
 } from "../_shared/booking-upload-url.ts";
 import { checkSlidingWindowRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
-
+import { buildEdgeHeaders, handleCorsPreflight, jsonResponse } from "../_shared/security-headers.ts";
 const UPLOAD_URL_RATE_LIMIT_MAX_REQUESTS = 20;
 const UPLOAD_URL_RATE_LIMIT_WINDOW_SECONDS = 15 * 60;
 
-function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
-  });
-}
+
 
 Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (req.method === "OPTIONS") return handleCorsPreflight(req);
+  const json = (body: unknown, status = 200) => jsonResponse(req, body, status);
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
@@ -52,8 +43,7 @@ Deno.serve(async (req: Request) => {
     rpcClient: adminClient,
   });
   if (!rateCheck.allowed) {
-    return rateLimitResponse(
-      corsHeaders,
+    return rateLimitResponse(buildEdgeHeaders(req),
       rateCheck.retryAfterSeconds,
       "Too many upload requests. Please try again later.",
     );
