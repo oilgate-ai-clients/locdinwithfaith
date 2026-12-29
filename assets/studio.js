@@ -1532,16 +1532,11 @@ async function insertBookingRecord(record) {
   let res = await client.from('bookings').insert(payload);
   if (
     res.error &&
-    payload.booking_access_token_hash !== undefined &&
-    (['PGRST204', '42703'].includes(res.error.code) || /booking_access_token_hash/i.test(res.error.message || ''))
+    ['PGRST204', '42703'].includes(res.error.code) &&
+    round5SchemaReady &&
+    !/booking_access_token_hash/i.test(res.error.message || '')
   ) {
-    const tokenlessPayload = { ...payload };
-    delete tokenlessPayload.booking_access_token_hash;
-    res = await client.from('bookings').insert(tokenlessPayload);
-  }
-  if (res.error && ['PGRST204', '42703'].includes(res.error.code) && round5SchemaReady) {
     const fallbackPayload = { ...payload };
-    delete fallbackPayload.booking_access_token_hash;
     delete fallbackPayload.user_id;
     delete fallbackPayload.email_updates_opt_in;
     delete fallbackPayload.sms_updates_opt_in;

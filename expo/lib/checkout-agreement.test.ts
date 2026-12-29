@@ -42,7 +42,12 @@ test("Every service, option, add-on set, location and saved deposit: the form of
   for (const saved of [undefined, 20, 49, 50, 60, 110]) {
     for (const s of services.filter((x) => x.key !== "mobile")) {
       for (const choiceKey of s.choices ? s.choices.map((c) => c.key) : [undefined]) {
-        for (const picked of subsets(s.addOns.map((a) => a.key))) {
+        for (const picked of subsets(s.addOns.map((a) => a.key)).filter((keys) =>
+          keys.every((k) => {
+            const addOn = s.addOns.find((a) => a.key === k);
+            return !addOn?.replaces?.some((conflict) => keys.includes(conflict));
+          }),
+        )) {
           for (const [location, tier] of [["studio", undefined], ["mobile", undefined], ["mobile", "under30"], ["mobile", "over30"]] as const) {
             const v = serverVerdicts({ serviceKey: s.key, choiceKey, addOnKeys: picked, location, tier, saved });
             const label = `${v.q.lines[0].label} + [${picked.join(",")}] ${location}${tier ? `/${tier}` : ""} deposit ${v.q.deposit}`;
