@@ -129,11 +129,13 @@ function StepHeading({ number, title }: { number: number; title: string }) {
 }
 
 function Problem({ children }: { children?: string }) {
+  const colors = useThemeColors();
   if (!children) return null;
   return (
-    <Text accessibilityLiveRegion="polite" className="font-body-medium text-[13px] leading-[18px] text-primary">
-      {children}
-    </Text>
+    <View accessibilityRole="alert" accessibilityLiveRegion="assertive" className="flex-row items-start gap-[6px]">
+      <SymbolView {...symbolProps("exclamationmark.triangle.fill")} size={15} tintColor={colors.primary} style={{ marginTop: 1 }} />
+      <Text className="flex-1 font-body-medium text-[13px] leading-[18px] text-primary">{children}</Text>
+    </View>
   );
 }
 
@@ -723,44 +725,46 @@ export default function BookScreen() {
           </View>
           {minutes ? (
             <>
-              <FlatList
-                horizontal
-                data={days}
-                keyExtractor={(d) => d.key}
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}
-                renderItem={({ item }) => {
-                  const selected = item.key === dayKey;
-                  const closed = !item.slots.length;
-                  return (
-                    <Pressable
-                      accessibilityRole="button"
-                      aria-selected={selected}
-                      aria-disabled={closed}
-                      accessibilityLabel={`${item.weekday} ${item.month} ${item.day}, ${closed ? "no open times" : `${item.slots.length} open times`}`}
-                      disabled={closed}
-                      onPress={() => {
-                        tick();
-                        const prevOrigin = locationForDate(locationSchedule, dayKey);
-                        const nextOrigin = locationForDate(locationSchedule, item.key);
-                        setDayKey(item.key);
-                        setSlot(undefined);
-                        // Preserve travel fee estimate unless the scheduled studio origin actually changed for this date.
-                        // Any date change invalidates the drive estimate: it was computed for the old date's origin.
-                        if (item.key !== dayKey || prevOrigin !== nextOrigin) {
-                          estimateSeq.current += 1;
-                          setEstimate({ status: "idle" });
-                        }
-                      }}
-                      className={cn("min-h-[76px] w-[60px] items-center justify-center rounded-card border-hairline active:opacity-70", selected ? "border-primary bg-primary" : "border-foreground/15 bg-card", closed && "opacity-40")}
-                    >
-                      <Text className={cn("font-body-medium text-[12px]", selected ? "text-primary-foreground" : "text-muted-foreground")}>{item.weekday}</Text>
-                      <Text className={cn("font-display text-[26px] leading-[30px]", selected ? "text-primary-foreground" : "text-card-foreground")}>{item.day}</Text>
-                      <Text className={cn("font-body-medium text-[12px]", selected ? "text-primary-foreground" : "text-muted-foreground")}>{item.month}</Text>
-                    </Pressable>
-                  );
-                }}
-              />
+              <View accessibilityRole="radiogroup" accessibilityLabel="Date">
+                <FlatList
+                  horizontal
+                  data={days}
+                  keyExtractor={(d) => d.key}
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}
+                  renderItem={({ item }) => {
+                    const selected = item.key === dayKey;
+                    const closed = !item.slots.length;
+                    return (
+                      <Pressable
+                        accessibilityRole="radio"
+                        aria-checked={selected}
+                        aria-disabled={closed}
+                        accessibilityLabel={`${item.weekday} ${item.month} ${item.day}, ${closed ? "no open times" : `${item.slots.length} open times`}`}
+                        disabled={closed}
+                        onPress={() => {
+                          tick();
+                          const prevOrigin = locationForDate(locationSchedule, dayKey);
+                          const nextOrigin = locationForDate(locationSchedule, item.key);
+                          setDayKey(item.key);
+                          setSlot(undefined);
+                          // Preserve travel fee estimate unless the scheduled studio origin actually changed for this date.
+                          // Any date change invalidates the drive estimate: it was computed for the old date's origin.
+                          if (item.key !== dayKey || prevOrigin !== nextOrigin) {
+                            estimateSeq.current += 1;
+                            setEstimate({ status: "idle" });
+                          }
+                        }}
+                        className={cn("min-h-[76px] w-[60px] items-center justify-center rounded-card border-hairline active:opacity-70", selected ? "border-primary bg-primary" : "border-foreground/15 bg-card", closed && "opacity-40")}
+                      >
+                        <Text className={cn("font-body-medium text-[12px]", selected ? "text-primary-foreground" : "text-muted-foreground")}>{item.weekday}</Text>
+                        <Text className={cn("font-display text-[26px] leading-[30px]", selected ? "text-primary-foreground" : "text-card-foreground")}>{item.day}</Text>
+                        <Text className={cn("font-body-medium text-[12px]", selected ? "text-primary-foreground" : "text-muted-foreground")}>{item.month}</Text>
+                      </Pressable>
+                    );
+                  }}
+                />
+              </View>
               <View className="gap-item px-margin">
                 {day ? (
                   <Text nativeID="book-selected-date" accessibilityRole="header" accessibilityLiveRegion="polite" className="font-body-semibold text-[15px] text-foreground">
@@ -768,30 +772,32 @@ export default function BookScreen() {
                   </Text>
                 ) : null}
                 {day ? (
-                  groups.map((g) => (
-                    <View key={g.part} className="gap-stack">
-                      <Text className="font-body-semibold text-[13px] text-muted-foreground">{g.part}</Text>
-                      <View className="flex-row flex-wrap gap-stack">
-                        {g.slots.map((s) => {
-                          const selected = s === slot;
-                          return (
-                            <Pressable
-                              key={s}
-                              accessibilityRole="button"
-                              aria-selected={selected}
-                              onPress={() => {
-                                tick();
-                                setSlot(s);
-                              }}
-                              className={cn("min-h-[44px] min-w-[96px] items-center justify-center rounded-full border-hairline px-inset active:opacity-70", selected ? "border-primary bg-primary" : "border-foreground/20 bg-card")}
-                            >
-                              <Text className={cn("font-body-medium text-[15px]", selected ? "text-primary-foreground" : "text-card-foreground")}>{timeLabel(s)}</Text>
-                            </Pressable>
-                          );
-                        })}
+                  <View accessibilityRole="radiogroup" accessibilityLabel={`Times for ${day.weekday}, ${day.month} ${day.day}`} className="gap-item">
+                    {groups.map((g) => (
+                      <View key={g.part} className="gap-stack">
+                        <Text className="font-body-semibold text-[13px] text-muted-foreground">{g.part}</Text>
+                        <View className="flex-row flex-wrap gap-stack">
+                          {g.slots.map((s) => {
+                            const selected = s === slot;
+                            return (
+                              <Pressable
+                                key={s}
+                                accessibilityRole="radio"
+                                aria-checked={selected}
+                                onPress={() => {
+                                  tick();
+                                  setSlot(s);
+                                }}
+                                className={cn("min-h-[44px] min-w-[96px] items-center justify-center rounded-full border-hairline px-inset active:opacity-70", selected ? "border-primary bg-primary" : "border-foreground/20 bg-card")}
+                              >
+                                <Text className={cn("font-body-medium text-[15px]", selected ? "text-primary-foreground" : "text-card-foreground")}>{timeLabel(s)}</Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
                       </View>
-                    </View>
-                  ))
+                    ))}
+                  </View>
                 ) : (
                   <Text className="text-[15px] leading-[21px] text-foreground">Pick a day to see start times.</Text>
                 )}
