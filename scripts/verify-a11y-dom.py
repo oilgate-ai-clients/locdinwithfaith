@@ -11,6 +11,11 @@ VIEWPORTS = [
     ("mobile", {"width": 393, "height": 852}),
     ("desktop", {"width": 1440, "height": 900}),
 ]
+BOOKING_STICKY_VIEWPORTS = [
+    ("mobile-393", {"width": 393, "height": 852}),
+    ("tablet-940", {"width": 940, "height": 800}),
+    ("desktop-1280", {"width": 1280, "height": 800}),
+]
 
 
 def parse_rgba_alpha(color_str: str):
@@ -228,6 +233,101 @@ def run_checks(base_url: str):
                     is_uniform = bc["left"] == bc["top"] == bc["right"] == bc["bottom"]
                     if not (is_zero or is_uniform):
                         failures.append(f"[{vp_name}] (f) Asymmetric left border on {bc['sel']}: {bc}")
+
+                context.close()
+
+            # (g) Booking sticky steps bar clearance and #step-services heading visibility across mobile, tablet, and desktop
+            for vp_name, vp in BOOKING_STICKY_VIEWPORTS:
+                context = browser.new_context(viewport=vp)
+
+                def handle_sticky_route(route):
+                    url = route.request.url
+                    if url.startswith(base_url):
+                        route.continue_()
+                        return
+                    if "/rest/v1/" in url:
+                        route.fulfill(
+                            status=200,
+                            content_type="application/json",
+                            body="[]",
+                        )
+                        return
+                    route.abort()
+
+                context.route("**/*", handle_sticky_route)
+                page = context.new_page()
+                page.goto(base_url, wait_until="domcontentloaded")
+                page.wait_for_function("() => document.documentElement.dataset.faithReady === 'true'", timeout=15000)
+                page.evaluate("() => { location.hash = '#book'; }")
+                page.wait_for_function("() => document.querySelector('#book')?.classList.contains('on')")
+                page.wait_for_timeout(200)
+
+                # Scroll down #book so .book-steps-bar sticks
+                page.evaluate("() => window.scrollTo(0, 600)")
+                page.wait_for_timeout(100)
+                scrolled_audit = page.evaluate("""() => {
+                    const header = document.querySelector('header.site-h');
+                    const bar = document.querySelector('#book .book-steps-bar');
+                    const hRect = header.getBoundingClientRect();
+                    const bRect = bar.getBoundingClientRect();
+                    return {
+                        headerBottom: hRect.bottom,
+                        stepsBarTop: bRect.top,
+                        stepsBarBottom: bRect.bottom,
+                        overflow: document.documentElement.scrollWidth - window.innerWidth,
+                    };
+                }""")
+                if scrolled_audit["stepsBarTop"] < scrolled_audit["headerBottom"]:
+                    failures.append(
+                        f"[{vp_name}] (g) .book-steps-bar overlaps header on scroll: "
+                        f"stepsBarTop={scrolled_audit['stepsBarTop']} < headerBottom={scrolled_audit['headerBottom']}"
+                    )
+                if scrolled_audit["overflow"] > 1:
+                    failures.append(
+                        f"[{vp_name}] (g) Horizontal overflow on #book: {scrolled_audit['overflow']}px"
+                    )
+
+                # Click Services step pill and verify #step-services heading clears sticky bar
+                page.locator('#book .book-steps-bar [aria-controls="step-services"]').click()
+                page.wait_for_timeout(100)
+                pill_audit = page.evaluate("""() => {
+                    const header = document.querySelector('header.site-h');
+                    const bar = document.querySelector('#book .book-steps-bar');
+                    const step = document.getElementById('step-services');
+                    const heading = step.querySelector('h2');
+                    const hRect = header.getBoundingClientRect();
+                    const bRect = bar.getBoundingClientRect();
+                    const sRect = step.getBoundingClientRect();
+                    const tRect = heading.getBoundingClientRect();
+                    return {
+                        headerBottom: hRect.bottom,
+                        stepsBarTop: bRect.top,
+                        stepsBarBottom: bRect.bottom,
+                        stepTop: sRect.top,
+                        headingTop: tRect.top,
+                        headingBottom: tRect.bottom,
+                        viewportHeight: window.innerHeight,
+                        overflow: document.documentElement.scrollWidth - window.innerWidth,
+                    };
+                }""")
+                if pill_audit["stepsBarTop"] < pill_audit["headerBottom"]:
+                    failures.append(
+                        f"[{vp_name}] (g) .book-steps-bar overlaps header after Services pill click: "
+                        f"stepsBarTop={pill_audit['stepsBarTop']} < headerBottom={pill_audit['headerBottom']}"
+                    )
+                if pill_audit["headingTop"] < pill_audit["stepsBarBottom"] or pill_audit["headingBottom"] > pill_audit["viewportHeight"]:
+                    failures.append(
+                        f"[{vp_name}] (g) #step-services heading clipped or not visible after Services pill click: {pill_audit}"
+                    )
+                if pill_audit["stepTop"] < pill_audit["stepsBarBottom"]:
+                    failures.append(
+                        f"[{vp_name}] (g) #step-services top clipped behind .book-steps-bar: "
+                        f"stepTop={pill_audit['stepTop']} < stepsBarBottom={pill_audit['stepsBarBottom']}"
+                    )
+                if pill_audit["overflow"] > 1:
+                    failures.append(
+                        f"[{vp_name}] (g) Horizontal overflow on #book after Services pill click: {pill_audit['overflow']}px"
+                    )
 
                 context.close()
         finally:
