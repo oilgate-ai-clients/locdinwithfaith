@@ -633,7 +633,7 @@ async function rest(path, opts = {}) {
 async function ensureSupabaseClient() {
   if (sb) return sb;
   if (!live) return null;
-  const { createClient } = await import('https://esm.sh/@supabase/supabase-js@2');
+  const { createClient } = await import('./vendor/supabase-js.mjs?v=2.120.1');
   sb = createClient(cfg.url, cfg.key, {
     global: {
       fetch: (input, init = {}) => {

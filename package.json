@@ -3,6 +3,7 @@
     "version":  "1.0.0",
     "private":  true,
     "scripts":  {
+                    "test":  "node --test tests/*.test.mjs",
                     "qa:live":  "node scripts/check-live-public-qa.mjs",
                     "qa:bundle":  "node scripts/check-live-public-qa.mjs --skip-live"
                 }

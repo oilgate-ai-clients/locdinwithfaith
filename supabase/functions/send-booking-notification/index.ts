@@ -5,7 +5,7 @@
 // - All other types require `is_studio_admin()` JWT
 // - Uses Resend (RESEND_API_KEY, FROM_EMAIL) and Twilio (TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER)
 
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.120.1";
 import { handleRequest } from "./handler.ts";
 
 export { handleRequest, type NotificationDeps, type SupabaseClientLike } from "./handler.ts";
