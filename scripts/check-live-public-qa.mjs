@@ -6,6 +6,20 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const BASE = process.env.QA_BASE_URL || 'https://locdinwithfaith.oilgateai.com';
 const ROUTES = ['/', '/services', '/gallery', '/book', '/account', '/sign-in'];
 const FAILURES = [];
+const ARGS = process.argv.slice(2);
+
+function getArgValue(flag) {
+  const eqPrefix = `${flag}=`;
+  for (let i = 0; i < ARGS.length; i += 1) {
+    if (ARGS[i] === flag && i + 1 < ARGS.length) return ARGS[i + 1];
+    if (ARGS[i].startsWith(eqPrefix)) return ARGS[i].slice(eqPrefix.length);
+  }
+  return null;
+}
+
+const requireDist = ARGS.includes('--require-dist') || !ARGS.includes('--allow-missing-dist');
+const distDirArg = getArgValue('--dist-dir');
+const distDir = distDirArg ? path.resolve(distDirArg) : path.join(ROOT, 'expo', 'dist');
 
 function walk(dir, exts, out = []) {
   if (!fs.existsSync(dir)) return out;
@@ -15,6 +29,20 @@ function walk(dir, exts, out = []) {
       if (ent.name === 'node_modules' || ent.name === 'dist' || ent.name === '.expo') continue;
       walk(p, exts, out);
     } else if (exts.some(e => ent.name.endsWith(e))) {
+      out.push(p);
+    }
+  }
+  return out;
+}
+
+function walkAllFiles(dir, out = []) {
+  if (!fs.existsSync(dir)) return out;
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, ent.name);
+    if (ent.isDirectory()) {
+      if (ent.name === 'node_modules' || ent.name === '.git') continue;
+      walkAllFiles(p, out);
+    } else if (ent.isFile()) {
       out.push(p);
     }
   }
@@ -36,7 +64,7 @@ for (const file of appFiles) {
 }
 
 // Guardrail 2: Built web bundle must have EXACTLY 1 AuthProvider/useAuth & 1 StudioProvider context instance
-const jsDir = path.join(ROOT, 'expo', 'dist', '_expo', 'static', 'js', 'web');
+const jsDir = path.join(distDir, '_expo', 'static', 'js', 'web');
 if (fs.existsSync(jsDir)) {
   const jsFiles = fs.readdirSync(jsDir).filter(f => f.endsWith('.js'));
   let useAuthCount = 0;
@@ -49,9 +77,63 @@ if (fs.existsSync(jsDir)) {
   console.log(`Bundle check: jsFiles=${jsFiles.length} useAuth_guard=${useAuthCount} useStudio_guard=${useStudioCount}`);
   if (useAuthCount !== 1) FAILURES.push(`Expected EXACTLY 1 "useAuth needs AuthProvider" in expo/dist JS bundles, found ${useAuthCount}`);
   if (useStudioCount > 1) FAILURES.push(`Expected <=1 StudioProvider guard in expo/dist JS bundles, found ${useStudioCount}`);
+} else if (requireDist) {
+  const missingLabel = distDirArg ? jsDir : path.relative(ROOT, jsDir);
+  FAILURES.push(`Missing required built web bundle directory: ${missingLabel} (build expo/dist or pass --allow-missing-dist for source-only local checks)`);
 } else {
-  console.log('Bundle check skipped (expo/dist JS dir not present)');
+  console.log('Bundle check skipped (expo/dist JS dir not present; --allow-missing-dist enabled)');
 }
+
+// Guardrail 2a: Built bundle & shipped static asset security scan (secrets, source maps, preview debug hooks)
+const ARTIFACT_SCAN_EXTS = ['.js', '.mjs', '.cjs', '.css'];
+const FORBIDDEN_ARTIFACT_PATTERNS = [
+  { label: 'sourceMappingURL directive', re: /sourceMappingURL=/ },
+  { label: 'Stripe live secret key prefix (sk_live_)', re: /\bsk_live_/ },
+  { label: 'Stripe test secret key prefix (sk_test_)', re: /\bsk_test_/ },
+  { label: 'Stripe restricted key prefix (rk_live_)', re: /\brk_live_/ },
+  { label: 'Supabase secret key (sb_secret_)', re: /\bsb_secret_[A-Za-z0-9_-]+/ },
+  { label: 'Supabase service_role reference', re: /\bservice_role\b/ },
+  { label: 'RESEND_API_KEY reference', re: /\bRESEND_API_KEY\b/ },
+  { label: 'TWILIO_AUTH_TOKEN reference', re: /\bTWILIO_AUTH_TOKEN\b/ },
+  { label: 'LITELLM_FREE_API_KEY reference', re: /\bLITELLM_FREE_API_KEY\b/ },
+  { label: 'PEM private key header', re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/ },
+  { label: 'lovable-preview debug hook', re: /lovable-preview|__lovableReportRuntimeError/i },
+];
+
+const artifactRoots = [
+  ...(fs.existsSync(distDir) ? [{ label: 'expo/dist', dir: distDir }] : []),
+  { label: 'assets', dir: path.join(ROOT, 'assets') },
+  { label: 'payments', dir: path.join(ROOT, 'payments') },
+];
+
+let scannedArtifactFiles = 0;
+let scannedCodeFiles = 0;
+for (const { label, dir } of artifactRoots) {
+  for (const file of walkAllFiles(dir)) {
+    scannedArtifactFiles += 1;
+    const relToRoot = path.relative(ROOT, file);
+    const displayPath = relToRoot.startsWith('..')
+      ? `${label}/${path.relative(dir, file)}`
+      : relToRoot;
+
+    if (/\.map$/i.test(file)) {
+      FAILURES.push(`Forbidden source map artifact (.map): ${displayPath}`);
+      continue;
+    }
+
+    const lower = file.toLowerCase();
+    if (!ARTIFACT_SCAN_EXTS.some(ext => lower.endsWith(ext))) continue;
+    scannedCodeFiles += 1;
+
+    const content = fs.readFileSync(file, 'utf8');
+    for (const pattern of FORBIDDEN_ARTIFACT_PATTERNS) {
+      if (pattern.re.test(content)) {
+        FAILURES.push(`Forbidden artifact pattern (${pattern.label}) in ${displayPath}`);
+      }
+    }
+  }
+}
+console.log(`Artifact security scan: files=${scannedArtifactFiles} jsCss=${scannedCodeFiles}`);
 
 // Guardrail 2b: Static supply-chain & admin isolation security guardrail
 const securityTargets = [
