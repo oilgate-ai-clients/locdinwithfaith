@@ -2,17 +2,17 @@
 // not depend on app code; expo/lib/checkout-guard.test.ts fails if the two ever drift apart.
 // exactPrice undefined = an estimate that only Faith can finalize (loc count, "from", consultation).
 
-import type { ServerService } from "./checkout-guard.ts";
+import type { ServerAddOn, ServerService } from "./checkout-guard.ts";
 
-const RETWIST_ADD_ONS = [
+const RETWIST_ADD_ONS: ServerAddOn[] = [
   { name: "Wash", price: 15 },
   { name: "Detox", price: 20 },
   { name: "Attachment", price: 10 },
 ];
-const REATTACH_ADD_ONS = [
-  { name: "Wash", price: 15 },
-  { name: "Style", price: 25 },
-  { name: "Wash + Style", price: 35 },
+const REATTACH_ADD_ONS: ServerAddOn[] = [
+  { name: "Wash", price: 15, replaces: ["Wash + Style"] },
+  { name: "Style", price: 25, replaces: ["Wash + Style"] },
+  { name: "Wash + Style", price: 35, replaces: ["Wash", "Style"] },
   { name: "Preparation", price: 100 },
 ];
 
