@@ -7,7 +7,7 @@
 
 import { deriveNotificationQuote, deriveSavedBookingQuote, normalizeNanpPhone } from "../_shared/notification-guard.ts";
 import { handleCorsPreflight, jsonResponse } from "../_shared/security-headers.ts";
-import { SERVER_MENU } from "../_shared/server-menu.ts";
+import { buildEffectiveServerMenu, SERVER_MENU } from "../_shared/server-menu.ts";
 import { completedVisit } from "../_shared/visit-status.ts";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -198,10 +198,10 @@ export async function handleRequest(req: Request, deps: NotificationDeps): Promi
       "app_templates_json",
       "app_business_json",
       "app_booking_outcomes_json",
+      "services_json",
       "deposit_retwist",
       "deposit_all3",
       "deposit_reattach",
-      "deposit_mobile",
       "sms_notifications_live",
     ]);
   const settingsMap = Object.fromEntries((settingsRows ?? []).map((r: { key: string; value: string }) => [r.key, r.value]));
@@ -233,7 +233,7 @@ export async function handleRequest(req: Request, deps: NotificationDeps): Promi
           serviceName,
           notes: booking.notes,
           type,
-          menu: SERVER_MENU,
+          menu: buildEffectiveServerMenu(SERVER_MENU, settingsMap),
           settings: settingsMap,
         })
       : deriveSavedBookingQuote({
