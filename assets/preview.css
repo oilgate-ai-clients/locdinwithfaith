@@ -733,9 +733,8 @@ section.blk + section.blk:not(.paper) { padding-top: 0; }
 .book-policy-line {
   font-size: 13.5px;
   color: var(--ink-mid);
-  background: var(--white);
+  background: var(--paper2);
   border: 1px solid var(--dline);
-  border-left: 3px solid var(--pink-deep);
   border-radius: var(--r-sm);
   padding: 12px 16px;
   margin-bottom: 20px;
@@ -1741,7 +1740,7 @@ button.gal-card-btn { width: 100%; text-align: left; cursor: pointer; padding: 0
 .owner .btn-xs { min-height: 30px; padding: 0 10px; font-size: 12px; }
 .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .form-status { color: var(--pink-chrome); font-weight: 600; font-size: 13px; min-height: 18px; margin: 0; }
-.fallback-note { font-size: 12.5px !important; color: var(--muted) !important; border-left: 3px solid var(--pink-border); padding-left: 10px; }
+.fallback-note { font-size: 12.5px !important; color: var(--muted) !important; background: var(--surface-cream-05); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 8px 12px; }
 
 /* ---------- Cal.com guided setup ---------- */
 .cal-wizard { display: grid; gap: 12px; padding: 14px; border-radius: var(--r-md); border: 1px dashed var(--pink-border); background: var(--ink); }
@@ -1958,7 +1957,31 @@ body.pe-onpage main img[data-slot] { outline: 2px dashed var(--pink); outline-of
   color: var(--text);
   font-size: 14px;
 }
-.foot h5 { margin: 0 0 6px; color: var(--pink-chrome); }
+.skip-link {
+  position: fixed;
+  left: 16px;
+  top: -120px;
+  z-index: 1000;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 999px;
+  background: var(--pink);
+  color: var(--pink-btn-text);
+  font-weight: 700;
+  font-size: 14px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+}
+.skip-link:focus,
+.skip-link:focus-visible {
+  top: 12px;
+  outline: 3px solid var(--cream);
+  outline-offset: 2px;
+}
+#main:focus { outline: none; }
+
+.foot h5, .foot .foot-h { margin: 0 0 6px; color: var(--pink-chrome); font-weight: 700; }
 .foot address { font-style: normal; line-height: 1.45; max-width: 21ch; text-wrap: balance; }
 .foot li { font-size: 13px; line-height: 1.45; text-wrap: pretty; }
 .foot li + li { margin-top: 3px; }
