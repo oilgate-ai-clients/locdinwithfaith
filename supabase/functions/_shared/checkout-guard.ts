@@ -42,6 +42,7 @@ export interface CheckoutBooking {
   estimated_total: number | string | null;
   status: string;
   notes: string | null;
+  paid_at?: string | null;
 }
 
 export interface LaunchGate {
@@ -55,6 +56,7 @@ export type CheckoutVerdict =
 
 export type CheckoutRefusal =
   | "launch_gate_incomplete"
+  | "already_paid"
   | "not_awaiting_payment"
   | "unknown_service"
   | "estimate_not_payable_in_full"
@@ -169,6 +171,9 @@ export function evaluateCheckout(input: {
   if (!gate.approvePricing || !gate.connectStripe) {
     return refuse("launch_gate_incomplete", "Online card checkout is not open yet. Your request is saved with Faith, and no card was charged.");
   }
+  if (booking.paid_at) {
+    return refuse("already_paid", "This booking has already been paid.");
+  }
   const closedOutcome = closedOutcomeFrom(input.outcomesJson ?? input.settings?.app_booking_outcomes_json, booking.id);
   if (booking.status !== "pending_deposit" || closedOutcome) {
     return refuse("not_awaiting_payment", "This booking is not awaiting payment.");
@@ -203,4 +208,16 @@ export function evaluateCheckout(input: {
   }
   if (serverDeposit < 1 || serverDeposit > 5000) return refuse("invalid_amount");
   return { ok: true, choice: "deposit", amountDollars: serverDeposit };
+}
+
+/** Deterministic Stripe Idempotency-Key for a booking checkout attempt so retries reuse the same Checkout Session. */
+export function buildCheckoutIdempotencyKey(input: {
+  bookingId: string;
+  paymentChoice: "deposit" | "full";
+  amountCents: number;
+  saveCard: boolean;
+}): string {
+  const id = input.bookingId.trim().toLowerCase();
+  const mode = input.saveCard ? "save" : "nosave";
+  return `booking-checkout:${id}:${input.paymentChoice}:${input.amountCents}:${mode}`;
 }
