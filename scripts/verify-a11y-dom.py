@@ -139,10 +139,19 @@ def run_checks(base_url: str):
                     if alpha is None or alpha < 0.45:
                         failures.append(f"[{vp_name}] Disabled calendar day color alpha < 0.45: {disabled_color}")
 
-                # (d) Select an open date and verify #booking-period-tabs [role="tab"] -> aria-controls="booking-time-slots" on role="tabpanel"
+                # (d) Select an open date via keyboard Enter and verify focus retention + ARIA tabpanel & roving tabindex
                 open_day = page.locator("#booking-calendar .calendar-day:not(:disabled)").first
-                open_day.click()
+                picked_day = open_day.get_attribute("data-book-day")
+                open_day.focus()
+                page.keyboard.press("Enter")
                 page.wait_for_function("() => document.querySelectorAll('#booking-period-tabs [role=\"tab\"]').length > 0", timeout=5000)
+
+                day_focus = page.evaluate("""() => ({
+                    isBody: document.activeElement === document.body,
+                    day: document.activeElement?.dataset?.bookDay || null,
+                })""")
+                if day_focus["isBody"] or day_focus["day"] != picked_day:
+                    failures.append(f"[{vp_name}] Focus lost after Enter on calendar day {picked_day!r}: {day_focus}")
 
                 tab_audit = page.evaluate("""() => {
                     const tabs = [...document.querySelectorAll('#booking-period-tabs [role="tab"]')];
@@ -153,8 +162,10 @@ def run_checks(base_url: str):
                         panelLabelledBy: panel?.getAttribute('aria-labelledby'),
                         tabs: tabs.map(t => ({
                             id: t.id,
+                            period: t.dataset.slotPeriod,
                             ariaControls: t.getAttribute('aria-controls'),
                             ariaSelected: t.getAttribute('aria-selected'),
+                            tabIndex: t.getAttribute('tabindex'),
                         })),
                     };
                 }""")
@@ -165,15 +176,180 @@ def run_checks(base_url: str):
                 active_tab = next((t for t in tab_audit["tabs"] if t["ariaSelected"] == "true"), None)
                 if not active_tab or tab_audit["panelLabelledBy"] != active_tab["id"]:
                     failures.append(f"[{vp_name}] (d) #booking-time-slots aria-labelledby ({tab_audit['panelLabelledBy']!r}) does not match active tab id ({active_tab})")
+                bad_roving = [t for t in tab_audit["tabs"] if (t["ariaSelected"] == "true" and t["tabIndex"] != "0") or (t["ariaSelected"] != "true" and t["tabIndex"] != "-1")]
+                if bad_roving:
+                    failures.append(f"[{vp_name}] Period tabs roving tabindex mismatch: {tab_audit['tabs']}")
 
-                # Click second tab if available and confirm aria-labelledby syncs
+                # Verify Enter, ArrowRight, End, wrap-around, ArrowLeft, and Home on #booking-period-tabs
                 if len(tab_audit["tabs"]) > 1:
-                    second_tab = page.locator('#booking-period-tabs [role="tab"]').nth(1)
-                    second_id = second_tab.get_attribute("id")
-                    second_tab.click()
-                    synced_labelledby = page.locator("#booking-time-slots").get_attribute("aria-labelledby")
-                    if synced_labelledby != second_id:
-                        failures.append(f"[{vp_name}] (d) aria-labelledby did not sync after clicking second tab: got {synced_labelledby!r}, expected {second_id!r}")
+                    first_tab = page.locator('#booking-period-tabs [role="tab"]').first
+                    first_tab.focus()
+                    page.keyboard.press("Enter")
+                    enter_tab_focus = page.evaluate("() => ({ isBody: document.activeElement === document.body, id: document.activeElement?.id || null })")
+                    if enter_tab_focus["isBody"] or enter_tab_focus["id"] != tab_audit["tabs"][0]["id"]:
+                        failures.append(f"[{vp_name}] Focus lost after Enter on period tab: {enter_tab_focus}")
+
+                    page.keyboard.press("ArrowRight")
+                    after_right = page.evaluate("""() => ({
+                        activeId: document.activeElement?.id || null,
+                        activeSelected: document.activeElement?.getAttribute('aria-selected'),
+                        activeTabIndex: document.activeElement?.getAttribute('tabindex'),
+                        panelLabelledBy: document.getElementById('booking-time-slots')?.getAttribute('aria-labelledby'),
+                        tabIndexes: [...document.querySelectorAll('#booking-period-tabs [role="tab"]')].map(t => t.getAttribute('tabindex')),
+                    })""")
+                    second_id = tab_audit["tabs"][1]["id"]
+                    if after_right["activeId"] != second_id or after_right["activeSelected"] != "true" or after_right["activeTabIndex"] != "0" or after_right["panelLabelledBy"] != second_id:
+                        failures.append(f"[{vp_name}] ArrowRight on period tabs failed: {after_right}, expected {second_id!r}")
+
+                    last_id = tab_audit["tabs"][-1]["id"]
+                    first_id = tab_audit["tabs"][0]["id"]
+                    page.keyboard.press("End")
+                    if page.evaluate("() => document.activeElement?.id") != last_id:
+                        failures.append(f"[{vp_name}] End key did not focus last period tab {last_id!r}")
+                    page.keyboard.press("ArrowRight")
+                    if page.evaluate("() => document.activeElement?.id") != first_id:
+                        failures.append(f"[{vp_name}] ArrowRight at end did not wrap to first period tab {first_id!r}")
+                    page.keyboard.press("ArrowLeft")
+                    if page.evaluate("() => document.activeElement?.id") != last_id:
+                        failures.append(f"[{vp_name}] ArrowLeft at start did not wrap to last period tab {last_id!r}")
+                    page.keyboard.press("Home")
+                    if page.evaluate("() => document.activeElement?.id") != first_id:
+                        failures.append(f"[{vp_name}] Home key did not focus first period tab {first_id!r}")
+
+                # Verify Enter on a time slot retains focus on that slot
+                first_slot = page.locator("#booking-time-slots [data-book-time]").first
+                picked_time = first_slot.get_attribute("data-book-time")
+                first_slot.focus()
+                page.keyboard.press("Enter")
+                slot_focus = page.evaluate("""() => ({
+                    isBody: document.activeElement === document.body,
+                    time: document.activeElement?.dataset?.bookTime || null,
+                })""")
+                if slot_focus["isBody"] or slot_focus["time"] != picked_time:
+                    failures.append(f"[{vp_name}] Focus lost after Enter on time slot {picked_time!r}: {slot_focus}")
+
+                # Verify Enter on month navigation retains focus (and falls back cleanly at current-month boundary)
+                next_month_btn = page.locator('#booking-calendar [data-month="1"]')
+                next_month_btn.focus()
+                page.keyboard.press("Enter")
+                page.wait_for_function("() => document.querySelectorAll('#booking-calendar .calendar-day:not(:disabled)').length > 0", timeout=10000)
+                next_month_focus = page.evaluate("""() => ({
+                    isBody: document.activeElement === document.body,
+                    monthDir: document.activeElement?.dataset?.month || null,
+                })""")
+                if next_month_focus["isBody"] or next_month_focus["monthDir"] != "1":
+                    failures.append(f"[{vp_name}] Focus lost after Enter on next month button: {next_month_focus}")
+
+                prev_month_btn = page.locator('#booking-calendar [data-month="-1"]')
+                prev_month_btn.focus()
+                page.keyboard.press("Enter")
+                page.wait_for_function("() => document.querySelectorAll('#booking-calendar .calendar-day:not(:disabled)').length > 0", timeout=10000)
+                prev_month_focus = page.evaluate("""() => ({
+                    isBody: document.activeElement === document.body,
+                    monthDir: document.activeElement?.dataset?.month || null,
+                    day: document.activeElement?.dataset?.bookDay || null,
+                    id: document.activeElement?.id || null,
+                })""")
+                if prev_month_focus["isBody"] or not (prev_month_focus["monthDir"] or prev_month_focus["day"] or prev_month_focus["id"] == "retry-availability"):
+                    failures.append(f"[{vp_name}] Focus lost after Enter on prev month boundary button: {prev_month_focus}")
+
+                # Re-select an open date & time for booking form ARIA validation checks
+                page.locator("#booking-calendar .calendar-day:not(:disabled)").first.click()
+                page.wait_for_function("() => document.querySelectorAll('#booking-time-slots [data-book-time]').length > 0", timeout=5000)
+                page.locator("#booking-time-slots [data-book-time]").first.click()
+
+                # Empty required field sets aria-invalid="true" & aria-describedby="book-request-status" and clears on input
+                page.locator("#book-name").fill("")
+                page.locator("#book-email").fill("test@example.com")
+                page.locator("#book-phone").fill("(555) 010-1234")
+                page.locator("#book-request-submit").click()
+                name_aria = page.evaluate("""() => {
+                    const el = document.getElementById('book-name');
+                    return { invalid: el?.getAttribute('aria-invalid'), describedBy: el?.getAttribute('aria-describedby') };
+                }""")
+                if name_aria["invalid"] != "true" or name_aria["describedBy"] != "book-request-status":
+                    failures.append(f"[{vp_name}] Empty #book-name missing ARIA invalid state: {name_aria}")
+                page.locator("#book-name").fill("Test Client")
+                name_cleared = page.evaluate("""() => {
+                    const el = document.getElementById('book-name');
+                    return { invalid: el?.getAttribute('aria-invalid'), describedBy: el?.getAttribute('aria-describedby') };
+                }""")
+                if name_cleared["invalid"] is not None or name_cleared["describedBy"] is not None:
+                    failures.append(f"[{vp_name}] Editing #book-name did not clear ARIA invalid state: {name_cleared}")
+
+                # Invalid phone sets aria-invalid & aria-describedby and clears on input
+                page.locator("#book-phone").fill("abc")
+                page.locator("#book-request-submit").click()
+                phone_aria = page.evaluate("""() => {
+                    const el = document.getElementById('book-phone');
+                    return { invalid: el?.getAttribute('aria-invalid'), describedBy: el?.getAttribute('aria-describedby') };
+                }""")
+                if phone_aria["invalid"] != "true" or phone_aria["describedBy"] != "book-request-status":
+                    failures.append(f"[{vp_name}] Invalid #book-phone missing ARIA invalid state: {phone_aria}")
+                page.locator("#book-phone").fill("(555) 010-1234")
+                phone_cleared = page.evaluate("""() => {
+                    const el = document.getElementById('book-phone');
+                    return { invalid: el?.getAttribute('aria-invalid'), describedBy: el?.getAttribute('aria-describedby') };
+                }""")
+                if phone_cleared["invalid"] is not None or phone_cleared["describedBy"] is not None:
+                    failures.append(f"[{vp_name}] Editing #book-phone did not clear ARIA invalid state: {phone_cleared}")
+
+                # Mobile visit empty address sets aria-invalid & aria-describedby and clears on input
+                page.locator("#book-mobile-btn").click()
+                page.locator("#book-address").fill("")
+                page.locator("#book-request-submit").click()
+                addr_aria = page.evaluate("""() => {
+                    const el = document.getElementById('book-address');
+                    return { invalid: el?.getAttribute('aria-invalid'), describedBy: el?.getAttribute('aria-describedby') };
+                }""")
+                if addr_aria["invalid"] != "true" or addr_aria["describedBy"] != "book-request-status":
+                    failures.append(f"[{vp_name}] Empty #book-address missing ARIA invalid state: {addr_aria}")
+                page.locator("#book-address").fill("100 Main St, Phoenix, AZ")
+                addr_cleared = page.evaluate("""() => {
+                    const el = document.getElementById('book-address');
+                    return { invalid: el?.getAttribute('aria-invalid'), describedBy: el?.getAttribute('aria-describedby') };
+                }""")
+                if addr_cleared["invalid"] is not None or addr_cleared["describedBy"] is not None:
+                    failures.append(f"[{vp_name}] Editing #book-address did not clear ARIA invalid state: {addr_cleared}")
+                page.locator("#book-studio-btn").click()
+
+                # Verify gallery filter group role, button types, and aria-pressed toggling on /#gallery
+                page.evaluate("() => { location.hash = '#gallery'; }")
+                page.wait_for_function("() => document.querySelector('#gallery')?.classList.contains('on')")
+                gallery_initial = page.evaluate("""() => {
+                    const group = document.getElementById('filters');
+                    const btns = [...document.querySelectorAll('#filters button')];
+                    return {
+                        role: group?.getAttribute('role'),
+                        label: group?.getAttribute('aria-label'),
+                        buttons: btns.map(b => ({
+                            filter: b.dataset.f,
+                            type: b.getAttribute('type'),
+                            pressed: b.getAttribute('aria-pressed'),
+                            on: b.classList.contains('on'),
+                        })),
+                    };
+                }""")
+                if gallery_initial["role"] != "group" or gallery_initial["label"] != "Filter gallery":
+                    failures.append(f"[{vp_name}] #filters missing role='group' or aria-label='Filter gallery': {gallery_initial}")
+                if len(gallery_initial["buttons"]) != 4 or any(b["type"] != "button" for b in gallery_initial["buttons"]):
+                    failures.append(f"[{vp_name}] #filters buttons missing type='button': {gallery_initial['buttons']}")
+                if any(b["pressed"] != ("true" if b["filter"] == "all" else "false") for b in gallery_initial["buttons"]):
+                    failures.append(f"[{vp_name}] #filters initial aria-pressed mismatch: {gallery_initial['buttons']}")
+
+                page.locator('#filters button[data-f="bookable"]').click()
+                gallery_after = page.evaluate("""() => [...document.querySelectorAll('#filters button')].map(b => ({
+                    filter: b.dataset.f,
+                    pressed: b.getAttribute('aria-pressed'),
+                    on: b.classList.contains('on'),
+                }))""")
+                if any(b["pressed"] != ("true" if b["filter"] == "bookable" else "false") or (b["pressed"] == "true") != b["on"] for b in gallery_after):
+                    failures.append(f"[{vp_name}] #filters aria-pressed did not toggle on click: {gallery_after}")
+                page.locator('#filters button[data-f="all"]').click()
+
+                # Navigate back to #book for remaining checks
+                page.evaluate("() => { location.hash = '#book'; }")
+                page.wait_for_function("() => document.querySelector('#book')?.classList.contains('on')")
 
                 # (b2) Verify #booking-slots-heading is H3 (no h2 -> h4 skip inside step-time)
                 slots_heading_tag = page.evaluate("() => document.getElementById('booking-slots-heading')?.tagName")

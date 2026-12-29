@@ -1290,11 +1290,48 @@ function bookingQuote() {
   return {base,baseDuration,addons,from:['reattach','fullhead'].includes(selectedService), duration:baseDuration + addons.reduce((n,a) => n + extraMinutes(a),0), total:base + addons.reduce((n,a) => n + Number(a.dataset.price),0) + (mobileVisit ? mobileFee : 0)};
 }
 
-async function refreshAvailability() {
+function captureBookingFocusTarget(el = document.activeElement) {
+  if (!el || typeof el.closest !== 'function') return null;
+  const monthBtn = el.closest('#booking-calendar [data-month]');
+  if (monthBtn) return `#booking-calendar [data-month="${monthBtn.dataset.month}"]`;
+  const dayBtn = el.closest('#booking-calendar [data-book-day]');
+  if (dayBtn) return `#booking-calendar [data-book-day="${dayBtn.dataset.bookDay}"]`;
+  const periodBtn = el.closest('#booking-period-tabs [data-slot-period]');
+  if (periodBtn) return `#booking-period-tabs [data-slot-period="${periodBtn.dataset.slotPeriod}"]`;
+  const timeBtn = el.closest('#booking-time-slots [data-book-time]');
+  if (timeBtn) return `#booking-time-slots [data-book-time="${timeBtn.dataset.bookTime}"]`;
+  if (el.closest('#booking-time-slots [data-retry-availability]')) return '#booking-time-slots [data-retry-availability]';
+  return null;
+}
+
+function restoreBookingFocus(selector) {
+  if (!selector) return;
+  const isFocusable = el => Boolean(el && !el.disabled && !el.hidden && !el.closest('[hidden]'));
+  const exact = $(selector);
+  if (isFocusable(exact)) {
+    exact.focus({ preventScroll: true });
+    return;
+  }
+  const fallbacks = selector.includes('data-month')
+    ? [
+        $('#booking-calendar [data-month]:not(:disabled)'),
+        $('#booking-calendar [data-book-day]:not(:disabled)'),
+        $('#retry-availability')
+      ]
+    : [
+        $('#booking-calendar [data-book-day]:not(:disabled)'),
+        $('#booking-calendar [data-month]:not(:disabled)'),
+        $('#retry-availability')
+      ];
+  fallbacks.find(isFocusable)?.focus({ preventScroll: true });
+}
+
+async function refreshAvailability(focusSelector) {
+  const pendingFocus = typeof focusSelector === 'string' ? focusSelector : captureBookingFocusTarget();
   const sequence = ++availabilitySequence;
   availabilityReady = false;
   availabilityError = false;
-  renderClientCalendar();
+  renderClientCalendar(pendingFocus);
   try {
     const client = await ensureSupabaseClient();
     if (!client) throw Error('Backend unavailable');
@@ -1309,7 +1346,7 @@ async function refreshAvailability() {
     availabilityError = true;
     $('#booking-availability-status').textContent = 'Availability could not load. Please retry; requests are paused until times can be checked.';
   }
-  if (sequence === availabilitySequence) renderClientCalendar();
+  if (sequence === availabilitySequence) renderClientCalendar(pendingFocus);
 }
 
 function formatDurationLabel(minutes) {
@@ -1321,8 +1358,9 @@ function formatDurationLabel(minutes) {
   return `${mins} min`;
 }
 
-function renderClientCalendar() {
+function renderClientCalendar(focusSelector) {
   const root = $('#booking-calendar'); if (!root) return;
+  const pendingFocus = typeof focusSelector === 'string' ? focusSelector : captureBookingFocusTarget();
   const day = $('#book-date').value, duration = bookingQuote().duration;
   const todayStr = phoenixDate();
   root.innerHTML = calendarMarkup(bookingMonth, day, (date, on) => {
@@ -1355,7 +1393,7 @@ function renderClientCalendar() {
   if (periodTabs) {
     if (slots.length) {
       const tabItems = [{ key: 'all', label: `All (${slots.length})` }, ...groups.map(g => ({ key: g.key, label: `${g.label} (${g.slots.length})` }))];
-      periodTabs.innerHTML = tabItems.map(t => `<button type="button" id="booking-period-tab-${t.key}" class="slot-period-pill${activeSlotPeriod === t.key ? ' on' : ''}" data-slot-period="${t.key}" role="tab" aria-selected="${activeSlotPeriod === t.key}" aria-controls="booking-time-slots">${t.label}</button>`).join('');
+      periodTabs.innerHTML = tabItems.map(t => `<button type="button" id="booking-period-tab-${t.key}" class="slot-period-pill${activeSlotPeriod === t.key ? ' on' : ''}" data-slot-period="${t.key}" role="tab" aria-selected="${activeSlotPeriod === t.key}" tabindex="${activeSlotPeriod === t.key ? '0' : '-1'}" aria-controls="booking-time-slots">${t.label}</button>`).join('');
       periodTabs.hidden = false;
       timeSlotsEl?.setAttribute('aria-labelledby', `booking-period-tab-${activeSlotPeriod}`);
     } else {
@@ -1371,6 +1409,7 @@ function renderClientCalendar() {
       ? `<div class="slots-empty-state slots-error-state" role="alert"><p>Could not load open start times. Check your connection and try again.</p><button type="button" class="btn btn-dark btn-sm" data-retry-availability>Retry</button></div>`
       : `<div class="slots-empty-state"><p>${availabilityReady ? (day ? 'No times remain on this day for your full service length. Try another highlighted date.' : 'Choose an open date on the calendar to view available start times.') : 'Loading open start times…'}</p></div>`;
   updateBookingSummaryStrip();
+  restoreBookingFocus(pendingFocus);
 }
 
 function syncVisitType() {
@@ -1800,44 +1839,112 @@ function wireBookingInteractions() {
   $('#book-mobile-btn').addEventListener('click', () => { mobileVisit = true; syncVisitType(); });
   $('#booking-calendar').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || b.disabled) return;
-    if (b.dataset.month) { bookingMonth = shiftMonth(bookingMonth, Number(b.dataset.month)); refreshAvailability(); }
-    if (b.dataset.bookDay) { activeSlotPeriod = 'all'; $('#book-date').value = b.dataset.bookDay; $('#book-time').value = ''; renderClientCalendar(); updateHoursHintUI(); }
+    if (b.dataset.month) {
+      const dir = b.dataset.month;
+      bookingMonth = shiftMonth(bookingMonth, Number(dir));
+      refreshAvailability(`#booking-calendar [data-month="${dir}"]`);
+    }
+    if (b.dataset.bookDay) {
+      const pickedDay = b.dataset.bookDay;
+      activeSlotPeriod = 'all';
+      $('#book-date').value = pickedDay;
+      $('#book-time').value = '';
+      renderClientCalendar(`#booking-calendar [data-book-day="${pickedDay}"]`);
+      updateHoursHintUI();
+    }
   });
   $('#booking-period-tabs')?.addEventListener('click', e => {
     const b = e.target.closest('[data-slot-period]'); if (!b) return;
     activeSlotPeriod = b.dataset.slotPeriod;
-    renderClientCalendar();
+    renderClientCalendar(`#booking-period-tabs [data-slot-period="${activeSlotPeriod}"]`);
+  });
+  $('#booking-period-tabs')?.addEventListener('keydown', e => {
+    const tabs = $$('#booking-period-tabs [role="tab"]');
+    if (!tabs.length) return;
+    const current = e.target.closest('[role="tab"]');
+    const idx = tabs.indexOf(current);
+    if (idx === -1) return;
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = tabs.length - 1;
+    if (nextIdx === -1) return;
+    e.preventDefault();
+    activeSlotPeriod = tabs[nextIdx].dataset.slotPeriod;
+    renderClientCalendar(`#booking-period-tabs [data-slot-period="${activeSlotPeriod}"]`);
   });
   $('#booking-time-slots').addEventListener('click', e => {
-    if (e.target.closest('[data-retry-availability]')) { refreshAvailability(); return; }
+    if (e.target.closest('[data-retry-availability]')) {
+      refreshAvailability('#booking-time-slots [data-retry-availability]');
+      return;
+    }
     const b = e.target.closest('[data-book-time]'); if (!b) return;
-    $('#book-time').value = b.dataset.bookTime; renderClientCalendar(); updateHoursHintUI();
+    const pickedTime = b.dataset.bookTime;
+    $('#book-time').value = pickedTime;
+    renderClientCalendar(`#booking-time-slots [data-book-time="${pickedTime}"]`);
+    updateHoursHintUI();
   });
   $('#retry-availability').addEventListener('click', refreshAvailability);
+  $('#filters')?.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    $$('#filters button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  });
   $('#estimate-travel').addEventListener('click', estimateMobileTravel);
   $('#book-address').addEventListener('input', () => { mobileFee = 20; $('#mobile-fee-tier').value = '20'; mobileEstimate = 'Address changed. Estimate your drive or choose a travel tier.'; $('#mobile-map-status').textContent = mobileEstimate; updateBookingSummaryStrip(); });
   $('#mobile-fee-tier').addEventListener('change', e => { mobileFee = Number(e.target.value); mobileEstimate = `Client-estimated drive tier · +$${mobileFee}; Faith will verify.`; $('#mobile-map-status').textContent = mobileEstimate; updateBookingSummaryStrip(); });
 
-  const phoneInput = $('#book-phone');
-  if (phoneInput) {
-    phoneInput.addEventListener('invalid', () => {
+  const BOOKING_VALIDATED_FIELDS = ['#book-address', '#book-name', '#book-email', '#book-phone'];
+  const clearBookingFieldError = field => {
+    if (!field) return;
+    field.removeAttribute('aria-invalid');
+    if (field.getAttribute('aria-describedby') === 'book-request-status') {
+      field.removeAttribute('aria-describedby');
+    }
+  };
+  const clearBookingFieldErrors = () => BOOKING_VALIDATED_FIELDS.forEach(sel => clearBookingFieldError($(sel)));
+  const markBookingFieldError = field => {
+    if (!field) return;
+    field.setAttribute('aria-invalid', 'true');
+    field.setAttribute('aria-describedby', 'book-request-status');
+  };
+
+  const reqForm = $('#booking-request-form');
+  BOOKING_VALIDATED_FIELDS.forEach(sel => {
+    const field = $(sel);
+    if (!field) return;
+    field.addEventListener('input', () => clearBookingFieldError(field));
+    field.addEventListener('invalid', () => {
+      markBookingFieldError(field);
       const st = $('#book-request-status');
-      if (st) {
-        st.textContent = 'Enter a valid 10-digit phone number.';
+      const isFirstInvalid = !reqForm || reqForm.querySelector(':invalid') === field;
+      if (st && (isFirstInvalid || !st.textContent.trim())) {
+        if (sel === '#book-phone') st.textContent = 'Enter a valid 10-digit phone number.';
+        else if (sel === '#book-address') st.textContent = 'Enter a street address for your mobile visit.';
+        else st.textContent = 'Enter your name, email, and phone number.';
         st.className = 'proof-status err';
       }
     });
-  }
+  });
 
-  const reqForm = $('#booking-request-form');
   if (reqForm) {
     reqForm.onsubmit = async e => {
       e.preventDefault();
       const st = $('#book-request-status');
       const submitBtn = $('#book-request-submit');
       if (!st || submitBtn.disabled || activeBooking) return;
+      clearBookingFieldErrors();
       st.className = 'proof-status';
-      if (mobileVisit && !$('#book-address').value.trim()) { $('#book-address').reportValidity(); st.textContent = 'Enter a street address for your mobile visit.'; return; }
+      if (mobileVisit && !$('#book-address').value.trim()) {
+        const addrField = $('#book-address');
+        st.textContent = 'Enter a street address for your mobile visit.';
+        st.classList.add('err');
+        markBookingFieldError(addrField);
+        addrField.reportValidity();
+        addrField.focus();
+        return;
+      }
       submitBtn.disabled = true;
       try { await refreshAvailability(); } finally { submitBtn.disabled = false; }
       if (activeBooking) return;
@@ -1865,16 +1972,18 @@ function wireBookingInteractions() {
       if (!name || !email || !phone) {
         st.textContent = 'Enter your name, email, and phone number.';
         st.classList.add('err');
-        if (!name) $('#book-name')?.focus();
-        else if (!email) $('#book-email')?.focus();
-        else $('#book-phone')?.focus();
+        const invalidField = !name ? $('#book-name') : !email ? $('#book-email') : $('#book-phone');
+        markBookingFieldError(invalidField);
+        invalidField?.focus();
         return;
       }
 
       if (phoneDigits.length < 10) {
         st.textContent = 'Enter a valid 10-digit phone number.';
         st.classList.add('err');
-        $('#book-phone')?.focus();
+        const phoneField = $('#book-phone');
+        markBookingFieldError(phoneField);
+        phoneField?.focus();
         return;
       }
 
