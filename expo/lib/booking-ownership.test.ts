@@ -139,28 +139,38 @@ test("Tokenized guest checkout: valid for at least 7 days; missing, malformed, w
   expect(okUpper).toEqual({ ok: true });
 });
 
-test("Tokenless guest bookings (legacy or DB-first/site-first rollout) go through cleanly without a token", async () => {
-  const tokenlessGuestBooking: BookingAuthRecord = {
-    user_id: null,
-    booking_access_token_hash: null,
-    booking_access_token_expires_at: null,
-  };
+test("Tokenless guest bookings fail closed with 403 whether or not a client token is supplied", async () => {
+  for (const emptyHash of [null, "", "   "]) {
+    const tokenlessGuestBooking: BookingAuthRecord = {
+      user_id: null,
+      booking_access_token_hash: emptyHash,
+      booking_access_token_expires_at: null,
+    };
 
-  const withoutToken = await authorizeBookingCaller({
-    booking: tokenlessGuestBooking,
-    callerUserId: null,
-    accessToken: null,
-    nowMs: NOW_MS,
-  });
-  expect(withoutToken).toEqual({ ok: true });
+    const withoutToken = await authorizeBookingCaller({
+      booking: tokenlessGuestBooking,
+      callerUserId: null,
+      accessToken: null,
+      nowMs: NOW_MS,
+    });
+    expect(withoutToken).toEqual({
+      ok: false,
+      status: 403,
+      error: "Valid booking access token required",
+    });
 
-  const withClientToken = await authorizeBookingCaller({
-    booking: tokenlessGuestBooking,
-    callerUserId: null,
-    accessToken: VALID_TOKEN,
-    nowMs: NOW_MS,
-  });
-  expect(withClientToken).toEqual({ ok: true });
+    const withClientToken = await authorizeBookingCaller({
+      booking: tokenlessGuestBooking,
+      callerUserId: null,
+      accessToken: VALID_TOKEN,
+      nowMs: NOW_MS,
+    });
+    expect(withClientToken).toEqual({
+      ok: false,
+      status: 403,
+      error: "Valid booking access token required",
+    });
+  }
 });
 
 test("Bearer token extraction, constant-time comparison, and missing-column detection handle edge cases safely", async () => {
@@ -186,7 +196,7 @@ test("Bearer token extraction, constant-time comparison, and missing-column dete
   expect(await sha256Hex(VALID_TOKEN)).toMatch(/^[0-9a-f]{64}$/);
 });
 
-test("create-booking-checkout enforces authorizeBookingCaller BEFORE evaluateCheckout and Stripe, and falls back when token columns are not yet migrated", async () => {
+test("create-booking-checkout enforces authorizeBookingCaller BEFORE evaluateCheckout and Stripe, and fails closed on schema errors", async () => {
   const edgeFnPath = resolve(REPO_ROOT, "supabase/functions/create-booking-checkout/index.ts");
   const source = readFileSync(edgeFnPath, "utf8");
 
@@ -200,9 +210,10 @@ test("create-booking-checkout enforces authorizeBookingCaller BEFORE evaluateChe
   expect(emailIdx).toBeGreaterThan(evalIdx);
   expect(stripeIdx).toBeGreaterThan(emailIdx);
 
-  // Site-first deploy order: Edge Function falls back to selecting base columns when token columns do not exist yet.
-  expect(source).toContain("isMissingTokenColumnError(loadErr)");
-  expect(source).toContain("booking_access_token_hash: null, booking_access_token_expires_at: null");
+  // Fail closed on missing token columns instead of substituting null hashes, and keep pinned supabase-js import.
+  expect(source).toContain('import { createClient } from "npm:@supabase/supabase-js@2.120.1";');
+  expect(source).not.toContain("isMissingTokenColumnError");
+  expect(source).not.toContain("booking_access_token_hash: null");
 
   // Simulate the exact server guard sequence for an unauthorized caller: Stripe is never called.
   let stripeCalled = false;
@@ -380,4 +391,50 @@ $$;`;
   expect(rollbackSql).toContain("drop function if exists public.can_upload_to_booking(text, text[]);");
   expect(rollbackSql).toContain("drop column if exists booking_access_token_hash");
   expect(rollbackSql).toContain("drop column if exists booking_access_token_expires_at");
+});
+
+test("Fail-closed guest token migration uses 14-digit timestamp, allows admin-only null inserts, and rejects null hashes in SQL helpers", () => {
+  const migrationPath = resolve(REPO_ROOT, "supabase/migrations/20261229164500_enforce_fail_closed_guest_tokens.sql");
+  const rollbackInMigrations = resolve(REPO_ROOT, "supabase/migrations/20261229164501_undo_enforce_fail_closed_guest_tokens.sql");
+  const rollbackPath = resolve(REPO_ROOT, "supabase/rollbacks/20261229164501_undo_enforce_fail_closed_guest_tokens.sql");
+
+  expect(existsSync(migrationPath)).toBe(true);
+  expect(existsSync(rollbackInMigrations)).toBe(false);
+  expect(existsSync(rollbackPath)).toBe(true);
+
+  const sql = readFileSync(migrationPath, "utf8");
+  const rollbackSql = readFileSync(rollbackPath, "utf8");
+  const priorMigrationSql = readFileSync(
+    resolve(REPO_ROOT, "supabase/migrations/20261227190500_harden_booking_ownership.sql"),
+    "utf8",
+  );
+
+  // Trigger allows null/blank token hash ONLY for studio admins and raises for non-admin guest inserts.
+  expect(sql).toContain("if public.is_studio_admin() then");
+  expect(sql).toContain("raise exception 'Guest bookings require a 64-char hex access token.';");
+
+  // Both verify_booking_owner_or_token and can_upload_to_booking fail closed when booking_access_token_hash is null/blank.
+  const failClosedMatches = sql.match(
+    /if v_booking\.booking_access_token_hash is null or trim\(v_booking\.booking_access_token_hash\) = '' then\n\s+return false;\n\s+end if;/g,
+  );
+  expect(failClosedMatches?.length).toBe(2);
+  expect(sql).not.toContain("if v_booking.booking_access_token_hash is null then\n    return true;\n  end if;");
+
+  // Rollback restores exact prior definitions from 20261227190500_harden_booking_ownership.sql.
+  const priorHashFn = priorMigrationSql.slice(
+    priorMigrationSql.indexOf("create or replace function public.hash_booking_access_token()"),
+    priorMigrationSql.indexOf("drop trigger if exists booking_access_token_hash_guard"),
+  ).trim();
+  const priorVerifyFn = priorMigrationSql.slice(
+    priorMigrationSql.indexOf("create or replace function public.verify_booking_owner_or_token("),
+    priorMigrationSql.indexOf("-- 4. Helper for storage INSERT policies"),
+  ).trim();
+  const priorUploadFn = priorMigrationSql.slice(
+    priorMigrationSql.indexOf("create or replace function public.can_upload_to_booking("),
+    priorMigrationSql.indexOf("-- 5. Replace storage INSERT policies"),
+  ).trim();
+
+  expect(rollbackSql).toContain(priorHashFn);
+  expect(rollbackSql).toContain(priorVerifyFn);
+  expect(rollbackSql).toContain(priorUploadFn);
 });

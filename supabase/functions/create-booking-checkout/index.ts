@@ -11,7 +11,7 @@
 //   - Returns `{ mode: "error" }` with generic message on Stripe API error (logs detail server-side only)
 
 import { createClient } from "npm:@supabase/supabase-js@2.120.1";
-import { authorizeBookingCaller, extractBearerToken, isMissingTokenColumnError } from "../_shared/booking-auth.ts";
+import { authorizeBookingCaller, extractBearerToken } from "../_shared/booking-auth.ts";
 import { evaluateCheckout, launchGateFrom } from "../_shared/checkout-guard.ts";
 import { SERVER_MENU } from "../_shared/server-menu.ts";
 
@@ -66,28 +66,21 @@ Deno.serve(async (req: Request) => {
   }
 
   const adminClient = createClient(supabaseUrl, serviceKey);
-  const baseColumns = "id, user_id, service_name, client_email, deposit_amount, estimated_total, status, notes";
-  const fullColumns = `${baseColumns}, booking_access_token_hash, booking_access_token_expires_at`;
+  const fullColumns =
+    "id, user_id, service_name, client_email, deposit_amount, estimated_total, status, notes, booking_access_token_hash, booking_access_token_expires_at";
 
-  let { data: booking, error: loadErr } = await adminClient
+  const { data: booking, error: loadErr } = await adminClient
     .from("bookings")
     .select(fullColumns)
     .eq("id", bookingId)
     .maybeSingle();
 
-  if (loadErr && isMissingTokenColumnError(loadErr)) {
-    const legacy = await adminClient
-      .from("bookings")
-      .select(baseColumns)
-      .eq("id", bookingId)
-      .maybeSingle();
-    loadErr = legacy.error;
-    booking = legacy.data
-      ? { ...legacy.data, booking_access_token_hash: null, booking_access_token_expires_at: null }
-      : null;
+  if (loadErr) {
+    console.error("Failed to load booking:", loadErr.code, loadErr.message);
+    return json({ error: "Unable to load booking" }, 500);
   }
 
-  if (loadErr || !booking) {
+  if (!booking) {
     return json({ error: "Booking not found" }, 404);
   }
 
