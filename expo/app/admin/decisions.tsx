@@ -10,7 +10,7 @@ import { SymbolIcon } from "@/components/symbol-icon";
 import { Text } from "@/components/ui/Text";
 import { useToast } from "@/components/ui/Toast";
 import { useAdmin } from "@/lib/admin-context";
-import { readDecisionAnswers, saveDecisionAnswer } from "@/lib/api";
+import { saveDecisionAnswer } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
   type AppDecisions,
@@ -24,7 +24,6 @@ import { useWideStyle } from "@/lib/layout";
 import { SETTING, useStudio } from "@/lib/studio-context";
 import { symbolProps } from "@/lib/symbols";
 import { night, useThemeColors } from "@/lib/theme";
-import { useLoad } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
 
 const NO_OUTLINE = Platform.OS === "web" ? ({ outlineStyle: "none", outlineWidth: 0 } as object) : undefined;
@@ -40,7 +39,6 @@ export default function DecisionsScreen() {
   const colors = useThemeColors();
   const wide = useWideStyle(980);
 
-  const dbAnswers = useLoad(() => readDecisionAnswers(), []);
   const [decisions, setDecisions] = useState<AppDecisions>(DEFAULT_DECISIONS);
   const [logoFilter, setLogoFilter] = useState<LogoFilter>("All");
   const [savingKey, setSavingKey] = useState<string | undefined>();
@@ -60,6 +58,7 @@ export default function DecisionsScreen() {
   }, [admin.loading, admin.failed, admin.settings]);
 
   async function persist(key: string, next: AppDecisions, extraSettings: Record<string, string>, doneMessage: string) {
+    const previous = decisions;
     setSavingKey(key);
     setProblem(undefined);
     setDecisions(next);
@@ -73,6 +72,7 @@ export default function DecisionsScreen() {
       studio.reload();
       toast.show({ message: doneMessage, symbol: "checkmark.circle" });
     } catch {
+      setDecisions(previous);
       setProblem("That change could not be saved. Check your connection and try again.");
     } finally {
       setSavingKey(undefined);
@@ -171,7 +171,7 @@ export default function DecisionsScreen() {
         </View>
         <PillButton
           label={savingKey === "logo" ? "Saving logo…" : `Save & lock "${activeLogoMeta.name}"`}
-          disabled={savingKey === "logo"}
+          disabled={Boolean(savingKey)}
           onPress={() => {
             const next: AppDecisions = { ...decisions, logo: { brandLogoKey: activeLogoMeta.id, decidedAt: nowIso() } };
             void persist("logo", next, { [SETTING.brandLogoKey]: activeLogoMeta.id, [SETTING.activeLogo]: activeLogoMeta.id }, `Logo locked: ${activeLogoMeta.name}`);
@@ -191,7 +191,6 @@ export default function DecisionsScreen() {
         <View className="gap-item">
           {HANDOFF_TASKS.map((task) => {
             const state = decisions.handoff[task.key];
-            const isSaving = savingKey === task.key;
             return (
               <View key={task.key} className="gap-stack rounded-card border-hairline p-item" style={{ borderColor: state.done ? `${colors.primary}66` : `${colors.foreground}1A`, backgroundColor: state.done ? `${colors.primary}08` : colors.background }}>
                 <View className="flex-row items-center justify-between gap-item">
@@ -205,7 +204,7 @@ export default function DecisionsScreen() {
                   <Switch
                     accessibilityLabel={`Mark "${task.title}" done`}
                     value={state.done}
-                    disabled={isSaving}
+                    disabled={Boolean(savingKey)}
                     onValueChange={(done) => {
                       const next: AppDecisions = {
                         ...decisions,
@@ -227,7 +226,7 @@ export default function DecisionsScreen() {
                     <Field label="Optional handoff note" value={noteDrafts[task.key] ?? ""} onChangeText={(v) => setNoteDrafts((prev) => ({ ...prev, [task.key]: v }))} placeholder="Add a quick note or link pointer…" />
                   </View>
                   <Pressable
-                    disabled={isSaving}
+                    disabled={Boolean(savingKey)}
                     onPress={() => {
                       const next: AppDecisions = { ...decisions, handoff: { ...decisions.handoff, [task.key]: { ...state, note: (noteDrafts[task.key] ?? "").trim() } } };
                       void persist(task.key, next, {}, `Saved note for ${task.title}`);
