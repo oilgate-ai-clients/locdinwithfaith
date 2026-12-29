@@ -1349,20 +1349,23 @@ function renderClientCalendar() {
   if (slotsMeta) {
     slotsMeta.textContent = day
       ? `${slots.length} open ${slots.length === 1 ? 'time' : 'times'} · Phoenix time (MST)`
-      : 'Phoenix time (MST) · Open dates highlighted on left';
+      : 'Phoenix time (MST) · Highlighted dates have open times';
   }
+  const timeSlotsEl = $('#booking-time-slots');
   if (periodTabs) {
     if (slots.length) {
       const tabItems = [{ key: 'all', label: `All (${slots.length})` }, ...groups.map(g => ({ key: g.key, label: `${g.label} (${g.slots.length})` }))];
-      periodTabs.innerHTML = tabItems.map(t => `<button type="button" class="slot-period-pill${activeSlotPeriod === t.key ? ' on' : ''}" data-slot-period="${t.key}" role="tab" aria-selected="${activeSlotPeriod === t.key}">${t.label}</button>`).join('');
+      periodTabs.innerHTML = tabItems.map(t => `<button type="button" id="booking-period-tab-${t.key}" class="slot-period-pill${activeSlotPeriod === t.key ? ' on' : ''}" data-slot-period="${t.key}" role="tab" aria-selected="${activeSlotPeriod === t.key}" aria-controls="booking-time-slots">${t.label}</button>`).join('');
       periodTabs.hidden = false;
+      timeSlotsEl?.setAttribute('aria-labelledby', `booking-period-tab-${activeSlotPeriod}`);
     } else {
       periodTabs.innerHTML = '';
       periodTabs.hidden = true;
+      timeSlotsEl?.setAttribute('aria-labelledby', 'booking-slots-heading');
     }
   }
 
-  $('#booking-time-slots').innerHTML = slots.length
+  timeSlotsEl.innerHTML = slots.length
     ? groups.map(g => `<div class="slot-group" data-period-group="${g.key}"${activeSlotPeriod !== 'all' && activeSlotPeriod !== g.key ? ' hidden' : ''}><div class="slot-group-label"><span>${g.label}</span><small>${g.slots.length}</small></div><div class="slot-group-grid">${g.slots.map(s => `<button type="button" class="time-slot${s.time === selectedTime ? ' selected' : ''}" data-book-time="${s.time}" aria-pressed="${s.time === selectedTime}">${s.label}</button>`).join('')}</div></div>`).join('')
     : availabilityError
       ? `<div class="slots-empty-state slots-error-state" role="alert"><p>Could not load open start times. Check your connection and try again.</p><button type="button" class="btn btn-dark btn-sm" data-retry-availability>Retry</button></div>`
@@ -4616,6 +4619,13 @@ dashboard = mountStudioDashboard({ setTab: setAdminTab,
 });
 $$('.admin-tab').forEach(btn => {
   btn.onclick = () => setAdminTab(btn.dataset.adminTab);
+});
+document.querySelector('.skip-link')?.addEventListener('click', e => {
+  const main = document.getElementById('main');
+  if (!main) return;
+  e.preventDefault();
+  main.focus({ preventScroll: false });
+  main.scrollIntoView({ behavior: 'instant', block: 'start' });
 });
 wireBookingInteractions();
 wireHairStep();
