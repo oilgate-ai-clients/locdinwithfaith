@@ -36,6 +36,7 @@ export interface ServerService {
 }
 
 export interface CheckoutBooking {
+  id?: string;
   service_name: string;
   deposit_amount: number | string | null;
   estimated_total: number | string | null;
@@ -83,10 +84,51 @@ function dollars(value: number | string | null | undefined): number {
   return Number.isFinite(n) ? n : NaN;
 }
 
+function roundCents(amount: number): number {
+  if (!Number.isFinite(amount)) return amount;
+  const cents = Math.round(amount * 100);
+  return cents === 0 ? 0 : cents / 100;
+}
+
+function toCents(amount: number): number {
+  if (!Number.isFinite(amount)) return NaN;
+  const cents = Math.round(amount * 100);
+  return cents === 0 ? 0 : cents;
+}
+
+/** Anchored structured mobile metadata line written by bookingNote(), plus legacy trailing-line fallback. */
+const ANCHORED_MOBILE_RE = /(?:^|\n)\[Mobile address:\s*([^\n\]]+)\]\s*$/i;
+const LEGACY_MOBILE_RE = /(?:^|\n)(Mobile address:\s*[^\n]+\.\s*(?:About \d+ min drive \(estimate\)|Drive estimate|Travel fee\b|\+\$\d+)[^\n]*)\s*$/i;
+
+export function isMobileBookingNote(notes: string | null | undefined): boolean {
+  const text = notes ?? "";
+  return ANCHORED_MOBILE_RE.test(text) || LEGACY_MOBILE_RE.test(text);
+}
+
 /** "Retwist + Style with Wash, Detox" is the line "Retwist + Style" and the add-ons Wash and Detox. */
 export function splitServiceLine(line: string): { base: string; addOns: string[] } {
   const [base, extras] = line.split(/\s+with\s+/i);
   return { base: (base ?? "").trim(), addOns: extras ? extras.split(",").map((a) => a.trim()).filter(Boolean) : [] };
+}
+
+const CLOSED_OUTCOMES = new Set(["cancelled", "completed", "no_show"]);
+
+/** Reads app_booking_outcomes_json and returns any closed outcome recorded for bookingId. */
+export function closedOutcomeFrom(
+  raw: string | null | undefined,
+  bookingId: string | null | undefined,
+): "cancelled" | "completed" | "no_show" | undefined {
+  if (!raw || !bookingId) return undefined;
+  try {
+    const saved = JSON.parse(raw) as Record<string, { outcome?: unknown } | undefined>;
+    const outcome = saved?.[bookingId]?.outcome;
+    if (typeof outcome === "string" && CLOSED_OUTCOMES.has(outcome)) {
+      return outcome as "cancelled" | "completed" | "no_show";
+    }
+  } catch {
+    // Malformed outcomes JSON falls back to booking.status.
+  }
+  return undefined;
 }
 
 /**
@@ -118,6 +160,8 @@ export function evaluateCheckout(input: {
   menu: ServerService[];
   /** The studio's saved site settings that may override deposits (deposit_retwist, …). */
   settings?: Record<string, string>;
+  /** Raw app_booking_outcomes_json from site_settings (falls back to settings.app_booking_outcomes_json). */
+  outcomesJson?: string | null;
 }): CheckoutVerdict {
   const { booking, gate, menu } = input;
   const refuse = (reason: CheckoutRefusal, message = CONFIRM): CheckoutVerdict => ({ ok: false, reason, message });
@@ -125,7 +169,10 @@ export function evaluateCheckout(input: {
   if (!gate.approvePricing || !gate.connectStripe) {
     return refuse("launch_gate_incomplete", "Online card checkout is not open yet. Your request is saved with Faith, and no card was charged.");
   }
-  if (booking.status !== "pending_deposit") return refuse("not_awaiting_payment", "This booking is not awaiting payment.");
+  const closedOutcome = closedOutcomeFrom(input.outcomesJson ?? input.settings?.app_booking_outcomes_json, booking.id);
+  if (booking.status !== "pending_deposit" || closedOutcome) {
+    return refuse("not_awaiting_payment", "This booking is not awaiting payment.");
+  }
 
   const { base, addOns } = splitServiceLine(booking.service_name ?? "");
   const service = menu.find((s) => s.name === base);
@@ -133,25 +180,27 @@ export function evaluateCheckout(input: {
   const pickedAddOns = resolveServerAddOns(service, addOns);
   if (!pickedAddOns) return refuse("unknown_service");
 
-  const addOnTotal = pickedAddOns.reduce((sum, a) => sum + a.price, 0);
-  const minTotal = service.minPrice + addOnTotal;
-  const exactTotal = service.exactPrice === undefined ? undefined : service.exactPrice + addOnTotal;
-  const mobile = /mobile address:/i.test(booking.notes ?? "");
+  const addOnTotal = roundCents(pickedAddOns.reduce((sum, a) => sum + a.price, 0));
+  const minTotal = roundCents(service.minPrice + addOnTotal);
+  const exactTotal = service.exactPrice === undefined ? undefined : roundCents(service.exactPrice + addOnTotal);
+  const mobile = isMobileBookingNote(booking.notes);
   const savedDeposit = service.depositSetting ? Number(input.settings?.[service.depositSetting]) : NaN;
-  const serverDeposit = Number.isFinite(savedDeposit) && savedDeposit > 0 ? savedDeposit : service.deposit;
+  const serverDeposit = roundCents(Number.isFinite(savedDeposit) && savedDeposit > 0 ? savedDeposit : service.deposit);
 
   if (input.paymentChoice === "full") {
     if (mobile) return refuse("mobile_travel_unverified");
     if (exactTotal === undefined) return refuse("estimate_not_payable_in_full");
-    if (dollars(booking.estimated_total) !== exactTotal) return refuse("claimed_total_mismatch");
+    if (toCents(dollars(booking.estimated_total)) !== toCents(exactTotal)) return refuse("claimed_total_mismatch");
     if (exactTotal < 1 || exactTotal > 5000) return refuse("invalid_amount");
     return { ok: true, choice: "full", amountDollars: exactTotal };
   }
 
   if (input.paymentChoice !== "deposit") return refuse("invalid_amount");
-  if (dollars(booking.deposit_amount) !== serverDeposit) return refuse("deposit_mismatch");
-  if (serverDeposit >= minTotal) return refuse("deposit_not_below_price");
-  if (exactTotal !== undefined && !mobile && dollars(booking.estimated_total) !== exactTotal) return refuse("claimed_total_mismatch");
+  if (toCents(dollars(booking.deposit_amount)) !== toCents(serverDeposit)) return refuse("deposit_mismatch");
+  if (toCents(serverDeposit) >= toCents(minTotal)) return refuse("deposit_not_below_price");
+  if (exactTotal !== undefined && !mobile && toCents(dollars(booking.estimated_total)) !== toCents(exactTotal)) {
+    return refuse("claimed_total_mismatch");
+  }
   if (serverDeposit < 1 || serverDeposit > 5000) return refuse("invalid_amount");
   return { ok: true, choice: "deposit", amountDollars: serverDeposit };
 }

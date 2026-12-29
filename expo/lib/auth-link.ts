@@ -2,13 +2,28 @@
 
 export type AuthLink =
   | { kind: "none" }
-  | { kind: "tokens"; accessToken: string; refreshToken: string }
   | { kind: "code"; code: string }
   | { kind: "hash"; tokenHash: string; type: EmailLinkType }
   | { kind: "problem"; code: string };
 
 const EMAIL_LINK_TYPES = ["magiclink", "signup", "email", "invite", "recovery", "email_change"] as const;
 export type EmailLinkType = (typeof EMAIL_LINK_TYPES)[number];
+
+const SENSITIVE_AUTH_PARAMS = new Set([
+  "access_token",
+  "refresh_token",
+  "provider_token",
+  "provider_refresh_token",
+  "expires_in",
+  "expires_at",
+  "token_type",
+  "code",
+  "token_hash",
+  "type",
+  "error",
+  "error_code",
+  "error_description",
+]);
 
 function pairs(part: string): Map<string, string> {
   const found = new Map<string, string>();
@@ -36,15 +51,56 @@ export function readAuthLink(url: string): AuthLink {
 
   const problem = values.get("error_code") || values.get("error");
   if (problem) return { kind: "problem", code: problem };
-  const accessToken = values.get("access_token");
-  const refreshToken = values.get("refresh_token");
-  if (accessToken && refreshToken) return { kind: "tokens", accessToken, refreshToken };
   const tokenHash = values.get("token_hash");
   const type = EMAIL_LINK_TYPES.find((t) => t === values.get("type"));
   if (tokenHash && type) return { kind: "hash", tokenHash, type };
   const code = values.get("code");
   if (code) return { kind: "code", code };
   return { kind: "none" };
+}
+
+/** Removes sensitive auth callback parameters from both query string and hash fragment, preserving other params. */
+export function stripAuthCallbackParams(url: string): string {
+  try {
+    const parsed = new URL(url);
+    let changed = false;
+
+    for (const key of Array.from(parsed.searchParams.keys())) {
+      if (SENSITIVE_AUTH_PARAMS.has(key)) {
+        parsed.searchParams.delete(key);
+        changed = true;
+      }
+    }
+
+    if (parsed.hash.startsWith("#")) {
+      const rawHash = parsed.hash.slice(1);
+      const hashPairs = pairs(rawHash);
+      const hasSensitiveHash = Array.from(hashPairs.keys()).some((key) => SENSITIVE_AUTH_PARAMS.has(key));
+      if (hasSensitiveHash) {
+        const kept = rawHash
+          .split("&")
+          .filter((piece) => {
+            if (!piece) return false;
+            const at = piece.indexOf("=");
+            const rawKey = at < 0 ? piece : piece.slice(0, at);
+            let key = rawKey;
+            try {
+              key = decodeURIComponent(rawKey);
+            } catch {
+              // Keep undecodable key as-is.
+            }
+            return !SENSITIVE_AUTH_PARAMS.has(key);
+          })
+          .join("&");
+        parsed.hash = kept ? `#${kept}` : "";
+        changed = true;
+      }
+    }
+
+    return changed ? parsed.toString() : url;
+  } catch {
+    return url;
+  }
 }
 
 /** The code as the person typed or pasted it, digits only. */

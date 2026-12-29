@@ -1,5 +1,6 @@
--- Defensive SQL verification script for 20261227190500_harden_booking_ownership.sql
--- and 20261229164500_enforce_fail_closed_guest_tokens.sql
+-- Defensive SQL verification script for 20261227190500_harden_booking_ownership.sql,
+-- 20261229164500_enforce_fail_closed_guest_tokens.sql,
+-- and 20261229170000_enforce_post_rollout_booking_guards.sql.
 -- Run against a staging Supabase/PostgreSQL database after applying both migrations.
 -- Wrapped in BEGIN ... ROLLBACK so zero test data persists.
 
@@ -13,10 +14,12 @@ declare
   v_booking_guest uuid := 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
   v_booking_tokenless uuid := 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
   v_booking_confirmed uuid := 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  v_booking_future_ts uuid := 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
   v_raw_token text := repeat('a', 64);
   v_wrong_token text := repeat('b', 64);
   v_stored_hash text;
   v_stored_expiry timestamptz;
+  v_stored_created_at timestamptz;
   v_proof_path text;
   v_ok boolean;
   v_failed_as_expected boolean := false;
@@ -87,7 +90,6 @@ begin
 
   -- 0a-admin. Studio admin (is_studio_admin()) may still insert a tokenless calendar block.
   perform set_config('request.jwt.claims', json_build_object('role', 'authenticated', 'email', 'admin-test@example.com')::text, true);
-
   insert into public.bookings (
     id, user_id, client_name, client_email, service_name,
     appointment_label, deposit_amount, status, source
@@ -107,6 +109,20 @@ begin
 
   -- Reset JWT claims to anon for subsequent guest insert tests.
   perform set_config('request.jwt.claims', json_build_object('role', 'anon')::text, true);
+
+  -- 0a-ts. Non-admin insert with a future created_at must be overwritten to now().
+  insert into public.bookings (
+    id, user_id, client_name, client_email, service_name,
+    appointment_label, deposit_amount, status, source, booking_access_token_hash, created_at
+  ) values (
+    v_booking_future_ts, null, 'Future Ts Guest', 'future-ts@example.com', 'Retwist + Style',
+    'Test Slot Future Ts', 20, 'pending_deposit', 'site_request', v_raw_token, now() + interval '30 days'
+  );
+
+  select created_at into v_stored_created_at from public.bookings where id = v_booking_future_ts;
+  if v_stored_created_at > now() + interval '1 minute' or v_stored_created_at < now() - interval '1 minute' then
+    raise exception 'FAIL: non-admin future created_at was not overwritten to now() (got %)', v_stored_created_at;
+  end if;
 
   -- 0b. Malformed non-empty guest token must still be rejected.
   v_failed_as_expected := false;

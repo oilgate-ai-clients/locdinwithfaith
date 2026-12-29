@@ -3,14 +3,13 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   position: sticky;
-  top: 68px;
+  top: var(--site-header-h, 104px);
   z-index: 9;
   padding: 6px 0;
   margin: 0 0 16px;
   gap: 0;
   background: var(--night);
 }
-@media (min-width: 900px) { #book .book-steps-bar { top: 76px; } }
 #book .book-steps-bar .book-step-pill {
   justify-content: center;
   min-height: 48px;
@@ -26,8 +25,13 @@
 #book .book-steps-bar .on { border-color: var(--pink); color: var(--cream); }
 #book .book-step-pill:hover { color: var(--pink-chrome); }
 #book #booking-request-form { grid-template-columns: minmax(0, 1fr); row-gap: 26px; }
-#book .booking-step { min-width: 0; scroll-margin-top: 154px; }
-#book .booking-step :is(input, select, textarea, button) { scroll-margin-top: 158px; }
+#book .booking-step { min-width: 0; scroll-margin-top: 184px; }
+#book .booking-step :is(input, select, textarea, button) { scroll-margin-top: 188px; }
+@media (min-width: 980px) {
+  #book .book-steps-bar { top: var(--site-header-h, 77px); }
+  #book .booking-step { scroll-margin-top: 154px; }
+  #book .booking-step :is(input, select, textarea, button) { scroll-margin-top: 158px; }
+}
 #book .booking-step h2 { margin: 0 0 12px; }
 #book :is(#step-services, #step-time) { border-top: 1px solid var(--line2); padding-top: 20px; }
 #book .visit-choices { margin: 0; gap: 10px; }
@@ -73,7 +77,6 @@
 @media (min-width: 760px) { #book .book-choices { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 600px) {
   #book .book-steps-bar .book-step-pill { flex-direction: column; gap: 4px; font-size: 12px; line-height: 1.2; }
-  #book .booking-step { scroll-margin-top: 150px; }
   #book .book-step-pill i { height: 21px; width: 21px; }
 }
 #book :is(.book-step-pill, .visit-choices button, .book-choice):focus-visible,

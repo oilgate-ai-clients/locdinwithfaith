@@ -8,8 +8,8 @@
 import { mountStudioDashboard } from './studio-dashboard.js?v=r23-20261216';
 import { inMenuOrder, orderControls, wireServiceOrder } from './service-order.js?v=r26-20261217';
 import { phoenixDate, phoenixISO, addPhoenixDays, openSlots, groupSlotsByPeriod, formatSelectedDay, calendarMarkup, shiftMonth, durationMinutes } from './booking-calendar.js?v=r23-20261216';
-import { mountFaithUniversalPayments } from '../payments/universal-payments.js?v=r24-20261216';
-import { isValidStripePublishableKey, isValidStripePaymentLink, isValidHttpsEndpoint } from '../payments/payments-core.js?v=r24-20261216';
+import { mountFaithUniversalPayments } from '../payments/universal-payments.js?v=r28-20261228';
+import { isValidStripePublishableKey, isValidStripePaymentLink, isValidHttpsEndpoint, parseDepositAmount } from '../payments/payments-core.js?v=r28-20261228';
 import {
   exchangeOgIdForStudioSession,
   submitAdminMagicLink,
@@ -24,6 +24,8 @@ const LOCAL_BOOKINGS_CACHE_PREFIX = 'faith_client_bookings_';
 const OGID_SUPABASE_URL = 'https://qapbcjvcslablonfpuyd.supabase.co';
 const OGID_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFhcGJjanZjc2xhYmxvbmZwdXlkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYxNTAyNDIsImV4cCI6MjExMTcyNjI0Mn0.JStGdcXfiqTfa0hmxblTsRut-oS5k_9g8gCl8SxKAYc';
 const OGID_STORAGE_KEY = 'faith_ogid_admin_session_v1';
+const OGID_PKCE_STORAGE_KEY = 'faith_ogid_pkce_state_v1';
+const OGID_PKCE_TTL_MS = 15 * 60 * 1000;
 
 const SERVICES = {
   retwist: {
@@ -266,6 +268,7 @@ let activeBooking = null; // { id, name, email, phone, service, timeLabel, depos
 let sb = null;
 let session = null;
 let ogIdSession = null;
+let activeOgIdLogoutToken = null;
 let isAdminVerified = false;
 let realSiteSchemaReady = false;
 let round5SchemaReady = false;
@@ -359,10 +362,11 @@ function hasPaymentsConfigured() {
 
 function getDepositAmount(serviceKey) {
   const ov = getServiceOverride(serviceKey);
-  if (ov && Number.isFinite(Number(ov.deposit)) && Number(ov.deposit) > 0) return Number(ov.deposit);
+  if (ov && ov.deposit !== '' && ov.deposit !== null && ov.deposit !== undefined && Number.isFinite(Number(ov.deposit))) {
+    return Math.max(0, Number(ov.deposit));
+  }
   const svc = SERVICES[serviceKey] || SERVICES.retwist;
-  const val = svc.depositKey ? Number(settings[svc.depositKey]) : NaN;
-  return Number.isFinite(val) && val > 0 ? val : svc.defaultDeposit;
+  return svc.depositKey ? parseDepositAmount(settings[svc.depositKey], svc.defaultDeposit) : svc.defaultDeposit;
 }
 
 /* ---------------- Services & Prices model (services_json) ---------------- */
@@ -385,14 +389,14 @@ function buildServicesModel() {
     const base = SERVICES_ORIGINAL[k];
     const ed = SERVICE_EDIT_DEFAULTS[k] || {};
     const sv = byKey[k] || {};
-    const depBase = Number(settings[base.depositKey]);
+    const depBase = parseDepositAmount(settings[base.depositKey], base.defaultDeposit);
     return {
       key: k,
       name: sv.name ?? base.name,
       price: sv.price ?? base.price,
       duration: sv.duration ?? ed.duration ?? '',
       desc: sv.desc ?? ed.desc ?? '',
-      deposit: Number(sv.deposit ?? (Number.isFinite(depBase) && depBase > 0 ? depBase : base.defaultDeposit)),
+      deposit: parseDepositAmount(sv.deposit, depBase),
       active: sv.active !== false,
       custom: false
     };
@@ -1389,11 +1393,48 @@ function bookingQuote() {
   };
 }
 
-async function refreshAvailability() {
+function captureBookingFocusTarget(el = document.activeElement) {
+  if (!el || typeof el.closest !== 'function') return null;
+  const monthBtn = el.closest('#booking-calendar [data-month]');
+  if (monthBtn) return `#booking-calendar [data-month="${monthBtn.dataset.month}"]`;
+  const dayBtn = el.closest('#booking-calendar [data-book-day]');
+  if (dayBtn) return `#booking-calendar [data-book-day="${dayBtn.dataset.bookDay}"]`;
+  const periodBtn = el.closest('#booking-period-tabs [data-slot-period]');
+  if (periodBtn) return `#booking-period-tabs [data-slot-period="${periodBtn.dataset.slotPeriod}"]`;
+  const timeBtn = el.closest('#booking-time-slots [data-book-time]');
+  if (timeBtn) return `#booking-time-slots [data-book-time="${timeBtn.dataset.bookTime}"]`;
+  if (el.closest('#booking-time-slots [data-retry-availability]')) return '#booking-time-slots [data-retry-availability]';
+  return null;
+}
+
+function restoreBookingFocus(selector) {
+  if (!selector) return;
+  const isFocusable = el => Boolean(el && !el.disabled && !el.hidden && !el.closest('[hidden]'));
+  const exact = $(selector);
+  if (isFocusable(exact)) {
+    exact.focus({ preventScroll: true });
+    return;
+  }
+  const fallbacks = selector.includes('data-month')
+    ? [
+        $('#booking-calendar [data-month]:not(:disabled)'),
+        $('#booking-calendar [data-book-day]:not(:disabled)'),
+        $('#retry-availability')
+      ]
+    : [
+        $('#booking-calendar [data-book-day]:not(:disabled)'),
+        $('#booking-calendar [data-month]:not(:disabled)'),
+        $('#retry-availability')
+      ];
+  fallbacks.find(isFocusable)?.focus({ preventScroll: true });
+}
+
+async function refreshAvailability(focusSelector) {
+  const pendingFocus = typeof focusSelector === 'string' ? focusSelector : captureBookingFocusTarget();
   const sequence = ++availabilitySequence;
   availabilityReady = false;
   availabilityError = false;
-  renderClientCalendar();
+  renderClientCalendar(pendingFocus);
   try {
     const client = await ensureSupabaseClient();
     if (!client) throw Error('Backend unavailable');
@@ -1408,7 +1449,7 @@ async function refreshAvailability() {
     availabilityError = true;
     $('#booking-availability-status').textContent = 'Availability could not load. Please retry; requests are paused until times can be checked.';
   }
-  if (sequence === availabilitySequence) renderClientCalendar();
+  if (sequence === availabilitySequence) renderClientCalendar(pendingFocus);
 }
 
 function formatDurationLabel(minutes) {
@@ -1420,8 +1461,9 @@ function formatDurationLabel(minutes) {
   return `${mins} min`;
 }
 
-function renderClientCalendar() {
+function renderClientCalendar(focusSelector) {
   const root = $('#booking-calendar'); if (!root) return;
+  const pendingFocus = typeof focusSelector === 'string' ? focusSelector : captureBookingFocusTarget();
   const day = $('#book-date').value, duration = bookingQuote().duration;
   const now = Date.now();
   const rules = getBookingRules(now);
@@ -1458,7 +1500,7 @@ function renderClientCalendar() {
   if (periodTabs) {
     if (slots.length) {
       const tabItems = [{ key: 'all', label: `All (${slots.length})` }, ...groups.map(g => ({ key: g.key, label: `${g.label} (${g.slots.length})` }))];
-      periodTabs.innerHTML = tabItems.map(t => `<button type="button" id="booking-period-tab-${t.key}" class="slot-period-pill${activeSlotPeriod === t.key ? ' on' : ''}" data-slot-period="${t.key}" role="tab" aria-selected="${activeSlotPeriod === t.key}" aria-controls="booking-time-slots">${t.label}</button>`).join('');
+      periodTabs.innerHTML = tabItems.map(t => `<button type="button" id="booking-period-tab-${t.key}" class="slot-period-pill${activeSlotPeriod === t.key ? ' on' : ''}" data-slot-period="${t.key}" role="tab" aria-selected="${activeSlotPeriod === t.key}" tabindex="${activeSlotPeriod === t.key ? '0' : '-1'}" aria-controls="booking-time-slots">${t.label}</button>`).join('');
       periodTabs.hidden = false;
       timeSlotsEl?.setAttribute('aria-labelledby', `booking-period-tab-${activeSlotPeriod}`);
     } else {
@@ -1474,6 +1516,7 @@ function renderClientCalendar() {
       ? `<div class="slots-empty-state slots-error-state" role="alert"><p>Could not load open start times. Check your connection and try again.</p><button type="button" class="btn btn-dark btn-sm" data-retry-availability>Retry</button></div>`
       : `<div class="slots-empty-state"><p>${availabilityReady ? (day ? 'No times remain on this day for your full service length. Try another highlighted date.' : 'Choose an open date on the calendar to view available start times.') : 'Loading open start times…'}</p></div>`;
   updateBookingSummaryStrip();
+  restoreBookingFocus(pendingFocus);
 }
 
 function syncVisitType() {
@@ -1771,7 +1814,15 @@ function showDepositProofStep(info, record) {
     return;
   }
   mountFaithUniversalPayments({
-    root, booking: info, settings, submitRequest, isCurrent,
+    root,
+    booking: info,
+    settings,
+    submitRequest,
+    isCurrent,
+    bookingAccessToken: info.accessToken || null,
+    sessionAccessToken: session?.access_token || null,
+    supabaseUrl: cfg.url || '',
+    supabaseAnonKey: cfg.key || '',
     setStatus: message => { if (isCurrent()) status.textContent = message; }
   });
 }
@@ -1809,14 +1860,39 @@ function hairStatus(row) {
   return paths.length ? 'received' : 'needed';
 }
 
-async function uploadHairPhoto(bookingId, file, accessToken = null) {
+async function uploadBookingFile(bucket, bookingId, file, accessToken = null) {
   if (!isImageFile(file)) throw Error('Images only (JPG, PNG, WEBP, or HEIC).');
   if (file.size > MAX_CLIENT_PHOTO_BYTES) throw Error('Each photo must be under 10 MB.');
   const client = await ensureSupabaseClient();
   if (!client) throw Error('Photo uploads are temporarily unavailable.');
-  const path = `${bookingId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeFileExt(file.name)}`;
-  const up = await client.storage.from('hair-photos').upload(path, file, { contentType: file.type || 'image/jpeg', upsert: false });
+  const filename = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeFileExt(file.name)}`;
+  const body = { bookingId, bucket, filename };
+  if (accessToken) body.bookingAccessToken = accessToken;
+  const signed = await client.functions.invoke('create-booking-upload-url', { body });
+  if (signed.error) {
+    let detail = signed.data?.error || '';
+    if (!detail && signed.error.context && typeof signed.error.context.json === 'function') {
+      try {
+        const errBody = await signed.error.context.json();
+        if (errBody && typeof errBody.error === 'string') detail = errBody.error;
+      } catch { /* ignore */ }
+    }
+    throw Error(detail || signed.error.message || 'Upload could not be authorized.');
+  }
+  const signedPath = signed.data?.path;
+  const signedToken = signed.data?.token;
+  if (!signedPath || !signedToken) {
+    throw Error('Upload could not be authorized.');
+  }
+  const up = await client.storage
+    .from(bucket)
+    .uploadToSignedUrl(signedPath, signedToken, file, { contentType: file.type || 'image/jpeg' });
   if (up.error) throw Error(up.error.message || 'Upload could not complete.');
+  return { client, path: signedPath };
+}
+
+async function uploadHairPhoto(bookingId, file, accessToken = null) {
+  const { client, path } = await uploadBookingFile('hair-photos', bookingId, file, accessToken);
   const rpcArgs = accessToken
     ? { p_booking_id: bookingId, p_path: path, p_access_token: accessToken }
     : { p_booking_id: bookingId, p_path: path };
@@ -1926,51 +2002,116 @@ function wireBookingInteractions() {
   $('#booking-calendar').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || b.disabled) return;
     if (b.dataset.month) {
+      const dir = b.dataset.month;
       const { minMonth, maxMonth } = getBookingRules();
-      const nextMonth = shiftMonth(bookingMonth, Number(b.dataset.month));
+      const nextMonth = shiftMonth(bookingMonth, Number(dir));
       const clamped = nextMonth < minMonth ? minMonth : nextMonth > maxMonth ? maxMonth : nextMonth;
       if (clamped !== bookingMonth) {
         bookingMonth = clamped;
-        refreshAvailability();
+        refreshAvailability(`#booking-calendar [data-month="${dir}"]`);
       }
     }
-    if (b.dataset.bookDay) { activeSlotPeriod = 'all'; $('#book-date').value = b.dataset.bookDay; $('#book-time').value = ''; renderClientCalendar(); updateHoursHintUI(); }
+    if (b.dataset.bookDay) {
+      const pickedDay = b.dataset.bookDay;
+      activeSlotPeriod = 'all';
+      $('#book-date').value = pickedDay;
+      $('#book-time').value = '';
+      renderClientCalendar(`#booking-calendar [data-book-day="${pickedDay}"]`);
+      updateHoursHintUI();
+    }
   });
   $('#booking-period-tabs')?.addEventListener('click', e => {
     const b = e.target.closest('[data-slot-period]'); if (!b) return;
     activeSlotPeriod = b.dataset.slotPeriod;
-    renderClientCalendar();
+    renderClientCalendar(`#booking-period-tabs [data-slot-period="${activeSlotPeriod}"]`);
+  });
+  $('#booking-period-tabs')?.addEventListener('keydown', e => {
+    const tabs = $$('#booking-period-tabs [role="tab"]');
+    if (!tabs.length) return;
+    const current = e.target.closest('[role="tab"]');
+    const idx = tabs.indexOf(current);
+    if (idx === -1) return;
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = tabs.length - 1;
+    if (nextIdx === -1) return;
+    e.preventDefault();
+    activeSlotPeriod = tabs[nextIdx].dataset.slotPeriod;
+    renderClientCalendar(`#booking-period-tabs [data-slot-period="${activeSlotPeriod}"]`);
   });
   $('#booking-time-slots').addEventListener('click', e => {
-    if (e.target.closest('[data-retry-availability]')) { refreshAvailability(); return; }
+    if (e.target.closest('[data-retry-availability]')) {
+      refreshAvailability('#booking-time-slots [data-retry-availability]');
+      return;
+    }
     const b = e.target.closest('[data-book-time]'); if (!b) return;
-    $('#book-time').value = b.dataset.bookTime; renderClientCalendar(); updateHoursHintUI();
+    const pickedTime = b.dataset.bookTime;
+    $('#book-time').value = pickedTime;
+    renderClientCalendar(`#booking-time-slots [data-book-time="${pickedTime}"]`);
+    updateHoursHintUI();
   });
   $('#retry-availability').addEventListener('click', refreshAvailability);
+  $('#filters')?.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    $$('#filters button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  });
   $('#estimate-travel').addEventListener('click', estimateMobileTravel);
   $('#book-address').addEventListener('input', () => { mobileFee = 20; $('#mobile-fee-tier').value = '20'; mobileEstimate = 'Address changed. Estimate your drive or choose a travel tier.'; $('#mobile-map-status').textContent = mobileEstimate; updateBookingSummaryStrip(); });
   $('#mobile-fee-tier').addEventListener('change', e => { mobileFee = Number(e.target.value); mobileEstimate = `Client-estimated drive tier · +$${mobileFee}; Faith will verify.`; $('#mobile-map-status').textContent = mobileEstimate; updateBookingSummaryStrip(); });
 
-  const phoneInput = $('#book-phone');
-  if (phoneInput) {
-    phoneInput.addEventListener('invalid', () => {
+  const BOOKING_VALIDATED_FIELDS = ['#book-address', '#book-name', '#book-email', '#book-phone'];
+  const clearBookingFieldError = field => {
+    if (!field) return;
+    field.removeAttribute('aria-invalid');
+    if (field.getAttribute('aria-describedby') === 'book-request-status') {
+      field.removeAttribute('aria-describedby');
+    }
+  };
+  const clearBookingFieldErrors = () => BOOKING_VALIDATED_FIELDS.forEach(sel => clearBookingFieldError($(sel)));
+  const markBookingFieldError = field => {
+    if (!field) return;
+    field.setAttribute('aria-invalid', 'true');
+    field.setAttribute('aria-describedby', 'book-request-status');
+  };
+
+  const reqForm = $('#booking-request-form');
+  BOOKING_VALIDATED_FIELDS.forEach(sel => {
+    const field = $(sel);
+    if (!field) return;
+    field.addEventListener('input', () => clearBookingFieldError(field));
+    field.addEventListener('invalid', () => {
+      markBookingFieldError(field);
       const st = $('#book-request-status');
-      if (st) {
-        st.textContent = 'Enter a valid 10-digit phone number.';
+      const isFirstInvalid = !reqForm || reqForm.querySelector(':invalid') === field;
+      if (st && (isFirstInvalid || !st.textContent.trim())) {
+        if (sel === '#book-phone') st.textContent = 'Enter a valid 10-digit phone number.';
+        else if (sel === '#book-address') st.textContent = 'Enter a street address for your mobile visit.';
+        else st.textContent = 'Enter your name, email, and phone number.';
         st.className = 'proof-status err';
       }
     });
-  }
+  });
 
-  const reqForm = $('#booking-request-form');
   if (reqForm) {
     reqForm.onsubmit = async e => {
       e.preventDefault();
       const st = $('#book-request-status');
       const submitBtn = $('#book-request-submit');
       if (!st || submitBtn.disabled || activeBooking) return;
+      clearBookingFieldErrors();
       st.className = 'proof-status';
-      if (mobileVisit && !$('#book-address').value.trim()) { $('#book-address').reportValidity(); st.textContent = 'Enter a street address for your mobile visit.'; return; }
+      if (mobileVisit && !$('#book-address').value.trim()) {
+        const addrField = $('#book-address');
+        st.textContent = 'Enter a street address for your mobile visit.';
+        st.classList.add('err');
+        markBookingFieldError(addrField);
+        addrField.reportValidity();
+        addrField.focus();
+        return;
+      }
       const submittedDate = $('#book-date')?.value || '';
       const submittedTime = $('#book-time')?.value || '';
       submitBtn.disabled = true;
@@ -2000,16 +2141,18 @@ function wireBookingInteractions() {
       if (!name || !email || !phone) {
         st.textContent = 'Enter your name, email, and phone number.';
         st.classList.add('err');
-        if (!name) $('#book-name')?.focus();
-        else if (!email) $('#book-email')?.focus();
-        else $('#book-phone')?.focus();
+        const invalidField = !name ? $('#book-name') : !email ? $('#book-email') : $('#book-phone');
+        markBookingFieldError(invalidField);
+        invalidField?.focus();
         return;
       }
 
       if (phoneDigits.length < 10) {
         st.textContent = 'Enter a valid 10-digit phone number.';
         st.classList.add('err');
-        $('#book-phone')?.focus();
+        const phoneField = $('#book-phone');
+        markBookingFieldError(phoneField);
+        phoneField?.focus();
         return;
       }
 
@@ -2144,9 +2287,16 @@ function renderClientBookings(rows = [], note = '') {
     return;
   }
   list.replaceChildren(...rows.map(row => {
-    const isConfirmed = row.status === 'confirmed';
-    const badgeText = isConfirmed ? 'Confirmed' : 'Pending deposit';
-    const badgeClass = isConfirmed ? 'ok' : 'warn';
+    const statusMeta = {
+      confirmed: { text: 'Confirmed', cls: 'ok' },
+      completed: { text: 'Completed', cls: 'ok' },
+      cancelled: { text: 'Cancelled', cls: 'muted' },
+      no_show: { text: 'No-show', cls: 'muted' },
+      pending_deposit: { text: 'Pending deposit', cls: 'warn' },
+    };
+    const meta = statusMeta[row.status] || statusMeta.pending_deposit;
+    const badgeText = meta.text;
+    const badgeClass = meta.cls;
     const whenText = row.appointment_time
       ? formatDateTime(row.appointment_time)
       : (row.appointment_label || 'Pending date');
@@ -2211,7 +2361,7 @@ function renderClientBookings(rows = [], note = '') {
     const actions = document.createElement('div');
     actions.className = 'client-appt-actions';
 
-    if (!isConfirmed) {
+    if (row.status === 'pending_deposit') {
       const payLink = document.createElement('a');
       payLink.href = '#book';
       payLink.className = 'btn btn-dark btn-sm';
@@ -3311,9 +3461,9 @@ function hydrateAdminSettingsForm() {
     payPill.textContent = ready ? 'Connected' : 'Ready to connect';
   }
 
-  if ($('#set-dep-retwist')) $('#set-dep-retwist').value = settings.deposit_retwist || '20';
-  if ($('#set-dep-all3')) $('#set-dep-all3').value = settings.deposit_all3 || '20';
-  if ($('#set-dep-reattach')) $('#set-dep-reattach').value = settings.deposit_reattach || '50';
+  if ($('#set-dep-retwist')) $('#set-dep-retwist').value = String(parseDepositAmount(settings.deposit_retwist, 20));
+  if ($('#set-dep-all3')) $('#set-dep-all3').value = String(parseDepositAmount(settings.deposit_all3, 20));
+  if ($('#set-dep-reattach')) $('#set-dep-reattach').value = String(parseDepositAmount(settings.deposit_reattach, 50));
 
   const nSet = getNotificationSettings();
   if ($('#set-notif-email')) $('#set-notif-email').value = nSet.ownerEmail || '';
@@ -3925,14 +4075,95 @@ function setAdminAuthMode(mode) {
   if (pwForm) pwForm.hidden = mode !== 'password';
 }
 
-function loadOgIdSession() {
+function base64UrlEncode(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function randomBase64Url(byteLength = 32) {
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  return base64UrlEncode(bytes);
+}
+
+async function sha256Base64Url(input) {
+  const encoded = new TextEncoder().encode(String(input));
+  const digest = await crypto.subtle.digest('SHA-256', encoded);
+  return base64UrlEncode(new Uint8Array(digest));
+}
+
+function constantTimeEqual(a, b) {
+  const left = String(a || '');
+  const right = String(b || '');
+  if (!left || left.length !== right.length) return false;
+  let diff = 0;
+  for (let i = 0; i < left.length; i += 1) {
+    diff |= left.charCodeAt(i) ^ right.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function loadPendingOgIdPkce() {
   try {
-    const raw = localStorage.getItem(OGID_STORAGE_KEY);
+    const raw = sessionStorage.getItem(OGID_PKCE_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (!parsed || !parsed.access_token || !parsed.user?.email) return null;
+    if (!parsed || typeof parsed.verifier !== 'string' || typeof parsed.state !== 'string') {
+      sessionStorage.removeItem(OGID_PKCE_STORAGE_KEY);
+      return null;
+    }
+    if (!parsed.verifier || !parsed.state) {
+      sessionStorage.removeItem(OGID_PKCE_STORAGE_KEY);
+      return null;
+    }
+    const createdAt = Number(parsed.createdAt || 0);
+    if (createdAt && Date.now() - createdAt > OGID_PKCE_TTL_MS) {
+      sessionStorage.removeItem(OGID_PKCE_STORAGE_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function savePendingOgIdPkce(record) {
+  try {
+    sessionStorage.setItem(OGID_PKCE_STORAGE_KEY, JSON.stringify(record));
+  } catch { /* ignore */ }
+}
+
+function clearPendingOgIdPkce() {
+  try {
+    sessionStorage.removeItem(OGID_PKCE_STORAGE_KEY);
+    sessionStorage.removeItem('faith_ogid_oauth_pending');
+  } catch { /* ignore */ }
+}
+
+function sanitizeOgIdSession(next) {
+  if (!next || !next.access_token) return null;
+  return {
+    access_token: String(next.access_token),
+    expires_at: Number(next.expires_at) || 0,
+    user: next.user || null
+  };
+}
+
+function loadOgIdSession() {
+  try { localStorage.removeItem(OGID_STORAGE_KEY); } catch { /* ignore */ }
+  try {
+    const raw = sessionStorage.getItem(OGID_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = sanitizeOgIdSession(JSON.parse(raw));
+    if (!parsed || !parsed.access_token || !parsed.user?.email) {
+      sessionStorage.removeItem(OGID_STORAGE_KEY);
+      return null;
+    }
     if (parsed.expires_at && parsed.expires_at * 1000 < Date.now()) {
-      localStorage.removeItem(OGID_STORAGE_KEY);
+      sessionStorage.removeItem(OGID_STORAGE_KEY);
       return null;
     }
     return parsed;
@@ -3940,10 +4171,15 @@ function loadOgIdSession() {
 }
 
 function saveOgIdSession(next) {
-  ogIdSession = next || null;
+  const sanitized = sanitizeOgIdSession(next);
+  ogIdSession = sanitized;
+  if (sanitized?.access_token) {
+    activeOgIdLogoutToken = sanitized.access_token;
+  }
+  try { localStorage.removeItem(OGID_STORAGE_KEY); } catch { /* ignore */ }
   try {
-    if (next) localStorage.setItem(OGID_STORAGE_KEY, JSON.stringify(next));
-    else localStorage.removeItem(OGID_STORAGE_KEY);
+    if (sanitized) sessionStorage.setItem(OGID_STORAGE_KEY, JSON.stringify(sanitized));
+    else sessionStorage.removeItem(OGID_STORAGE_KEY);
   } catch { /* ignore */ }
 }
 
@@ -3959,13 +4195,71 @@ async function fetchOgIdUser(accessToken) {
   } catch { return null; }
 }
 
-function startOgIdOAuth() {
+async function exchangeOgIdPkceCode(code, codeVerifier) {
+  if (!code || !codeVerifier) {
+    return { ok: false, error: 'Missing OG-ID authorization code or verifier.' };
+  }
+  try {
+    const res = await fetch(`${OGID_SUPABASE_URL}/auth/v1/token?grant_type=pkce`, {
+      method: 'POST',
+      headers: { apikey: OGID_ANON_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ auth_code: code, code_verifier: codeVerifier })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.access_token) {
+      return {
+        ok: false,
+        error: data.error_description || data.msg || data.message || 'Could not verify OG-ID sign-in. Try signing in again.'
+      };
+    }
+    return {
+      ok: true,
+      access_token: data.access_token,
+      expires_in: Number(data.expires_in || 3600),
+      expires_at: data.expires_in ? Math.floor(Date.now() / 1000) + Number(data.expires_in) : (data.expires_at || 0),
+      user: data.user || null
+    };
+  } catch {
+    return { ok: false, error: 'Could not reach OG-ID sign-in verification. Try signing in again.' };
+  }
+}
+
+async function revokeOgIdSession(accessToken) {
+  const token = String(accessToken || '').trim();
+  if (!token) return;
+  try {
+    await fetch(`${OGID_SUPABASE_URL}/auth/v1/logout`, {
+      method: 'POST',
+      headers: {
+        apikey: OGID_ANON_KEY,
+        Authorization: `Bearer ${token}`
+      }
+    });
+  } catch { /* still clear local state */ }
+}
+
+async function startOgIdOAuth() {
+  if (!globalThis.crypto?.getRandomValues || !globalThis.crypto?.subtle?.digest) {
+    const statusEl = $('#signin-status');
+    if (statusEl) statusEl.textContent = 'Secure sign-in requires a browser with Web Crypto support.';
+    return;
+  }
+  const verifier = randomBase64Url(32);
+  const state = randomBase64Url(32);
+  const codeChallenge = await sha256Base64Url(verifier);
   try {
     sessionStorage.setItem('faith_auth_target', 'admin');
-    sessionStorage.setItem('faith_ogid_oauth_pending', '1');
+    sessionStorage.removeItem('faith_ogid_oauth_pending');
   } catch { /* ignore */ }
-  const redirectTo = `${location.origin}/admin/?ogid=1`;
-  location.assign(`${OGID_SUPABASE_URL}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(redirectTo)}`);
+  savePendingOgIdPkce({ verifier, state, createdAt: Date.now() });
+  const redirectTo = `${location.origin}/admin/?ogid=1&state=${encodeURIComponent(state)}`;
+  const authorizeUrl = new URL(`${OGID_SUPABASE_URL}/auth/v1/authorize`);
+  authorizeUrl.searchParams.set('provider', 'google');
+  authorizeUrl.searchParams.set('redirect_to', redirectTo);
+  authorizeUrl.searchParams.set('code_challenge', codeChallenge);
+  authorizeUrl.searchParams.set('code_challenge_method', 'S256');
+  authorizeUrl.searchParams.set('state', state);
+  location.assign(authorizeUrl.toString());
 }
 
 async function signInOgIdPassword(email, password) {
@@ -3982,7 +4276,6 @@ async function signInOgIdPassword(email, password) {
   if (!user || !user.email) return { error: 'OG-ID account email missing.' };
   const s = {
     access_token: data.access_token,
-    refresh_token: data.refresh_token || '',
     expires_at: data.expires_in ? Math.floor(Date.now() / 1000) + Number(data.expires_in) : (data.expires_at || 0),
     user
   };
@@ -4223,9 +4516,9 @@ async function ensureAdminBooted() {
         { key: 'stripe_deposit_50_url', value: ($('#set-stripe-50')?.value || '').trim() },
         { key: 'paypal_client_id', value: paypalId },
         { key: 'universal_payments_wallets_json', value: JSON.stringify(wallets) },
-        { key: 'deposit_retwist', value: String(Math.max(0, Number($('#set-dep-retwist')?.value) || 20)) },
-        { key: 'deposit_all3', value: String(Math.max(0, Number($('#set-dep-all3')?.value) || 20)) },
-        { key: 'deposit_reattach', value: String(Math.max(0, Number($('#set-dep-reattach')?.value) || 50)) }
+        { key: 'deposit_retwist', value: String(parseDepositAmount($('#set-dep-retwist')?.value, 20)) },
+        { key: 'deposit_all3', value: String(parseDepositAmount($('#set-dep-all3')?.value, 20)) },
+        { key: 'deposit_reattach', value: String(parseDepositAmount($('#set-dep-reattach')?.value, 50)) }
       ];
       // Keep the Services editor deposits in step with these amounts.
       const saved = parseServicesJson();
@@ -4336,10 +4629,10 @@ async function ensureAdminBooted() {
 
   await ensureSupabaseClient();
   if ($('#admin-ogid-btn')) {
-    $('#admin-ogid-btn').onclick = () => {
+    $('#admin-ogid-btn').onclick = async () => {
       const statusEl = $('#signin-status');
       if (statusEl) statusEl.textContent = 'Opening OG-ID (id.oilgateai.com)…';
-      startOgIdOAuth();
+      await startOgIdOAuth();
     };
   }
 
@@ -4454,10 +4747,7 @@ async function processAuthCallbackOnBoot() {
   const rawHash = cb?.rawHash ?? location.hash ?? '';
   const rawSearch = cb?.rawSearch ?? location.search ?? '';
   const searchParamsInit = new URLSearchParams(rawSearch);
-  let isOgIdCallback = searchParamsInit.get('ogid') === '1';
-  if (!isOgIdCallback) {
-    try { isOgIdCallback = sessionStorage.getItem('faith_ogid_oauth_pending') === '1' && /access_token=|error=/i.test(rawHash); } catch { /* ignore */ }
-  }
+  const isOgIdCallback = searchParamsInit.get('ogid') === '1';
   const hasCallback = !!cb ||
     /access_token=|refresh_token=|error=|error_code=|type=(magiclink|signup|recovery|email)/i.test(rawHash) ||
     /[?&](code|token_hash|error|ogid)=/i.test(rawSearch);
@@ -4471,6 +4761,30 @@ async function processAuthCallbackOnBoot() {
     target = (rawHash.startsWith('#account') || location.hash.startsWith('#account')) ? 'account' : 'admin';
   }
   if (!['admin', 'account'].includes(target)) target = 'admin';
+
+  let pendingOgIdPkce = null;
+  if (isOgIdCallback) {
+    pendingOgIdPkce = loadPendingOgIdPkce();
+    const ogCode = searchParamsInit.get('code');
+    const ogState = searchParamsInit.get('state');
+    const ogErrCode = searchParamsInit.get('error_code') || searchParamsInit.get('error');
+    const hasValidPkceReturn = Boolean(
+      pendingOgIdPkce && ogCode && ogState && constantTimeEqual(pendingOgIdPkce.state, ogState)
+    );
+    const hasPendingError = Boolean(pendingOgIdPkce && ogErrCode);
+    if (!hasValidPkceReturn && !hasPendingError) {
+      if (pendingOgIdPkce) {
+        authCallbackError = { target: 'admin', message: 'Sign-in verification failed. Please try signing in again.' };
+      }
+      window.__FAITH_AUTH_CALLBACK__ = null;
+      clearPendingOgIdPkce();
+      try { sessionStorage.removeItem('faith_auth_target'); } catch { /* ignore */ }
+      try { history.replaceState(null, '', '/#' + target); } catch { location.hash = '#' + target; }
+      if (typeof window.FAITH_NAVIGATE === 'function') window.FAITH_NAVIGATE(target);
+      ogIdSession = loadOgIdSession();
+      return;
+    }
+  }
 
   if (hasCallback) {
     authCallbackInFlight = true;
@@ -4492,8 +4806,12 @@ async function processAuthCallbackOnBoot() {
       const cleanHashQuery = hashFragment.includes('#') ? hashFragment.slice(hashFragment.indexOf('#') + 1) : hashFragment;
       const hashParams = new URLSearchParams(cleanHashQuery);
 
-      const errCode = hashParams.get('error_code') || searchParams.get('error_code') || hashParams.get('error') || searchParams.get('error');
-      const errDesc = hashParams.get('error_description') || searchParams.get('error_description') || '';
+      const errCode = isOgIdCallback
+        ? (searchParams.get('error_code') || searchParams.get('error'))
+        : (hashParams.get('error_code') || searchParams.get('error_code') || hashParams.get('error') || searchParams.get('error'));
+      const errDesc = isOgIdCallback
+        ? (searchParams.get('error_description') || '')
+        : (hashParams.get('error_description') || searchParams.get('error_description') || '');
 
       if (errCode) {
         authCallbackError = {
@@ -4501,13 +4819,15 @@ async function processAuthCallbackOnBoot() {
           message: humanAuthError(errCode + ' ' + errDesc)
         };
       } else if (isOgIdCallback) {
-        const at = hashParams.get('access_token');
-        const rt = hashParams.get('refresh_token') || '';
-        const exp = Number(hashParams.get('expires_in') || 3600);
-        if (at) {
-          const user = await fetchOgIdUser(at);
+        const ogCode = searchParams.get('code');
+        const verifier = pendingOgIdPkce?.verifier || '';
+        clearPendingOgIdPkce();
+        const pkceRes = await exchangeOgIdPkceCode(ogCode, verifier);
+        if (pkceRes.ok && pkceRes.access_token) {
+          const user = pkceRes.user?.email ? pkceRes.user : await fetchOgIdUser(pkceRes.access_token);
           if (user && user.email) {
-            const exchanged = await exchangeOgIdToken(at);
+            activeOgIdLogoutToken = pkceRes.access_token;
+            const exchanged = await exchangeOgIdToken(pkceRes.access_token);
             if (exchanged.ok && exchanged.session) {
               session = exchanged.session;
               saveOgIdSession(null);
@@ -4522,15 +4842,16 @@ async function processAuthCallbackOnBoot() {
               authCallbackError = { target: 'admin', message: exchanged.error || 'Your Oilgate ID sign-in expired. Please sign in again.' };
             } else {
               saveOgIdSession({
-                access_token: at,
-                refresh_token: rt,
-                expires_at: Math.floor(Date.now() / 1000) + exp,
+                access_token: pkceRes.access_token,
+                expires_at: pkceRes.expires_at || (Math.floor(Date.now() / 1000) + Number(pkceRes.expires_in || 3600)),
                 user
               });
             }
           } else {
             authCallbackError = { target: 'admin', message: 'Could not verify OG-ID session. Try signing in again.' };
           }
+        } else {
+          authCallbackError = { target: 'admin', message: pkceRes.error || 'Could not verify OG-ID session. Try signing in again.' };
         }
       } else if (searchParams.get('code')) {
         const { data, error } = await client.auth.exchangeCodeForSession(searchParams.get('code'));
@@ -4553,9 +4874,9 @@ async function processAuthCallbackOnBoot() {
     } finally {
       authCallbackInFlight = false;
       window.__FAITH_AUTH_CALLBACK__ = null;
+      clearPendingOgIdPkce();
       try {
         sessionStorage.removeItem('faith_auth_target');
-        sessionStorage.removeItem('faith_ogid_oauth_pending');
       } catch { /* ignore */ }
       try { history.replaceState(null, '', '/#' + target); } catch { location.hash = '#' + target; }
       if (typeof window.FAITH_NAVIGATE === 'function') window.FAITH_NAVIGATE(target);
@@ -4669,10 +4990,17 @@ function refreshSiteAccountMenu() {
   if ($('#site-signout')) $('#site-signout').hidden = !signedIn;
 }
 async function signOutEverywhere() {
+  const ogToken = ogIdSession?.access_token || loadOgIdSession()?.access_token || activeOgIdLogoutToken || '';
+  if (ogToken) {
+    await revokeOgIdSession(ogToken);
+  }
   const client = sb || await ensureSupabaseClient();
   try { await client?.auth.signOut(); } catch { /* still clear local state below */ }
+  activeOgIdLogoutToken = null;
   session = null;
   saveOgIdSession(null);
+  clearPendingOgIdPkce();
+  try { sessionStorage.removeItem('faith_auth_target'); } catch { /* ignore */ }
   isAdminVerified = false;
   await refreshGlobalAuth();
 }

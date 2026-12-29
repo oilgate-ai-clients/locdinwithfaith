@@ -2,7 +2,10 @@ import type { Json } from "@/integrations/supabase/types";
 import type { Busy } from "./availability";
 import { phoenixDayKey } from "./availability";
 import { BLOCK_NAME } from "./bookings";
+import { BOOKING_STATUS_MIRROR_WARNING, type CheckoutSessionResult, resolveCheckoutInvokeResult } from "./checkout";
 import { db, type BookingRow, type ClientPhotoRow, type ProfileRow, type ReviewRow, type SiteImageRow } from "./db";
+
+export { BOOKING_STATUS_MIRROR_WARNING, type CheckoutSessionResult, resolveCheckoutInvokeResult };
 
 // Every read and write the app makes against Faith's studio database, in one place.
 
@@ -18,8 +21,25 @@ function check(res: { error: { message: string } | null }) {
 /** The schedule guard's own refusals are already in plain words; anything else gets a plain line. */
 export function plainError(error: unknown, fallback = "That could not be saved. Check your connection and try again."): string {
   const message = error instanceof Error ? error.message : "";
-  const known = ["Choose a future appointment time.", "Studio closed on this date.", "The full service must fit within studio hours at an available start time.", "This time is already confirmed. Choose another slot."];
-  return known.find((k) => message.includes(k)) ?? fallback;
+  const known = [
+    "Appointment time is required for booking requests.",
+    "Choose a future appointment time.",
+    "Studio closed on this date.",
+    "The full service must fit within studio hours at an available start time.",
+    "This time is already confirmed. Choose another slot.",
+    BOOKING_STATUS_MIRROR_WARNING,
+  ];
+  const exact = known.find((k) => message.includes(k));
+  if (exact) return exact;
+  const dynamic = [
+    /Appointments require at least \d+ hours? notice\./,
+    /Appointments can be booked up to \d+ days? ahead\./,
+  ];
+  for (const pattern of dynamic) {
+    const match = message.match(pattern);
+    if (match) return match[0];
+  }
+  return fallback;
 }
 
 /** Formats a phone string cleanly into E.164 for `tel:` / `sms:` dialing. */
@@ -65,8 +85,15 @@ export async function readSiteImages(): Promise<SiteImageRow[]> {
   return unwrap(await db().from("site_images").select("*").order("updated_at", { ascending: true }));
 }
 
-const BOOKING_CLIENT_COLUMNS =
+const BOOKING_CLIENT_COLUMNS_LEGACY =
   "id,client_name,client_email,client_phone,service_name,duration_minutes,estimated_total,appointment_time,appointment_label,deposit_amount,status,source,notes,proof_path,proof_uploaded_at,confirmed_by,confirmed_at,created_at,cal_booking_uid,user_id,email_updates_opt_in,sms_updates_opt_in,sms_consent_at,client_change_request,client_change_requested_at,hair_photo_paths,hair_photo_received_at,hair_photo_reminded_at";
+
+const BOOKING_CLIENT_COLUMNS = `${BOOKING_CLIENT_COLUMNS_LEGACY},payment_choice,amount_paid`;
+
+function isMissingColumnError(error: { code?: string; message?: string } | null | undefined, columnPattern: RegExp): boolean {
+  if (!error) return false;
+  return error.code === "PGRST204" || error.code === "42703" || columnPattern.test(error.message ?? "");
+}
 
 /** Generates a 64-character lowercase hex access token for guest booking ownership verification. */
 export function generateBookingAccessToken(): string {
@@ -90,6 +117,8 @@ export interface NewBooking {
   appointment_time: string;
   appointment_label: string;
   deposit_amount: number;
+  payment_choice?: "deposit" | "full";
+  amount_paid?: number;
   notes: string;
   email_updates_opt_in: boolean;
   sms_updates_opt_in: boolean;
@@ -99,20 +128,22 @@ export interface NewBooking {
 
 /** A booking request, saved awaiting Faith's confirmation and deposit, the same way her website saves one. */
 export async function createBooking(booking: NewBooking): Promise<void> {
-  const row = {
+  const row: Record<string, unknown> = {
     ...booking,
     status: "pending_deposit",
     source: "site_request",
     sms_consent_at: booking.sms_updates_opt_in ? new Date().toISOString() : null,
   };
-  check(await db().from("bookings").insert(row));
-}
-
-export interface CheckoutSessionResult {
-  mode: "stripe_redirect" | "pending_setup";
-  url?: string;
-  sessionId?: string;
-  message?: string;
+  let res = await db().from("bookings").insert(row as never);
+  if (
+    res.error &&
+    (row.payment_choice !== undefined || row.amount_paid !== undefined) &&
+    isMissingColumnError(res.error, /payment_choice|amount_paid/i)
+  ) {
+    const { payment_choice: _pc, amount_paid: _ap, ...withoutPaymentLedger } = row;
+    res = await db().from("bookings").insert(withoutPaymentLedger as never);
+  }
+  check(res);
 }
 
 /** Starts a real Stripe Checkout Session via Edge Function; degrades gracefully if live Stripe secret isn't set yet. */
@@ -124,20 +155,97 @@ export async function startBookingCheckout(input: {
 }): Promise<CheckoutSessionResult> {
   try {
     const { data, error } = await db().functions.invoke("create-booking-checkout", { body: input });
-    if (error) {
-      return { mode: "pending_setup", message: "Online card checkout is finalizing setup. Your request is saved with Faith." };
-    }
-    const res = data as Partial<CheckoutSessionResult> | null;
-    if (res?.url && typeof res.url === "string") {
-      return { mode: "stripe_redirect", url: res.url, sessionId: res.sessionId };
-    }
+    return await resolveCheckoutInvokeResult(data, error);
+  } catch {
+    return { mode: "error", message: "Unable to reach online card checkout right now. Your booking request is saved with Faith - no card was charged." };
+  }
+}
+
+export interface BookingPaymentStatus {
+  bookingId: string;
+  status: string;
+  paid: boolean;
+  paymentChoice: "deposit" | "full" | null;
+  amountPaidCents: number | null;
+  paidAt: string | null;
+  slotConflict: boolean;
+}
+
+/** Read-only server verification of booking payment status (authorized via signed-in JWT or guest bookingAccessToken). */
+export async function checkBookingPaymentStatus(input: {
+  bookingId: string;
+  bookingAccessToken?: string;
+}): Promise<BookingPaymentStatus | null> {
+  try {
+    const { data, error } = await db().functions.invoke("booking-payment-status", { body: input });
+    if (error || !data) return null;
+    const res = data as Partial<BookingPaymentStatus>;
+    if (typeof res.bookingId !== "string" || typeof res.status !== "string") return null;
     return {
-      mode: "pending_setup",
-      message: res?.message || "Online card checkout is not live yet. Your booking request is saved — no card was charged.",
+      bookingId: res.bookingId,
+      status: res.status,
+      paid: Boolean(res.paid),
+      paymentChoice: res.paymentChoice === "deposit" || res.paymentChoice === "full" ? res.paymentChoice : null,
+      amountPaidCents: typeof res.amountPaidCents === "number" ? res.amountPaidCents : null,
+      paidAt: typeof res.paidAt === "string" ? res.paidAt : null,
+      slotConflict: Boolean(res.slotConflict),
     };
   } catch {
-    return { mode: "pending_setup", message: "Online card checkout is not live yet. Your booking request is saved — no card was charged." };
+    return null;
   }
+}
+
+export interface SignedBookingUpload {
+  path: string;
+  token: string;
+  signedUrl: string;
+}
+
+/** Requests a short-lived signed upload URL for a booking photo or proof after verifying owner JWT or guest bookingAccessToken. */
+export async function requestBookingUploadUrl(input: {
+  bookingId: string;
+  bucket: "hair-photos" | "deposit-proofs";
+  fileExt: string;
+  bookingAccessToken?: string;
+}): Promise<SignedBookingUpload> {
+  const { data, error } = await db().functions.invoke("create-booking-upload-url", { body: input });
+  if (error || !data || typeof (data as Partial<SignedBookingUpload>).path !== "string" || typeof (data as Partial<SignedBookingUpload>).token !== "string") {
+    throw new Error(error?.message || "Upload authorization could not be verified.");
+  }
+  return data as SignedBookingUpload;
+}
+
+/** Uploads a booking photo or proof using a signed upload URL (for guest bookings) or direct storage upload (for signed-in owners). */
+export async function uploadBookingFile(input: {
+  bookingId: string;
+  bucket: "hair-photos" | "deposit-proofs";
+  body: ArrayBuffer;
+  contentType: string;
+  fileExt?: string;
+  bookingAccessToken?: string;
+}): Promise<string> {
+  const ext = (input.fileExt || (input.contentType.includes("png") ? "png" : input.contentType.includes("webp") ? "webp" : "jpg"))
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+
+  if (input.bookingAccessToken) {
+    const signed = await requestBookingUploadUrl({
+      bookingId: input.bookingId,
+      bucket: input.bucket,
+      fileExt: ext || "jpg",
+      bookingAccessToken: input.bookingAccessToken,
+    });
+    check(
+      await db()
+        .storage.from(input.bucket)
+        .uploadToSignedUrl(signed.path, signed.token, input.body, { contentType: input.contentType, upsert: false }),
+    );
+    return signed.path;
+  }
+
+  const storagePath = `${input.bookingId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext || "jpg"}`;
+  check(await db().storage.from(input.bucket).upload(storagePath, input.body, { contentType: input.contentType, upsert: false }));
+  return storagePath;
 }
 
 export interface NotificationResult {
@@ -164,7 +272,12 @@ export async function sendBookingNotification(input: {
 // ---- A signed-in client ------------------------------------------------------------------------------------------
 
 export async function readMyBookings(userId: string): Promise<BookingRow[]> {
-  return unwrap(await db().from("bookings").select(BOOKING_CLIENT_COLUMNS).eq("user_id", userId).order("created_at", { ascending: false }).limit(200));
+  const res = await db().from("bookings").select(BOOKING_CLIENT_COLUMNS).eq("user_id", userId).order("created_at", { ascending: false }).limit(200);
+  if (res.error && isMissingColumnError(res.error, /payment_choice|amount_paid/i)) {
+    const legacy = await db().from("bookings").select(BOOKING_CLIENT_COLUMNS_LEGACY).eq("user_id", userId).order("created_at", { ascending: false }).limit(200);
+    return unwrap(legacy as { data: BookingRow[] | null; error: { message: string } | null });
+  }
+  return unwrap(res as { data: BookingRow[] | null; error: { message: string } | null });
 }
 
 export async function readMyProfile(userId: string): Promise<ProfileRow | null> {
@@ -235,11 +348,28 @@ export async function readAdminEmailAllowed(email: string): Promise<boolean> {
 }
 
 export async function readAllBookings(): Promise<BookingRow[]> {
-  return unwrap(await db().from("bookings").select(BOOKING_CLIENT_COLUMNS).order("created_at", { ascending: false }).limit(1000));
+  const res = await db().from("bookings").select(BOOKING_CLIENT_COLUMNS).order("created_at", { ascending: false }).limit(1000);
+  if (res.error && isMissingColumnError(res.error, /payment_choice|amount_paid/i)) {
+    const legacy = await db().from("bookings").select(BOOKING_CLIENT_COLUMNS_LEGACY).order("created_at", { ascending: false }).limit(1000);
+    return unwrap(legacy as { data: BookingRow[] | null; error: { message: string } | null });
+  }
+  return unwrap(res as { data: BookingRow[] | null; error: { message: string } | null });
 }
 
-export async function updateBooking(id: string, patch: Partial<Pick<BookingRow, "status" | "confirmed_by" | "confirmed_at" | "appointment_time" | "appointment_label" | "notes">>): Promise<void> {
-  check(await db().from("bookings").update(patch).eq("id", id));
+export async function updateBooking(
+  id: string,
+  patch: Partial<Pick<BookingRow, "status" | "confirmed_by" | "confirmed_at" | "appointment_time" | "appointment_label" | "notes" | "payment_choice" | "amount_paid">>,
+): Promise<void> {
+  let res = await db().from("bookings").update(patch).eq("id", id);
+  if (
+    res.error &&
+    (patch.payment_choice !== undefined || patch.amount_paid !== undefined) &&
+    isMissingColumnError(res.error, /payment_choice|amount_paid/i)
+  ) {
+    const { payment_choice: _pc, amount_paid: _ap, ...legacyPatch } = patch;
+    res = await db().from("bookings").update(legacyPatch).eq("id", id);
+  }
+  check(res);
 }
 
 export async function deleteBooking(id: string): Promise<void> {

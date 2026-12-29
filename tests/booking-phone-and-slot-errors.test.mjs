@@ -300,6 +300,8 @@ test('Test 1: rejects invalid phone "abc", keeps #deposit-proof-step hidden, sho
         activeId: document.activeElement?.id || '',
         phoneValid: document.querySelector('#book-phone').validity.valid,
         inputMode: document.querySelector('#book-phone').getAttribute('inputmode'),
+        ariaInvalid: document.querySelector('#book-phone').getAttribute('aria-invalid'),
+        ariaDescribedBy: document.querySelector('#book-phone').getAttribute('aria-describedby'),
       })`);
 
       assert.equal(invalidResult.depositHidden, true, `${viewport.name}: #deposit-proof-step must stay hidden`);
@@ -307,6 +309,21 @@ test('Test 1: rejects invalid phone "abc", keeps #deposit-proof-step hidden, sho
       assert.equal(invalidResult.inputMode, 'tel', `${viewport.name}: #book-phone must have inputmode="tel"`);
       assert.ok(invalidResult.statusText.length > 0, `${viewport.name}: #book-request-status must show an error`);
       assert.equal(invalidResult.activeId, 'book-phone', `${viewport.name}: focus must move to #book-phone`);
+      assert.equal(invalidResult.ariaInvalid, 'true', `${viewport.name}: invalid #book-phone must set aria-invalid="true"`);
+      assert.equal(invalidResult.ariaDescribedBy, 'book-request-status', `${viewport.name}: invalid #book-phone must set aria-describedby="book-request-status"`);
+
+      // Editing #book-phone clears aria-invalid and aria-describedby
+      const clearedAfterInput = await page.evaluate(`(() => {
+        const el = document.querySelector('#book-phone');
+        el.value = '12345';
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        return {
+          ariaInvalid: el.getAttribute('aria-invalid'),
+          ariaDescribedBy: el.getAttribute('aria-describedby'),
+        };
+      })()`);
+      assert.equal(clearedAfterInput.ariaInvalid, null, `${viewport.name}: editing #book-phone must clear aria-invalid`);
+      assert.equal(clearedAfterInput.ariaDescribedBy, null, `${viewport.name}: editing #book-phone must clear aria-describedby`);
 
       // Also verify JS submit guard when native validation is bypassed
       await page.evaluate(`(() => {
@@ -320,10 +337,14 @@ test('Test 1: rejects invalid phone "abc", keeps #deposit-proof-step hidden, sho
         depositHidden: document.querySelector('#deposit-proof-step').hidden,
         statusText: document.querySelector('#book-request-status').textContent.trim(),
         activeId: document.activeElement?.id || '',
+        ariaInvalid: document.querySelector('#book-phone').getAttribute('aria-invalid'),
+        ariaDescribedBy: document.querySelector('#book-phone').getAttribute('aria-describedby'),
       })`);
       assert.equal(shortPhoneResult.depositHidden, true, `${viewport.name}: short phone must not advance`);
       assert.ok(shortPhoneResult.statusText.length > 0, `${viewport.name}: short phone must show status error`);
       assert.equal(shortPhoneResult.activeId, 'book-phone', `${viewport.name}: short phone must focus #book-phone`);
+      assert.equal(shortPhoneResult.ariaInvalid, 'true', `${viewport.name}: short phone must set aria-invalid="true"`);
+      assert.equal(shortPhoneResult.ariaDescribedBy, 'book-request-status', `${viewport.name}: short phone must set aria-describedby="book-request-status"`);
 
       // Verify valid 10-digit and 11-digit US formats pass validity and advance to review step
       for (const validPhone of ['(555) 010-1234', '+1 555-010-1234', '5550101234']) {
@@ -347,47 +368,82 @@ test('Test 1: rejects invalid phone "abc", keeps #deposit-proof-step hidden, sho
   }
 });
 
-test('Test 2: aborting booking_busy_intervals clears loading message and renders a working retry button', async () => {
-  let shouldAbort = true;
-  let rpcCount = 0;
+test('Test 2: aborting booking_busy_intervals clears loading message, renders a working retry button, and preserves focus on retry', async () => {
+  for (const viewport of [
+    { name: 'phone-393', width: 393, height: 852 },
+    { name: 'desktop-1440', width: 1440, height: 900 },
+  ]) {
+    let shouldAbort = true;
+    let rpcCount = 0;
 
-  const { page, dispose } = await openPage(chromeObj, {
-    width: 390,
-    height: 844,
-    busyHandler() {
-      rpcCount += 1;
-      if (shouldAbort) return { action: 'abort' };
-      return { action: 'ok', body: '[]' };
-    },
-  });
+    const { page, dispose } = await openPage(chromeObj, {
+      ...viewport,
+      busyHandler() {
+        rpcCount += 1;
+        if (shouldAbort) return { action: 'abort' };
+        return { action: 'ok', body: '[]' };
+      },
+    });
 
-  try {
-    await page.send('Page.navigate', { url: `${serverObj.baseUrl}/#book` });
-    await page.waitFor(`document.querySelector('#booking-availability-status')?.textContent?.includes('could not load')`);
+    try {
+      await page.send('Page.navigate', { url: `${serverObj.baseUrl}/#book` });
+      await page.waitFor(`document.querySelector('#booking-availability-status')?.textContent?.includes('could not load')`);
 
-    const errorState = await page.evaluate(`({
-      slotsText: document.querySelector('#booking-time-slots').textContent,
-      hasRetryBtn: Boolean(document.querySelector('#booking-time-slots button')),
-      overflowX: document.documentElement.scrollWidth > window.innerWidth,
-    })`);
+      const errorState = await page.evaluate(`({
+        slotsText: document.querySelector('#booking-time-slots').textContent,
+        hasRetryBtn: Boolean(document.querySelector('#booking-time-slots [data-retry-availability]')),
+        overflowX: document.documentElement.scrollWidth > window.innerWidth,
+      })`);
 
-    assert.equal(
-      errorState.slotsText.includes('Loading open start times…'),
-      false,
-      '#booking-time-slots must not remain stuck on "Loading open start times…"'
-    );
-    assert.equal(errorState.hasRetryBtn, true, '#booking-time-slots must render a retry button');
-    assert.equal(errorState.overflowX, false, '390px viewport must have no horizontal overflow');
+      assert.equal(
+        errorState.slotsText.includes('Loading open start times…'),
+        false,
+        `${viewport.name}: #booking-time-slots must not remain stuck on "Loading open start times…"`
+      );
+      assert.equal(errorState.hasRetryBtn, true, `${viewport.name}: #booking-time-slots must render a retry button`);
+      assert.equal(errorState.overflowX, false, `${viewport.name}: viewport must have no horizontal overflow`);
 
-    // Now allow the RPC to succeed and click the retry button inside #booking-time-slots
-    shouldAbort = false;
-    const beforeCount = rpcCount;
-    await page.evaluate(`document.querySelector('#booking-time-slots button').click()`);
-    await page.waitFor(`document.querySelectorAll('#booking-calendar button[data-book-day]:not(:disabled)').length > 0`);
+      // Press Enter on retry while RPC still fails — focus must return to [data-retry-availability], not document.body
+      const failedRetryCount = rpcCount;
+      await page.evaluate(`document.querySelector('#booking-time-slots [data-retry-availability]').focus()`);
+      await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+      await page.send('Input.dispatchKeyEvent', { type: 'char', text: '\r' });
+      await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+      await page.waitFor(`Boolean(document.querySelector('#booking-time-slots [data-retry-availability]'))`);
+      await new Promise((r) => setTimeout(r, 150));
 
-    assert.ok(rpcCount > beforeCount, 'Retry button must re-trigger booking_busy_intervals RPC');
-  } finally {
-    await dispose();
+      assert.ok(rpcCount > failedRetryCount, `${viewport.name}: Enter on retry button must re-trigger booking_busy_intervals RPC`);
+      const retryFailFocus = await page.evaluate(`({
+        isBody: document.activeElement === document.body,
+        isRetry: Boolean(document.activeElement?.matches?.('#booking-time-slots [data-retry-availability]')),
+      })`);
+      assert.equal(retryFailFocus.isBody, false, `${viewport.name}: focus must not drop to document.body after failed retry`);
+      assert.equal(retryFailFocus.isRetry, true, `${viewport.name}: focus must return to [data-retry-availability] after failed retry`);
+
+      // Now allow the RPC to succeed and press Enter on the retry button — focus must move to a logical fallback, never document.body
+      shouldAbort = false;
+      const beforeCount = rpcCount;
+      await page.evaluate(`document.querySelector('#booking-time-slots [data-retry-availability]').focus()`);
+      await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+      await page.send('Input.dispatchKeyEvent', { type: 'char', text: '\r' });
+      await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+      await page.waitFor(`document.querySelectorAll('#booking-calendar button[data-book-day]:not(:disabled)').length > 0`);
+
+      assert.ok(rpcCount > beforeCount, `${viewport.name}: Retry button must re-trigger booking_busy_intervals RPC`);
+      const retrySuccessFocus = await page.evaluate(`({
+        isBody: document.activeElement === document.body,
+        hasDay: Boolean(document.activeElement?.dataset?.bookDay),
+        hasMonth: Boolean(document.activeElement?.dataset?.month),
+        isRefresh: document.activeElement?.id === 'retry-availability',
+      })`);
+      assert.equal(retrySuccessFocus.isBody, false, `${viewport.name}: focus must not drop to document.body after retry succeeds`);
+      assert.ok(
+        retrySuccessFocus.hasDay || retrySuccessFocus.hasMonth || retrySuccessFocus.isRefresh,
+        `${viewport.name}: focus must move to an enabled day, month button, or #retry-availability after retry succeeds`
+      );
+    } finally {
+      await dispose();
+    }
   }
 });
 

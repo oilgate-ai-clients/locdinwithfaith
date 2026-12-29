@@ -1,20 +1,17 @@
 // Testable handler for send-booking-notification Edge Function.
 // - Accepts `{ bookingId, type, turnstileToken, bookingAccessToken }` (never trusts client recipient email/phone/opt-ins or dollar amounts)
 // - `booking_received` enforces booking ownership (owner JWT, guest bookingAccessToken, or studio admin), fail-closed Turnstile for guests, per-IP rate limits, and atomic single claim
+//   Production setup: configure `TURNSTILE_SECRET_KEY` in Supabase Edge Function secrets and
+//   `EXPO_PUBLIC_TURNSTILE_SITE_KEY` in production client builds so Turnstile verification is enforced.
 // - All other types require a verified `is_studio_admin()` JWT
 // - Derives displayed pricing from SERVER_MENU + site_settings for `booking_received`, and uses saved booking amounts for studio-sent emails
 // - Restricts SMS to valid US/Canada NANP (+1) numbers unless sms_notifications_live is explicitly set to "false"
 
 import { authorizeBookingCaller, extractBearerToken, isMissingTokenColumnError, sha256Hex } from "../_shared/booking-auth.ts";
 import { deriveNotificationQuote, deriveSavedBookingQuote, normalizeNanpPhone } from "../_shared/notification-guard.ts";
+import { handleCorsPreflight, jsonResponse } from "../_shared/security-headers.ts";
 import { buildEffectiveServerMenu, SERVER_MENU } from "../_shared/server-menu.ts";
 import { completedVisit } from "../_shared/visit-status.ts";
-
-export const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ALLOWED_TYPES = new Set(["booking_received", "booking_confirmed", "paid_in_full", "tip_and_review", "reschedule"]);
@@ -39,13 +36,6 @@ export interface NotificationDeps {
 function defaultGetEnv(key: string): string {
   const denoEnv = (globalThis as { Deno?: { env?: { get(k: string): string | undefined } } }).Deno?.env;
   return denoEnv?.get(key) ?? "";
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
-  });
 }
 
 export function escapeHtml(text: string): string {
@@ -93,11 +83,11 @@ export function extractClientIp(req: Request): string {
   if (cfIp) return cfIp;
   const xff = req.headers.get("x-forwarded-for");
   if (xff) {
-    const parts = xff
+    const hops = xff
       .split(",")
       .map((part) => part.trim())
-      .filter(Boolean);
-    const rightmost = parts[parts.length - 1];
+      .filter((part) => part.length > 0);
+    const rightmost = hops[hops.length - 1];
     if (rightmost) return rightmost;
   }
   const realIp = req.headers.get("x-real-ip")?.trim();
@@ -106,7 +96,9 @@ export function extractClientIp(req: Request): string {
 }
 
 export async function handleRequest(req: Request, deps: NotificationDeps): Promise<Response> {
-  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  const getEnv = deps.getEnv ?? defaultGetEnv;
+  if (req.method === "OPTIONS") return handleCorsPreflight(req, { getEnv });
+  const json = (body: unknown, status = 200) => jsonResponse(req, body, status, { getEnv });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
   let payload: { bookingId?: string; type?: string; turnstileToken?: string; bookingAccessToken?: string };
@@ -121,7 +113,6 @@ export async function handleRequest(req: Request, deps: NotificationDeps): Promi
   if (!UUID_RE.test(bookingId)) return json({ error: "Valid bookingId required" }, 400);
   if (!ALLOWED_TYPES.has(type)) return json({ error: "Unsupported notification type" }, 400);
 
-  const getEnv = deps.getEnv ?? defaultGetEnv;
   const fetchFn = deps.fetchFn ?? fetch;
   const nowMs = (deps.now ?? Date.now)();
 

@@ -103,6 +103,63 @@ test("An unpicked option offers no payment at all", () => {
   expect(checkoutRoutes(q)).toEqual({ deposit: false, full: false });
 });
 
+test("Server checkout guard rejects cancelled, completed, and no_show bookings even if legacy status is still pending_deposit", () => {
+  const bookingId = "00000000-0000-0000-0000-000000000001";
+  const baseBooking = {
+    id: bookingId,
+    service_name: "Retwist + Style",
+    deposit_amount: 20,
+    estimated_total: 70,
+    status: "pending_deposit",
+    notes: "",
+  };
+
+  for (const status of ["confirmed", "cancelled", "completed", "no_show"]) {
+    const v = evaluateCheckout({
+      booking: { ...baseBooking, status },
+      paymentChoice: "deposit",
+      gate: GATE_OPEN,
+      menu: SERVER_MENU,
+    });
+    expect(v.ok).toBe(false);
+    if (!v.ok) expect(v.reason).toBe("not_awaiting_payment");
+  }
+
+  for (const outcome of ["cancelled", "completed", "no_show"]) {
+    const outcomesJson = JSON.stringify({ [bookingId]: { outcome, at: "2026-12-28T00:00:00Z" } });
+    const v = evaluateCheckout({
+      booking: baseBooking,
+      paymentChoice: "deposit",
+      gate: GATE_OPEN,
+      menu: SERVER_MENU,
+      outcomesJson,
+    });
+    expect(v.ok).toBe(false);
+    if (!v.ok) expect(v.reason).toBe("not_awaiting_payment");
+
+    const viaSettings = evaluateCheckout({
+      booking: baseBooking,
+      paymentChoice: "full",
+      gate: GATE_OPEN,
+      menu: SERVER_MENU,
+      settings: { app_booking_outcomes_json: outcomesJson },
+    });
+    expect(viaSettings.ok).toBe(false);
+    if (!viaSettings.ok) expect(viaSettings.reason).toBe("not_awaiting_payment");
+  }
+
+  // An outcome for a different booking does not block this pending_deposit booking.
+  const otherOutcome = JSON.stringify({ "00000000-0000-0000-0000-000000000002": { outcome: "cancelled", at: "2026-12-28T00:00:00Z" } });
+  const allowed = evaluateCheckout({
+    booking: baseBooking,
+    paymentChoice: "deposit",
+    gate: GATE_OPEN,
+    menu: SERVER_MENU,
+    outcomesJson: otherOutcome,
+  });
+  expect(allowed).toEqual({ ok: true, choice: "deposit", amountDollars: 20 });
+});
+
 function withServicesJson(settings: Record<string, string>, input: { serviceKey: string; choiceKey?: string; addOnKeys?: string[]; location?: "studio" | "mobile"; tier?: TravelTier }) {
   const clientServices = liveServices(buildMenu(parseSavedServices(settings.services_json), settings));
   const effectiveMenu = buildEffectiveServerMenu(SERVER_MENU, settings);
@@ -324,4 +381,79 @@ test("services_json: malformed or missing JSON falls back cleanly to SERVER_MENU
   expect(partial.deposit).toEqual({ ok: true, choice: "deposit", amountDollars: 26 });
   expect(partial.full).toEqual({ ok: true, choice: "full", amountDollars: 80 });
   expect(partial.notification.amountLine).toBe("Deposit: $26 toward $80 estimated total");
+});
+
+test("services_json: decimal prices with add-ons pass both full and deposit checkout without IEEE-754 float drift", () => {
+  const cases = [
+    { price: "$1.12", deposit: 10, addOnKeys: ["wash"], expectedTotal: 16.12 },
+    { price: "$19.99", deposit: 15, addOnKeys: ["wash"], expectedTotal: 34.99 },
+    { price: "$29.99", deposit: 15, addOnKeys: ["wash"], expectedTotal: 44.99 },
+    { price: "$39.99", deposit: 20, addOnKeys: ["wash"], expectedTotal: 54.99 },
+    { price: "$49.99", deposit: 20, addOnKeys: ["wash"], expectedTotal: 64.99 },
+    { price: "$49.99", deposit: 20.5, addOnKeys: ["wash", "detox", "attachment"], expectedTotal: 94.99 },
+  ];
+
+  for (const c of cases) {
+    const settings = {
+      services_json: JSON.stringify([{ key: "retwist", price: c.price, deposit: c.deposit }]),
+    };
+    const v = withServicesJson(settings, { serviceKey: "retwist", addOnKeys: c.addOnKeys });
+    expect([c.price, v.routes]).toEqual([c.price, { deposit: true, full: true }]);
+    expect([c.price, v.full]).toEqual([c.price, { ok: true, choice: "full", amountDollars: c.expectedTotal }]);
+    expect([c.price, v.deposit]).toEqual([c.price, { ok: true, choice: "deposit", amountDollars: c.deposit }]);
+  }
+});
+
+test("services_json: 1-cent differences and non-finite claims still fail checkout validation", () => {
+  const settings = {
+    services_json: JSON.stringify([{ key: "retwist", price: "$49.99", deposit: 20.25 }]),
+  };
+  const effectiveMenu = buildEffectiveServerMenu(SERVER_MENU, settings);
+  const validBooking = {
+    service_name: "Retwist + Style with Wash",
+    deposit_amount: 20.25,
+    estimated_total: 64.99,
+    status: "pending_deposit",
+    notes: "",
+  };
+
+  // Sanity check: exact cent-matched claim passes both full and deposit.
+  expect(evaluateCheckout({ booking: validBooking, paymentChoice: "full", gate: GATE_OPEN, menu: effectiveMenu, settings })).toEqual({
+    ok: true,
+    choice: "full",
+    amountDollars: 64.99,
+  });
+  expect(evaluateCheckout({ booking: validBooking, paymentChoice: "deposit", gate: GATE_OPEN, menu: effectiveMenu, settings })).toEqual({
+    ok: true,
+    choice: "deposit",
+    amountDollars: 20.25,
+  });
+
+  // 1-cent total difference (under or over) fails both full and deposit checkout.
+  for (const tamperedTotal of [64.98, 65.0, "64.98", "65.00", NaN, Infinity, "not-a-number", undefined]) {
+    for (const paymentChoice of ["full", "deposit"] as const) {
+      const verdict = evaluateCheckout({
+        booking: { ...validBooking, estimated_total: tamperedTotal as number | string | null },
+        paymentChoice,
+        gate: GATE_OPEN,
+        menu: effectiveMenu,
+        settings,
+      });
+      expect(verdict.ok).toBe(false);
+      if (!verdict.ok) expect(verdict.reason).toBe("claimed_total_mismatch");
+    }
+  }
+
+  // 1-cent deposit difference (under or over) and non-finite deposits fail deposit checkout.
+  for (const tamperedDeposit of [20.24, 20.26, "20.24", "20.26", NaN, Infinity, "bad", undefined]) {
+    const verdict = evaluateCheckout({
+      booking: { ...validBooking, deposit_amount: tamperedDeposit as number | string | null },
+      paymentChoice: "deposit",
+      gate: GATE_OPEN,
+      menu: effectiveMenu,
+      settings,
+    });
+    expect(verdict.ok).toBe(false);
+    if (!verdict.ok) expect(verdict.reason).toBe("deposit_mismatch");
+  }
 });
