@@ -1,4 +1,4 @@
--- Undo migration for 20261229164500_sliding_window_rate_limits.sql.
+-- Undo migration for 20261229165000_sliding_window_rate_limits.sql.
 -- Restores the exact public.consume_notification_rate_limit definition from
 -- 20261227190200_harden_booking_notifications.sql and drops the shared sliding-window table/RPC.
 -- NOTE: Apply to production only after explicit studio owner approval.

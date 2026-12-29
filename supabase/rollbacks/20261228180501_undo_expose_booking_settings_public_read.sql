@@ -1,4 +1,4 @@
--- Rollback for 20261228180000_expose_booking_settings_public_read.sql (idempotent)
+-- Rollback for 20261228180500_expose_booking_settings_public_read.sql (idempotent)
 -- Restores site_settings_public_read to the exact 42-key policy from
 -- 20261227190600_harden_site_settings_rls.sql (excluding booking_settings_json).
 

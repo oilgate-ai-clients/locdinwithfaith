@@ -22,13 +22,24 @@ function check(res: { error: { message: string } | null }) {
 export function plainError(error: unknown, fallback = "That could not be saved. Check your connection and try again."): string {
   const message = error instanceof Error ? error.message : "";
   const known = [
+    "Appointment time is required for booking requests.",
     "Choose a future appointment time.",
     "Studio closed on this date.",
     "The full service must fit within studio hours at an available start time.",
     "This time is already confirmed. Choose another slot.",
     BOOKING_STATUS_MIRROR_WARNING,
   ];
-  return known.find((k) => message.includes(k)) ?? fallback;
+  const exact = known.find((k) => message.includes(k));
+  if (exact) return exact;
+  const dynamic = [
+    /Appointments require at least \d+ hours? notice\./,
+    /Appointments can be booked up to \d+ days? ahead\./,
+  ];
+  for (const pattern of dynamic) {
+    const match = message.match(pattern);
+    if (match) return match[0];
+  }
+  return fallback;
 }
 
 /** Formats a phone string cleanly into E.164 for `tel:` / `sms:` dialing. */

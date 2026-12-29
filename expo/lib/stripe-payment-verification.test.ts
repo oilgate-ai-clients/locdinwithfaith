@@ -744,8 +744,8 @@ test("Return screen states and guest sessionStorage token persistence never conf
 });
 
 test("Migration, rollback, Edge Function imports, and book.tsx wiring satisfy all guardrails", () => {
-  const migrationPath = resolve(REPO_ROOT, "supabase/migrations/20261228180000_add_booking_payment_columns.sql");
-  const rollbackPath = resolve(REPO_ROOT, "supabase/rollbacks/20261228180000_undo_add_booking_payment_columns.sql");
+  const migrationPath = resolve(REPO_ROOT, "supabase/migrations/20261228181000_add_booking_payment_columns.sql");
+  const rollbackPath = resolve(REPO_ROOT, "supabase/rollbacks/20261228181001_undo_add_booking_payment_columns.sql");
   expect(existsSync(migrationPath)).toBe(true);
   expect(existsSync(rollbackPath)).toBe(true);
 

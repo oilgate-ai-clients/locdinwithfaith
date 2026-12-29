@@ -10,8 +10,8 @@ function read(relPath) {
 }
 
 test('payment ledger migration uses 14-digit timestamp, check constraints, and matching rollback', () => {
-  const migPath = 'supabase/migrations/20261228180000_add_booking_payment_ledger.sql';
-  const rbPath = 'supabase/rollbacks/20261228180001_undo_add_booking_payment_ledger.sql';
+  const migPath = 'supabase/migrations/20261228181500_add_booking_payment_ledger.sql';
+  const rbPath = 'supabase/rollbacks/20261228181501_undo_add_booking_payment_ledger.sql';
 
   assert.ok(fs.existsSync(path.join(ROOT, migPath)), 'Migration file must exist');
   assert.ok(fs.existsSync(path.join(ROOT, rbPath)), 'Rollback file must exist');

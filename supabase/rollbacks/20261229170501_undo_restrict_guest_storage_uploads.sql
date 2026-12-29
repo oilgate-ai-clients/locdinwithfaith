@@ -1,4 +1,4 @@
--- Rollback for 20261229170000_restrict_guest_storage_uploads.sql
+-- Rollback for 20261229170500_restrict_guest_storage_uploads.sql
 -- Restores the exact prior public.can_upload_to_booking function (from
 -- supabase/migrations/20261229164500_enforce_fail_closed_guest_tokens.sql) and both
 -- storage.objects INSERT policies from supabase/migrations/20261227190500_harden_booking_ownership.sql.
