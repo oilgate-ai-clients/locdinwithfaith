@@ -26,7 +26,6 @@ import { symbolProps } from "@/lib/symbols";
 import { night, useThemeColors } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
-const NO_OUTLINE = Platform.OS === "web" ? ({ outlineStyle: "none", outlineWidth: 0 } as object) : undefined;
 const LOGO_GROUPS = ["All", "Signature & Flyer", "Editorial & Luxury", "Marks & Emblems", "Modern & Minimal"] as const;
 type LogoFilter = (typeof LOGO_GROUPS)[number];
 
@@ -114,13 +113,13 @@ export default function DecisionsScreen() {
           <View className="h-full rounded-full" style={{ width: `${progressPct}%`, backgroundColor: pending === 0 ? "#1F6E43" : colors.primary }} />
         </View>
         <View className="flex-row flex-wrap gap-stack pt-[2px]">
-          <Pressable onPress={() => router.replace("/admin/settings")} style={NO_OUTLINE} className="rounded-full border-hairline border-foreground/20 bg-background px-item py-[7px] active:opacity-70">
+          <Pressable accessibilityRole="button" onPress={() => router.replace("/admin/settings")} className="rounded-full border-hairline border-foreground/20 bg-background px-item py-[7px] active:opacity-70">
             <Text className="font-body-medium text-[12px] text-foreground">Ongoing Settings →</Text>
           </Pressable>
-          <Pressable onPress={() => router.replace("/admin/communications")} style={NO_OUTLINE} className="rounded-full border-hairline border-foreground/20 bg-background px-item py-[7px] active:opacity-70">
+          <Pressable accessibilityRole="button" onPress={() => router.replace("/admin/communications")} className="rounded-full border-hairline border-foreground/20 bg-background px-item py-[7px] active:opacity-70">
             <Text className="font-body-medium text-[12px] text-foreground">AI Voice &amp; Templates →</Text>
           </Pressable>
-          <Pressable onPress={() => router.replace("/admin/services")} style={NO_OUTLINE} className="rounded-full border-hairline border-foreground/20 bg-background px-item py-[7px] active:opacity-70">
+          <Pressable accessibilityRole="button" onPress={() => router.replace("/admin/services")} className="rounded-full border-hairline border-foreground/20 bg-background px-item py-[7px] active:opacity-70">
             <Text className="font-body-medium text-[12px] text-foreground">Prices &amp; Deposits →</Text>
           </Pressable>
         </View>
@@ -160,7 +159,7 @@ export default function DecisionsScreen() {
                 accessibilityRole="radio"
                 aria-checked={selected}
                 onPress={() => setDecisions((prev) => ({ ...prev, logo: { ...prev.logo, brandLogoKey: logo.id } }))}
-                style={[NO_OUTLINE, { width: Platform.OS === "web" ? ("calc(50% - 4px)" as unknown as number) : "48%", minWidth: 140, flexGrow: 1, borderWidth: selected ? 2 : 1, borderColor: selected ? colors.primary : `${colors.foreground}1A`, backgroundColor: selected ? `${colors.primary}0D` : colors.background }]}
+                style={{ width: Platform.OS === "web" ? ("calc(50% - 4px)" as unknown as number) : "48%", minWidth: 140, flexGrow: 1, borderWidth: selected ? 2 : 1, borderColor: selected ? colors.primary : `${colors.foreground}1A`, backgroundColor: selected ? `${colors.primary}0D` : colors.background }}
                 className="items-center justify-center gap-[6px] rounded-card p-item active:opacity-80"
               >
                 <LogoMark logoId={logo.id} height={36} />
@@ -216,7 +215,7 @@ export default function DecisionsScreen() {
                   />
                 </View>
                 <View className="flex-row flex-wrap items-center justify-between gap-stack pl-[23px]">
-                  <Pressable onPress={() => router.replace(task.route)} style={NO_OUTLINE} className="rounded-full border-hairline border-primary/35 px-item py-[5px] active:opacity-70">
+                  <Pressable accessibilityRole="button" onPress={() => router.replace(task.route)} className="rounded-full border-hairline border-primary/35 px-item py-[5px] active:opacity-70">
                     <Text className="font-body-semibold text-[12px] text-primary">{task.actionLabel} →</Text>
                   </Pressable>
                   {state.decidedAt ? <Text className="text-[11px] text-muted-foreground">Checked {new Date(state.decidedAt).toLocaleDateString()}</Text> : null}
@@ -226,12 +225,12 @@ export default function DecisionsScreen() {
                     <Field label="Optional handoff note" value={noteDrafts[task.key] ?? ""} onChangeText={(v) => setNoteDrafts((prev) => ({ ...prev, [task.key]: v }))} placeholder="Add a quick note or link pointer…" />
                   </View>
                   <Pressable
+                    accessibilityRole="button"
                     disabled={Boolean(savingKey)}
                     onPress={() => {
                       const next: AppDecisions = { ...decisions, handoff: { ...decisions.handoff, [task.key]: { ...state, note: (noteDrafts[task.key] ?? "").trim() } } };
                       void persist(task.key, next, {}, `Saved note for ${task.title}`);
                     }}
-                    style={NO_OUTLINE}
                     className="mb-[2px] min-h-[40px] items-center justify-center rounded-full bg-primary/12 px-item active:opacity-70"
                   >
                     <Text className="font-body-semibold text-[12px] text-primary">Save note</Text>

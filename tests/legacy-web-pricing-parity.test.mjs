@@ -276,8 +276,8 @@ test('Admin dashboard revenue prefers estimated_total and excludes unpaid pendin
 });
 
 test('timestamped RLS migration exposes booking_settings_json and paired rollback restores prior 42-key policy', () => {
-  const migPath = 'supabase/migrations/20261228180000_expose_booking_settings_public_read.sql';
-  const undoPath = 'supabase/rollbacks/20261228180001_undo_expose_booking_settings_public_read.sql';
+  const migPath = 'supabase/migrations/20261228180500_expose_booking_settings_public_read.sql';
+  const undoPath = 'supabase/rollbacks/20261228180501_undo_expose_booking_settings_public_read.sql';
   assert.ok(fs.existsSync(path.join(ROOT, migPath)), `Missing ${migPath}`);
   assert.ok(fs.existsSync(path.join(ROOT, undoPath)), `Missing ${undoPath}`);
 

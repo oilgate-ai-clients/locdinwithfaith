@@ -3,45 +3,18 @@
 // All admin AI message polishing is consolidated onto the single ZDR-hardened
 // Cloudflare Pages Function at POST /api/polish-message.
 
-const ALLOWED_CORS_ORIGINS = new Set<string>([
-  "https://locdinwithfaith.oilgateai.com",
-]);
-
-const BASE_CORS_HEADERS: Record<string, string> = {
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  Vary: "Origin",
-};
-
-function buildCorsHeaders(origin: string | null): Record<string, string> {
-  if (origin && ALLOWED_CORS_ORIGINS.has(origin)) {
-    return {
-      ...BASE_CORS_HEADERS,
-      "Access-Control-Allow-Origin": origin,
-    };
-  }
-  return { ...BASE_CORS_HEADERS };
-}
+import { handleCorsPreflight, jsonResponse } from "../_shared/security-headers.ts";
 
 Deno.serve((req: Request): Response => {
-  const origin = req.headers.get("Origin");
-  const corsHeaders = buildCorsHeaders(origin);
-
   if (req.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: corsHeaders });
+    return handleCorsPreflight(req);
   }
 
-  return new Response(
-    JSON.stringify({
-      error: "This endpoint has been retired. Use /api/polish-message instead.",
-    }),
+  return jsonResponse(
+    req,
     {
-      status: 410,
-      headers: {
-        ...corsHeaders,
-        "Content-Type": "application/json",
-        "Cache-Control": "no-store",
-      },
+      error: "This endpoint has been retired. Use /api/polish-message instead.",
     },
+    410,
   );
 });

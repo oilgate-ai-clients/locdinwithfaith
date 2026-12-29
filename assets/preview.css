@@ -1082,6 +1082,8 @@ section.blk + section.blk:not(.paper) { padding-top: 0; }
   justify-content: space-between;
   align-items: center;
   gap: 12px;
+  min-height: 44px;
+  padding-block: 6px;
 }
 .faq-item summary::-webkit-details-marker { display: none; }
 .faq-item summary:after { content: "+"; font-family: var(--sans); font-size: 20px; color: var(--pink-deep); font-weight: 700; }
@@ -1584,6 +1586,7 @@ button.gal-card-btn { width: 100%; text-align: left; cursor: pointer; padding: 0
 .lookbook-dlg-body { display: grid; gap: 14px; }
 .lookbook-dlg-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .lookbook-dlg-head h3 { font-family: var(--serif); font-size: 28px; margin: 0; color: var(--cream); line-height: 1.05; }
+#lookbook-close { min-width: 44px; min-height: 44px; flex: none; }
 .lookbook-dlg-img {
   width: 100%;
   max-height: 52dvh;
@@ -1727,10 +1730,18 @@ button.gal-card-btn { width: 100%; text-align: left; cursor: pointer; padding: 0
   background: var(--paper);
   border: 1px solid var(--dline);
   border-radius: var(--r-sm);
-  padding: 10px 12px;
+  padding: 4px 12px;
   font-size: 13px;
 }
-.otp-fallback-box summary { cursor: pointer; font-weight: 600; color: var(--pink-deep); }
+.otp-fallback-box summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 0;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--pink-deep);
+}
 .admin-auth-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
 .admin-auth-tab {
   min-height: 38px;

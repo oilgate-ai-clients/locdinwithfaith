@@ -75,6 +75,7 @@ test('pinned and vendored browser & Edge Function dependencies are present and u
 
   for (const fnName of [
     'create-booking-checkout',
+    'create-booking-upload-url',
     'send-booking-notification',
   ]) {
     const fnSrc = read(`supabase/functions/${fnName}/index.ts`);
@@ -108,8 +109,24 @@ test('pinned and vendored browser & Edge Function dependencies are present and u
   );
 });
 
+const REQUIRED_SECURITY_HEADERS = [
+  ['referrers', 'referrer-policy', 'no-referrer'],
+  ['nosniff', 'x-content-type-options', 'nosniff'],
+  ['hsts', 'strict-transport-security', 'max-age=31536000; includeSubDomains'],
+  ['xfo', 'x-frame-options', 'DENY'],
+  ['permissions', 'permissions-policy', 'camera=(), microphone=(), geolocation=()'],
+];
+
+test('_headers and expo/public/_headers are byte-for-byte identical', () => {
+  assert.equal(
+    read('_headers'),
+    read('expo/public/_headers'),
+    '_headers and expo/public/_headers must remain byte-for-byte identical'
+  );
+});
+
 for (const headersPath of ['_headers', 'expo/public/_headers']) {
-  test(`${headersPath} uses Content-Security-Policy-Report-Only (not enforcing) on all routes`, () => {
+  test(`${headersPath} enforces Content-Security-Policy with frame-ancestors and all 6 security headers on all routes`, () => {
     const routes = parseHeadersFile(headersPath);
     for (const expectedRoute of ['/*', '/admin/*', '/sign-in']) {
       assert.ok(routes.has(expectedRoute), `${headersPath} must configure route ${expectedRoute}`);
@@ -118,13 +135,37 @@ for (const headersPath of ['_headers', 'expo/public/_headers']) {
       const reportOnly = headers.filter((h) => h.name.toLowerCase() === 'content-security-policy-report-only');
       assert.equal(
         enforcing.length,
-        0,
-        `${headersPath} route ${expectedRoute} must not send enforcing Content-Security-Policy`
+        1,
+        `${headersPath} route ${expectedRoute} must send enforcing Content-Security-Policy`
       );
       assert.equal(
         reportOnly.length,
-        1,
-        `${headersPath} route ${expectedRoute} must send Content-Security-Policy-Report-Only`
+        0,
+        `${headersPath} route ${expectedRoute} must not send Content-Security-Policy-Report-Only`
+      );
+
+      for (const [, headerName, expectedValue] of REQUIRED_SECURITY_HEADERS) {
+        const matches = headers.filter((h) => h.name.toLowerCase() === headerName);
+        assert.equal(
+          matches.length,
+          1,
+          `${headersPath} route ${expectedRoute} must explicitly send ${headerName}`
+        );
+        assert.equal(
+          matches[0].value,
+          expectedValue,
+          `${headersPath} route ${expectedRoute} ${headerName} must equal "${expectedValue}"`
+        );
+      }
+
+      const directives = parseCspDirectives(enforcing[0].value);
+      assert.ok(
+        directives.get('frame-ancestors')?.has("'none'"),
+        `${headersPath} route ${expectedRoute} CSP must include frame-ancestors 'none'`
+      );
+      assert.ok(
+        directives.get('object-src')?.has("'none'"),
+        `${headersPath} route ${expectedRoute} CSP must include object-src 'none'`
       );
     }
   });
@@ -133,7 +174,7 @@ for (const headersPath of ['_headers', 'expo/public/_headers']) {
     const routes = parseHeadersFile(headersPath);
     const rootCsp = routes
       .get('/*')
-      .find((h) => h.name.toLowerCase() === 'content-security-policy-report-only').value;
+      .find((h) => h.name.toLowerCase() === 'content-security-policy').value;
     const directives = parseCspDirectives(rootCsp);
 
     for (const origin of [
@@ -203,7 +244,7 @@ for (const headersPath of ['_headers', 'expo/public/_headers']) {
     for (const route of ['/admin/*', '/sign-in']) {
       const csp = routes
         .get(route)
-        .find((h) => h.name.toLowerCase() === 'content-security-policy-report-only').value;
+        .find((h) => h.name.toLowerCase() === 'content-security-policy').value;
       const d = parseCspDirectives(csp);
       assert.ok(
         d.get('script-src')?.has('https://challenges.cloudflare.com'),
@@ -225,7 +266,7 @@ test('root _headers script-src SHA-256 hashes match all inline scripts in index.
   const routes = parseHeadersFile('_headers');
   const rootCsp = routes
     .get('/*')
-    .find((h) => h.name.toLowerCase() === 'content-security-policy-report-only').value;
+    .find((h) => h.name.toLowerCase() === 'content-security-policy').value;
   const scriptSrc = parseCspDirectives(rootCsp).get('script-src');
   const html = read('index.html');
   const re = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;

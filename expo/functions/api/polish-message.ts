@@ -9,6 +9,9 @@ interface Env {
   SUPABASE_URL?: string;
   SUPABASE_ANON_KEY?: string;
   AI_MODEL?: string;
+  ALLOWED_ORIGINS?: string;
+  ALLOW_LOCALHOST_CORS?: string;
+  SITE_URL?: string;
 }
 
 const DEFAULT_SUPABASE_URL = "https://ibialnlmhcdinleajkud.supabase.co";
@@ -26,10 +29,6 @@ export const ALLOWED_AI_MODELS = new Set<string>([
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
 ]);
 
-export const ALLOWED_CORS_ORIGINS = new Set<string>([
-  "https://locdinwithfaith.oilgateai.com",
-]);
-
 const VOICE_GUIDE: Record<string, string> = {
   bubbly_warm: "Bubbly, warm, celebratory, fun, and welcoming like a favorite neighborhood loc stylist.",
   luxury_chic: "Refined, calm, elevated, editorial salon luxury — warm without being overly casual.",
@@ -43,29 +42,107 @@ const EMOJI_GUIDE: Record<string, string> = {
   fun: "Use 3 to 4 fun, celebratory emojis naturally placed.",
 };
 
-const BASE_CORS_HEADERS: Record<string, string> = {
-  "Access-Control-Allow-Headers": "authorization, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  Vary: "Origin",
+const DEFAULT_ALLOWED_ORIGINS: readonly string[] = [
+  "https://locdinwithfaith.oilgateai.com",
+  "https://locdinwithfaith.com",
+  "https://www.locdinwithfaith.com",
+  "https://oilgate-ai-clients.github.io",
+];
+
+const SECURITY_HEADERS: Readonly<Record<string, string>> = {
+  "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+  "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+  "Cache-Control": "no-store",
 };
 
-function buildCorsHeaders(origin: string | null): Record<string, string> {
-  if (origin && ALLOWED_CORS_ORIGINS.has(origin)) {
-    return {
-      ...BASE_CORS_HEADERS,
-      "Access-Control-Allow-Origin": origin,
-    };
+const CORS_ALLOW_HEADERS = "authorization, content-type";
+const CORS_ALLOW_METHODS = "POST, OPTIONS";
+
+function normalizeOrigin(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === "*" || trimmed.toLowerCase() === "null") return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    if (!parsed.hostname) return null;
+    return parsed.origin.toLowerCase();
+  } catch {
+    return null;
   }
-  return { ...BASE_CORS_HEADERS };
 }
 
-function json(body: unknown, status = 200, origin: string | null = null): Response {
+function isLocalhostOrigin(normalizedOrigin: string): boolean {
+  try {
+    const parsed = new URL(normalizedOrigin);
+    return (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isTruthyFlag(value?: string): boolean {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  return normalized === "true" || normalized === "1";
+}
+
+function matchAllowedOrigin(originHeader: string | null, env?: Partial<Env>): string | null {
+  if (!originHeader) return null;
+  const normalized = normalizeOrigin(originHeader);
+  if (!normalized) return null;
+
+  const allowed = new Set<string>();
+  const configured = String(env?.ALLOWED_ORIGINS ?? "").trim();
+  if (configured) {
+    for (const part of configured.split(",")) {
+      const candidate = normalizeOrigin(part);
+      if (candidate) allowed.add(candidate);
+    }
+  } else {
+    for (const origin of DEFAULT_ALLOWED_ORIGINS) {
+      const candidate = normalizeOrigin(origin);
+      if (candidate) allowed.add(candidate);
+    }
+    const siteUrl = String(env?.SITE_URL ?? "").trim();
+    if (siteUrl) {
+      const candidate = normalizeOrigin(siteUrl);
+      if (candidate) allowed.add(candidate);
+    }
+  }
+
+  if (allowed.has(normalized)) return normalized;
+  if (isTruthyFlag(env?.ALLOW_LOCALHOST_CORS) && isLocalhostOrigin(normalized)) {
+    return normalized;
+  }
+  return null;
+}
+
+function buildResponseHeaders(request?: Request, env?: Partial<Env>): Record<string, string> {
+  const matchedOrigin = matchAllowedOrigin(request?.headers.get("Origin") ?? null, env);
+  const headers: Record<string, string> = {
+    ...SECURITY_HEADERS,
+    Vary: "Origin",
+    "Access-Control-Allow-Headers": CORS_ALLOW_HEADERS,
+    "Access-Control-Allow-Methods": CORS_ALLOW_METHODS,
+  };
+  if (matchedOrigin) {
+    headers["Access-Control-Allow-Origin"] = matchedOrigin;
+  }
+  return headers;
+}
+
+function json(request: Request, env: Partial<Env>, body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
-      ...buildCorsHeaders(origin),
+      ...buildResponseHeaders(request, env),
       "Content-Type": "application/json",
-      "Cache-Control": "no-store",
     },
   });
 }
@@ -218,27 +295,43 @@ export function sanitizePolishedOutput(raw: string, requiredTokens: string[]): s
   return polished;
 }
 
-export async function onRequestOptions(context?: { request?: Request; env?: Env }): Promise<Response> {
-  const origin = context?.request?.headers.get("Origin") ?? null;
-  return new Response(null, { status: 204, headers: buildCorsHeaders(origin) });
+export async function onRequestOptions(context?: { request?: Request; env?: Partial<Env> }): Promise<Response> {
+  const request = context?.request;
+  const env = context?.env;
+  const originHeader = request?.headers.get("Origin") ?? null;
+  const matchedOrigin = matchAllowedOrigin(originHeader, env);
+
+  if (originHeader !== null && originHeader.trim() !== "" && !matchedOrigin) {
+    return new Response(JSON.stringify({ error: "Origin not allowed" }), {
+      status: 403,
+      headers: {
+        ...SECURITY_HEADERS,
+        Vary: "Origin",
+        "Content-Type": "application/json",
+      },
+    });
+  }
+
+  return new Response(null, { status: 204, headers: buildResponseHeaders(request, env) });
 }
 
 export async function onRequestPost(context: { request: Request; env: Env }): Promise<Response> {
   const { request, env } = context;
-  const origin = request.headers.get("Origin");
-
-  if (origin && !ALLOWED_CORS_ORIGINS.has(origin)) {
-    return json({ error: "Origin not allowed" }, 403, null);
-  }
+  const respond = (body: unknown, status = 200) => json(request, env, body, status);
 
   const authHeader = request.headers.get("Authorization") ?? "";
   if (!authHeader.startsWith("Bearer ")) {
-    return json({ error: "Authentication required" }, 401, origin);
+    return respond({ error: "Authentication required" }, 401);
+  }
+
+  const originHeader = request.headers.get("Origin");
+  if (originHeader !== null && originHeader.trim() !== "" && !matchAllowedOrigin(originHeader, env)) {
+    return respond({ error: "Origin not allowed" }, 403);
   }
 
   const supabaseUrl = validateSupabaseUrl(env.SUPABASE_URL);
   if (!supabaseUrl) {
-    return json({ error: "Supabase endpoint configuration is not allowed" }, 500, origin);
+    return respond({ error: "Supabase endpoint configuration is not allowed" }, 500);
   }
   const supabaseKey = env.SUPABASE_ANON_KEY || DEFAULT_SUPABASE_ANON_KEY;
 
@@ -254,25 +347,25 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
       },
       body: "{}",
     });
-    if (rpcRes.status === 401) return json({ error: "Invalid or expired session" }, 401, origin);
-    if (!rpcRes.ok) return json({ error: "Admin verification failed" }, 403, origin);
+    if (rpcRes.status === 401) return respond({ error: "Invalid or expired session" }, 401);
+    if (!rpcRes.ok) return respond({ error: "Admin verification failed" }, 403);
     const val = await rpcRes.json();
     isAdmin = val === true;
   } catch {
-    return json({ error: "Could not verify studio admin session" }, 502, origin);
+    return respond({ error: "Could not verify studio admin session" }, 502);
   }
 
   if (!isAdmin) {
-    return json({ error: "Studio admin access required" }, 403, origin);
+    return respond({ error: "Studio admin access required" }, 403);
   }
 
   const model = validateAiModel(env.AI_MODEL);
   if (!model) {
-    return json({ error: "Configured AI model is not on the approved allowlist" }, 400, origin);
+    return respond({ error: "Configured AI model is not on the approved allowlist" }, 400);
   }
 
   if (!env.AI || typeof env.AI.run !== "function") {
-    return json({ error: "Workers AI binding (AI) is not configured on this Pages project" }, 503, origin);
+    return respond({ error: "Workers AI binding (AI) is not configured on this Pages project" }, 503);
   }
 
   let payload: {
@@ -291,12 +384,12 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
   try {
     payload = await request.json();
   } catch {
-    return json({ error: "Invalid JSON body" }, 400, origin);
+    return respond({ error: "Invalid JSON body" }, 400);
   }
 
   const rawDraft = String(payload.message ?? "").trim();
-  if (!rawDraft) return json({ error: "Message text is required" }, 400, origin);
-  if (rawDraft.length > 2000) return json({ error: "Message too long (max 2000 chars)" }, 400, origin);
+  if (!rawDraft) return respond({ error: "Message text is required" }, 400);
+  if (rawDraft.length > 2000) return respond({ error: "Message too long (max 2000 chars)" }, 400);
 
   const channel = payload.channel === "sms" ? "sms" : "email";
   const templateKey = String(payload.templateKey ?? "")
@@ -371,15 +464,15 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
 
     const rawPolished = String(result?.response ?? result?.result?.response ?? "").trim();
     if (!rawPolished) {
-      return json({ error: "AI polish returned an empty response" }, 502, origin);
+      return respond({ error: "AI polish returned an empty response" }, 502);
     }
 
     const polished = sanitizePolishedOutput(rawPolished, requiredTokens);
     if (!polished) {
-      return json({ error: "AI polish returned an unusable response" }, 502, origin);
+      return respond({ error: "AI polish returned an unusable response" }, 502);
     }
 
-    return json(
+    return respond(
       {
         polished,
         model,
@@ -387,9 +480,8 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
         preservedPlaceholders: requiredTokens.length,
       },
       200,
-      origin,
     );
   } catch {
-    return json({ error: "AI polish service temporarily unavailable" }, 502, origin);
+    return respond({ error: "AI polish service temporarily unavailable" }, 502);
   }
 }

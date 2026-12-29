@@ -146,7 +146,7 @@ test('polish-message restricts CORS origin and never returns wildcard *', async 
       headers: { Origin: 'https://evil.example.invalid' },
     }),
   });
-  assert.equal(blockedOpt.status, 204);
+  assert.equal(blockedOpt.status, 403);
   assert.equal(blockedOpt.headers.get('Access-Control-Allow-Origin'), null);
 
   const blockedPost = await onRequestPost({
@@ -384,7 +384,7 @@ test('supabase/functions/polish-client-message is retired to HTTP 410 Gone with 
           headers: { Origin: 'https://evil.example.invalid' },
         }),
       );
-      assert.equal(optRes.status, 204);
+      assert.equal(optRes.status, 403);
       assert.equal(optRes.headers.get('Access-Control-Allow-Origin'), null);
     },
   );

@@ -13,6 +13,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.120.1";
 import { authorizeBookingCaller, extractBearerToken } from "../_shared/booking-auth.ts";
 import { evaluateCheckout, launchGateFrom } from "../_shared/checkout-guard.ts";
+import { buildStripeExceptionLog, buildStripeFailureLog } from "../_shared/log-redact.ts";
 import { buildEffectiveServerMenu, SERVER_MENU } from "../_shared/server-menu.ts";
 
 const corsHeaders = {
@@ -102,11 +103,19 @@ Deno.serve(async (req: Request) => {
     return json({ error: authCheck.error }, authCheck.status);
   }
 
-  // Launch gate, services_json overrides, and legacy deposit fallbacks come from site_settings via service role.
+  // Launch gate, booking outcomes, services_json overrides, and legacy deposit fallbacks come from site_settings via service role.
   const { data: settingRows } = await adminClient
     .from("site_settings")
     .select("key, value")
-    .in("key", ["app_decisions_json", "services_json", "deposit_retwist", "deposit_all3", "deposit_reattach"]);
+    .in("key", [
+      "app_decisions_json",
+      "app_booking_outcomes_json",
+      "services_json",
+      "deposit_retwist",
+      "deposit_all3",
+      "deposit_reattach",
+      "deposit_mobile",
+    ]);
   const settings = Object.fromEntries((settingRows ?? []).map((r: { key: string; value: string }) => [r.key, r.value]));
 
   const verdict = evaluateCheckout({
@@ -115,6 +124,7 @@ Deno.serve(async (req: Request) => {
     gate: launchGateFrom(settings.app_decisions_json),
     menu: buildEffectiveServerMenu(SERVER_MENU, settings),
     settings,
+    outcomesJson: settings.app_booking_outcomes_json,
   });
   if (!verdict.ok) {
     // No Stripe call, no session, no payment intent. The request stays saved for Faith to confirm.
@@ -129,7 +139,7 @@ Deno.serve(async (req: Request) => {
   const siteUrl = (Deno.env.get("SITE_URL") ?? "https://locdinwithfaith.oilgateai.com").replace(/\/+$/, "");
   const returnUrl = `${siteUrl}/book`;
   const saveCard = !isFull && Boolean(payload.saveCardOnFile);
-  const label = isFull ? `Full payment â€” ${booking.service_name || "Appointment"}` : `Chair deposit â€” ${booking.service_name || "Appointment"}`;
+  const label = isFull ? `Full payment - ${booking.service_name || "Appointment"}` : `Chair deposit - ${booking.service_name || "Appointment"}`;
 
   const params = new URLSearchParams();
   params.set("mode", "payment");
@@ -158,24 +168,31 @@ Deno.serve(async (req: Request) => {
       },
       body: params.toString(),
     });
-    const session = (await res.json()) as { id?: string; url?: string; error?: { message?: string } };
+    const session = (await res.json()) as {
+      id?: string;
+      url?: string;
+      error?: { message?: string; type?: string; code?: string };
+    };
     if (!res.ok || !session.url) {
-      console.error("Stripe checkout creation failed:", res.status, session.error?.message);
+      console.error(
+        "Stripe checkout creation failed:",
+        buildStripeFailureLog({ status: res.status, error: session.error }),
+      );
       return json(
         {
           mode: "error",
-          message: "Unable to open card checkout right now. Your booking request is saved with Faith â€” no card was charged.",
+          message: "Unable to open card checkout right now. Your booking request is saved with Faith - no card was charged.",
         },
         502,
       );
     }
     return json({ mode: "stripe_redirect", sessionId: session.id, url: session.url });
   } catch (err) {
-    console.error("Stripe checkout exception:", err);
+    console.error("Stripe checkout exception:", buildStripeExceptionLog(err));
     return json(
       {
         mode: "error",
-        message: "Unable to reach card checkout right now. Your booking request is saved with Faith â€” no card was charged.",
+        message: "Unable to reach card checkout right now. Your booking request is saved with Faith - no card was charged.",
       },
       502,
     );

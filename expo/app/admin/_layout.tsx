@@ -36,9 +36,6 @@ function areaOf(pathname: string): string {
   return AREAS.find((a) => a.path === pathname)?.path ?? "/admin";
 }
 
-const NO_FOCUS_BOX =
-  Platform.OS === "web" ? ({ outlineStyle: "none", outlineWidth: 0 } as object) : undefined;
-
 /** Studio admin navigation tabs with crisp left/right scroll chevrons and soft edge fades when overflowing. */
 function AreaTabs() {
   const current = areaOf(usePathname());
@@ -121,7 +118,6 @@ function AreaTabs() {
                 setLayoutTick((t) => t + 1);
               }}
               onPress={() => router.replace(a.path)}
-              style={NO_FOCUS_BOX}
               className="min-h-[44px] items-center justify-center px-item active:opacity-60"
             >
               <Text
@@ -152,8 +148,7 @@ function AreaTabs() {
             accessibilityRole="button"
             accessibilityLabel="Scroll tabs left"
             onPress={() => scrollBy(-220)}
-            style={[
-              NO_FOCUS_BOX,
+            style={
               {
                 position: "absolute",
                 left: 6,
@@ -167,8 +162,8 @@ function AreaTabs() {
                 alignItems: "center",
                 justifyContent: "center",
                 ...(Platform.OS === "web" ? { boxShadow: "0 2px 8px rgba(0,0,0,0.12)" } : {}),
-              } as object,
-            ]}
+              } as object
+            }
             className="active:opacity-70"
           >
             <SymbolIcon {...symbolProps("chevron.left")} size={17} tintColor={colors.foreground} />
@@ -189,8 +184,7 @@ function AreaTabs() {
             accessibilityRole="button"
             accessibilityLabel="Scroll tabs right"
             onPress={() => scrollBy(220)}
-            style={[
-              NO_FOCUS_BOX,
+            style={
               {
                 position: "absolute",
                 right: 6,
@@ -204,8 +198,8 @@ function AreaTabs() {
                 alignItems: "center",
                 justifyContent: "center",
                 ...(Platform.OS === "web" ? { boxShadow: "0 2px 8px rgba(0,0,0,0.12)" } : {}),
-              } as object,
-            ]}
+              } as object
+            }
             className="active:opacity-70"
           >
             <SymbolIcon {...symbolProps("chevron.right")} size={17} tintColor={colors.foreground} />
