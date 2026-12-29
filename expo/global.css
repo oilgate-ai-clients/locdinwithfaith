@@ -32,7 +32,7 @@
     --primary-foreground: 0 0 0;
     --secondary: 29 21 27;
     --secondary-foreground: 255 255 255;
-    --muted: 29 21 27;
+    --muted: 18 12 16;
     --muted-foreground: 255 227 238;
     --destructive: 255 107 181;
     --destructive-foreground: 0 0 0;
@@ -47,21 +47,41 @@
   }
 }
 
-/* Remove harsh default browser black focus boxes on interactive controls; keep a soft pink ring on keyboard nav. */
-[role="tab"]:focus,
-[role="tab"]:focus-visible,
-[role="switch"]:focus,
-[role="radio"]:focus,
-[role="checkbox"]:focus,
-[role="button"]:focus {
+/* Keep pointer clicks free of stray browser focus boxes; draw a high-contrast ring on keyboard :focus-visible. */
+[role="tab"]:focus:not(:focus-visible),
+[role="switch"]:focus:not(:focus-visible),
+[role="radio"]:focus:not(:focus-visible),
+[role="checkbox"]:focus:not(:focus-visible),
+[role="button"]:focus:not(:focus-visible),
+[role="link"]:focus:not(:focus-visible),
+[role="menuitem"]:focus:not(:focus-visible),
+.faith-avatar-btn:focus:not(:focus-visible) {
   outline: none !important;
+  box-shadow: none !important;
 }
 
+[role="tab"]:focus-visible,
 [role="switch"]:focus-visible,
 [role="radio"]:focus-visible,
 [role="checkbox"]:focus-visible,
-[role="button"]:focus-visible {
-  box-shadow: 0 0 0 2px rgba(255, 107, 181, 0.55);
+[role="button"]:focus-visible,
+[role="link"]:focus-visible,
+[role="menuitem"]:focus-visible,
+.faith-avatar-btn:focus-visible {
+  outline: 2px solid rgb(var(--primary)) !important;
+  outline-offset: 2px !important;
+}
+
+.dark [role="tab"]:focus-visible,
+.dark [role="switch"]:focus-visible,
+.dark [role="radio"]:focus-visible,
+.dark [role="checkbox"]:focus-visible,
+.dark [role="button"]:focus-visible,
+.dark [role="link"]:focus-visible,
+.dark [role="menuitem"]:focus-visible,
+.dark .faith-avatar-btn:focus-visible {
+  outline: 2px solid #FFFFFF !important;
+  outline-offset: 2px !important;
 }
 
 input,
@@ -80,13 +100,9 @@ textarea:focus {
 [role="tablist"] [role="tab"] > div[dir] {
   flex-shrink: 0;
 }
-/* Guarantee zero square box or browser outline on the round account avatar button. */
+/* Keep the round account avatar button borderless without suppressing keyboard :focus-visible rings. */
 .faith-avatar-btn,
-.faith-avatar-btn:focus,
-.faith-avatar-btn:focus-visible,
 .faith-avatar-btn:active {
-  outline: none !important;
-  box-shadow: none !important;
   border: 0 !important;
   border-color: transparent !important;
 }

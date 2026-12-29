@@ -1,12 +1,14 @@
 // Testable handler for send-booking-notification Edge Function.
 // - Accepts `{ bookingId, type, turnstileToken }` (never trusts client recipient email/phone/opt-ins or dollar amounts)
 // - `booking_received` verifies Turnstile (when configured), enforces per-IP rate limits, and atomically claims the booking once
+//   Production setup: configure `TURNSTILE_SECRET_KEY` in Supabase Edge Function secrets and
+//   `EXPO_PUBLIC_TURNSTILE_SITE_KEY` in production client builds so Turnstile verification is enforced.
 // - All other types require a verified `is_studio_admin()` JWT
 // - Derives displayed pricing from SERVER_MENU + site_settings for `booking_received`, and uses saved booking amounts for studio-sent emails
 // - Restricts SMS to valid US/Canada NANP (+1) numbers unless sms_notifications_live is explicitly set to "false"
 
 import { deriveNotificationQuote, deriveSavedBookingQuote, normalizeNanpPhone } from "../_shared/notification-guard.ts";
-import { SERVER_MENU } from "../_shared/server-menu.ts";
+import { buildEffectiveServerMenu, SERVER_MENU } from "../_shared/server-menu.ts";
 import { completedVisit } from "../_shared/visit-status.ts";
 
 export const corsHeaders = {
@@ -84,13 +86,17 @@ function renderEmailHtml(params: {
 </html>`;
 }
 
-function extractClientIp(req: Request): string {
+export function extractClientIp(req: Request): string {
   const cfIp = req.headers.get("cf-connecting-ip")?.trim();
   if (cfIp) return cfIp;
   const xff = req.headers.get("x-forwarded-for");
   if (xff) {
-    const first = xff.split(",")[0]?.trim();
-    if (first) return first;
+    const hops = xff
+      .split(",")
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0);
+    const rightmost = hops[hops.length - 1];
+    if (rightmost) return rightmost;
   }
   return "unknown";
 }
@@ -209,10 +215,10 @@ export async function handleRequest(req: Request, deps: NotificationDeps): Promi
       "app_templates_json",
       "app_business_json",
       "app_booking_outcomes_json",
+      "services_json",
       "deposit_retwist",
       "deposit_all3",
       "deposit_reattach",
-      "deposit_mobile",
       "sms_notifications_live",
     ]);
   const settingsMap = Object.fromEntries((settingsRows ?? []).map((r: { key: string; value: string }) => [r.key, r.value]));
@@ -244,7 +250,7 @@ export async function handleRequest(req: Request, deps: NotificationDeps): Promi
           serviceName,
           notes: booking.notes,
           type,
-          menu: SERVER_MENU,
+          menu: buildEffectiveServerMenu(SERVER_MENU, settingsMap),
           settings: settingsMap,
         })
       : deriveSavedBookingQuote({

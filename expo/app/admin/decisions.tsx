@@ -10,7 +10,7 @@ import { SymbolIcon } from "@/components/symbol-icon";
 import { Text } from "@/components/ui/Text";
 import { useToast } from "@/components/ui/Toast";
 import { useAdmin } from "@/lib/admin-context";
-import { readDecisionAnswers, saveDecisionAnswer } from "@/lib/api";
+import { saveDecisionAnswer } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
   type AppDecisions,
@@ -24,10 +24,8 @@ import { useWideStyle } from "@/lib/layout";
 import { SETTING, useStudio } from "@/lib/studio-context";
 import { symbolProps } from "@/lib/symbols";
 import { night, useThemeColors } from "@/lib/theme";
-import { useLoad } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
 
-const NO_OUTLINE = Platform.OS === "web" ? ({ outlineStyle: "none", outlineWidth: 0 } as object) : undefined;
 const LOGO_GROUPS = ["All", "Signature & Flyer", "Editorial & Luxury", "Marks & Emblems", "Modern & Minimal"] as const;
 type LogoFilter = (typeof LOGO_GROUPS)[number];
 
@@ -40,7 +38,6 @@ export default function DecisionsScreen() {
   const colors = useThemeColors();
   const wide = useWideStyle(980);
 
-  const dbAnswers = useLoad(() => readDecisionAnswers(), []);
   const [decisions, setDecisions] = useState<AppDecisions>(DEFAULT_DECISIONS);
   const [logoFilter, setLogoFilter] = useState<LogoFilter>("All");
   const [savingKey, setSavingKey] = useState<string | undefined>();
@@ -60,6 +57,7 @@ export default function DecisionsScreen() {
   }, [admin.loading, admin.failed, admin.settings]);
 
   async function persist(key: string, next: AppDecisions, extraSettings: Record<string, string>, doneMessage: string) {
+    const previous = decisions;
     setSavingKey(key);
     setProblem(undefined);
     setDecisions(next);
@@ -73,6 +71,7 @@ export default function DecisionsScreen() {
       studio.reload();
       toast.show({ message: doneMessage, symbol: "checkmark.circle" });
     } catch {
+      setDecisions(previous);
       setProblem("That change could not be saved. Check your connection and try again.");
     } finally {
       setSavingKey(undefined);
@@ -105,7 +104,7 @@ export default function DecisionsScreen() {
           </View>
           <View className="items-end gap-[4px]">
             <View className="rounded-full px-[12px] py-[5px]" style={{ backgroundColor: pending === 0 ? "#1F6E43" : colors.primary }}>
-              <Text className="font-body-bold text-[12px]" style={{ color: "#FFFFFF" }}>{pending === 0 ? "Ready for Go-Live" : `${pending} left`}</Text>
+              <Text className="font-body-bold text-[12px]" style={{ color: pending === 0 ? "#FFFFFF" : colors.primaryForeground }}>{pending === 0 ? "Ready for Go-Live" : `${pending} left`}</Text>
             </View>
             <Text className="font-body-medium text-[12px] text-muted-foreground">{decided} of {total} done ({progressPct}%)</Text>
           </View>
@@ -114,13 +113,13 @@ export default function DecisionsScreen() {
           <View className="h-full rounded-full" style={{ width: `${progressPct}%`, backgroundColor: pending === 0 ? "#1F6E43" : colors.primary }} />
         </View>
         <View className="flex-row flex-wrap gap-stack pt-[2px]">
-          <Pressable onPress={() => router.replace("/admin/settings")} style={NO_OUTLINE} className="rounded-full border-hairline border-foreground/20 bg-background px-item py-[7px] active:opacity-70">
+          <Pressable accessibilityRole="button" onPress={() => router.replace("/admin/settings")} className="rounded-full border-hairline border-foreground/20 bg-background px-item py-[7px] active:opacity-70">
             <Text className="font-body-medium text-[12px] text-foreground">Ongoing Settings →</Text>
           </Pressable>
-          <Pressable onPress={() => router.replace("/admin/communications")} style={NO_OUTLINE} className="rounded-full border-hairline border-foreground/20 bg-background px-item py-[7px] active:opacity-70">
+          <Pressable accessibilityRole="button" onPress={() => router.replace("/admin/communications")} className="rounded-full border-hairline border-foreground/20 bg-background px-item py-[7px] active:opacity-70">
             <Text className="font-body-medium text-[12px] text-foreground">AI Voice &amp; Templates →</Text>
           </Pressable>
-          <Pressable onPress={() => router.replace("/admin/services")} style={NO_OUTLINE} className="rounded-full border-hairline border-foreground/20 bg-background px-item py-[7px] active:opacity-70">
+          <Pressable accessibilityRole="button" onPress={() => router.replace("/admin/services")} className="rounded-full border-hairline border-foreground/20 bg-background px-item py-[7px] active:opacity-70">
             <Text className="font-body-medium text-[12px] text-foreground">Prices &amp; Deposits →</Text>
           </Pressable>
         </View>
@@ -160,10 +159,10 @@ export default function DecisionsScreen() {
                 accessibilityRole="radio"
                 aria-checked={selected}
                 onPress={() => setDecisions((prev) => ({ ...prev, logo: { ...prev.logo, brandLogoKey: logo.id } }))}
-                style={[NO_OUTLINE, { width: Platform.OS === "web" ? ("calc(50% - 4px)" as unknown as number) : "48%", minWidth: 140, flexGrow: 1, borderWidth: selected ? 2 : 1, borderColor: selected ? colors.primary : `${colors.foreground}1A`, backgroundColor: selected ? `${colors.primary}0D` : colors.background }]}
+                style={{ width: Platform.OS === "web" ? ("calc(50% - 4px)" as unknown as number) : "48%", minWidth: 140, flexGrow: 1, borderWidth: selected ? 2 : 1, borderColor: selected ? colors.primary : `${colors.foreground}1A`, backgroundColor: selected ? `${colors.primary}0D` : colors.background }}
                 className="items-center justify-center gap-[6px] rounded-card p-item active:opacity-80"
               >
-                <LogoMark logoId={logo.id} height={36} onNight={false} />
+                <LogoMark logoId={logo.id} height={36} />
                 <Text numberOfLines={1} className={cn("text-center text-[12px]", selected ? "font-body-bold text-primary" : "font-body-medium text-foreground")}>{logo.name}</Text>
               </Pressable>
             );
@@ -171,7 +170,7 @@ export default function DecisionsScreen() {
         </View>
         <PillButton
           label={savingKey === "logo" ? "Saving logo…" : `Save & lock "${activeLogoMeta.name}"`}
-          disabled={savingKey === "logo"}
+          disabled={Boolean(savingKey)}
           onPress={() => {
             const next: AppDecisions = { ...decisions, logo: { brandLogoKey: activeLogoMeta.id, decidedAt: nowIso() } };
             void persist("logo", next, { [SETTING.brandLogoKey]: activeLogoMeta.id, [SETTING.activeLogo]: activeLogoMeta.id }, `Logo locked: ${activeLogoMeta.name}`);
@@ -191,7 +190,6 @@ export default function DecisionsScreen() {
         <View className="gap-item">
           {HANDOFF_TASKS.map((task) => {
             const state = decisions.handoff[task.key];
-            const isSaving = savingKey === task.key;
             return (
               <View key={task.key} className="gap-stack rounded-card border-hairline p-item" style={{ borderColor: state.done ? `${colors.primary}66` : `${colors.foreground}1A`, backgroundColor: state.done ? `${colors.primary}08` : colors.background }}>
                 <View className="flex-row items-center justify-between gap-item">
@@ -205,7 +203,7 @@ export default function DecisionsScreen() {
                   <Switch
                     accessibilityLabel={`Mark "${task.title}" done`}
                     value={state.done}
-                    disabled={isSaving}
+                    disabled={Boolean(savingKey)}
                     onValueChange={(done) => {
                       const next: AppDecisions = {
                         ...decisions,
@@ -217,7 +215,7 @@ export default function DecisionsScreen() {
                   />
                 </View>
                 <View className="flex-row flex-wrap items-center justify-between gap-stack pl-[23px]">
-                  <Pressable onPress={() => router.replace(task.route)} style={NO_OUTLINE} className="rounded-full border-hairline border-primary/35 px-item py-[5px] active:opacity-70">
+                  <Pressable accessibilityRole="button" onPress={() => router.replace(task.route)} className="rounded-full border-hairline border-primary/35 px-item py-[5px] active:opacity-70">
                     <Text className="font-body-semibold text-[12px] text-primary">{task.actionLabel} →</Text>
                   </Pressable>
                   {state.decidedAt ? <Text className="text-[11px] text-muted-foreground">Checked {new Date(state.decidedAt).toLocaleDateString()}</Text> : null}
@@ -227,12 +225,12 @@ export default function DecisionsScreen() {
                     <Field label="Optional handoff note" value={noteDrafts[task.key] ?? ""} onChangeText={(v) => setNoteDrafts((prev) => ({ ...prev, [task.key]: v }))} placeholder="Add a quick note or link pointer…" />
                   </View>
                   <Pressable
-                    disabled={isSaving}
+                    accessibilityRole="button"
+                    disabled={Boolean(savingKey)}
                     onPress={() => {
                       const next: AppDecisions = { ...decisions, handoff: { ...decisions.handoff, [task.key]: { ...state, note: (noteDrafts[task.key] ?? "").trim() } } };
                       void persist(task.key, next, {}, `Saved note for ${task.title}`);
                     }}
-                    style={NO_OUTLINE}
                     className="mb-[2px] min-h-[40px] items-center justify-center rounded-full bg-primary/12 px-item active:opacity-70"
                   >
                     <Text className="font-body-semibold text-[12px] text-primary">Save note</Text>

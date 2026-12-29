@@ -1,15 +1,16 @@
 import * as Linking from "expo-linking";
-import { router, useLocalSearchParams } from "expo-router";
+import { Redirect, router, useLocalSearchParams } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { useEffect, useRef, useState } from "react";
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from "react-native";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, type TextInputInstance, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { Field, Problem } from "@/components/admin";
+import { Problem } from "@/components/admin";
 import { PillButton, ScreenTitle } from "@/components/brand";
 import { GoogleButton } from "@/components/google-button";
 import { SegmentedControl } from "@/components/native";
 import { TopBar } from "@/components/top-bar";
+import { Input } from "@/components/ui/Input";
 import { Text } from "@/components/ui/Text";
 import { readGoogleSignInOn } from "@/lib/api";
 import { GOOGLE_OFF, useAuth } from "@/lib/auth";
@@ -65,9 +66,14 @@ export default function SignInScreen() {
   const [withPassword, setWithPassword] = useState(params.mode === "up");
   const [mode, setMode] = useState<"in" | "up">(params.mode === "up" ? "up" : "in");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState<Doing | undefined>();
   const [problem, setProblem] = useState<string | undefined>();
+  const [invalidField, setInvalidField] = useState<"code" | "email" | "password" | undefined>();
   const [confirm, setConfirm] = useState(false);
+  const codeRef = useRef<TextInputInstance>(null);
+  const emailRef = useRef<TextInputInstance>(null);
+  const passwordRef = useRef<TextInputInstance>(null);
 
   // An emailed sign-in link opens the app on this screen with the sign-in in its address.
   const url = Linking.useURL();
@@ -85,13 +91,20 @@ export default function SignInScreen() {
     readGoogleSignInOn().catch(() => undefined);
   }, []);
 
+  if (!auth.loading && auth.session) return <Redirect href="/account" />;
+
   async function run(doing: Doing, work: () => Promise<void>, failing: Doing | "create" = doing) {
     setBusy(doing);
     setProblem(undefined);
+    setInvalidField(undefined);
     try {
       await work();
     } catch (error) {
       setProblem(plain(error, failing));
+      if (doing === "code") {
+        setInvalidField("code");
+        codeRef.current?.focus();
+      }
     } finally {
       setBusy(undefined);
     }
@@ -103,7 +116,12 @@ export default function SignInScreen() {
     });
 
   function send() {
-    if (!emailLooksRight(email)) return setProblem("Enter your email address.");
+    if (!emailLooksRight(email)) {
+      setInvalidField("email");
+      setProblem("Enter your email address.");
+      emailRef.current?.focus();
+      return;
+    }
     const to = email.trim();
     run("send", async () => {
       await auth.sendCode(to);
@@ -114,7 +132,12 @@ export default function SignInScreen() {
 
   function verify() {
     if (!sentTo) return;
-    if (!codeLooksComplete(code)) return setProblem("Enter the code from the email: 6 digits.");
+    if (!codeLooksComplete(code)) {
+      setInvalidField("code");
+      setProblem("Enter the code from the email: 6 digits.");
+      codeRef.current?.focus();
+      return;
+    }
     run("code", async () => {
       await auth.verifyCode(sentTo, cleanCode(code));
       router.replace("/account");
@@ -122,15 +145,26 @@ export default function SignInScreen() {
   }
 
   function submitPassword() {
-    if (!emailLooksRight(email)) return setProblem("Enter your email address.");
-    if (password.length < 8) return setProblem("Enter a password of at least 8 characters.");
+    if (!emailLooksRight(email)) {
+      setInvalidField("email");
+      setProblem("Enter your email address.");
+      emailRef.current?.focus();
+      return;
+    }
+    if (password.length < 8) {
+      setInvalidField("password");
+      setProblem("Enter a password of at least 8 characters.");
+      passwordRef.current?.focus();
+      return;
+    }
+    const to = email.trim();
     run(
       "password",
       async () => {
         if (mode === "in") {
-          await auth.signIn(email, password);
+          await auth.signIn(to, password);
           router.replace("/account");
-        } else if (await auth.signUp(email, password)) {
+        } else if (await auth.signUp(to, password)) {
           setConfirm(true);
           setMode("in");
         } else {
@@ -142,6 +176,9 @@ export default function SignInScreen() {
   }
 
   const working = busy !== undefined;
+  const codeInvalid = invalidField === "code";
+  const emailInvalid = invalidField === "email";
+  const passwordInvalid = invalidField === "password";
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
       <TopBar back />
@@ -153,7 +190,25 @@ export default function SignInScreen() {
             <Text className="font-body-medium text-[15px] leading-[21px] text-foreground">
               We emailed {sentTo}. Enter the code from that email, or open the link in it on this phone.
             </Text>
-            <Field label="Code from the email" value={code} onChangeText={(next) => setCode(cleanCode(next))} keyboardType="number-pad" autoComplete="one-time-code" textContentType="oneTimeCode" maxLength={10} onSubmitEditing={verify} />
+            <View className="gap-inline">
+              <Text className="font-body-medium text-[13px] leading-[18px] text-muted-foreground">Code from the email</Text>
+              <Input
+                ref={codeRef}
+                accessibilityLabel="Code from the email"
+                aria-invalid={codeInvalid}
+                value={code}
+                onChangeText={(next) => {
+                  setCode(cleanCode(next));
+                  if (invalidField === "code") setInvalidField(undefined);
+                }}
+                keyboardType="number-pad"
+                autoComplete="one-time-code"
+                textContentType="oneTimeCode"
+                maxLength={10}
+                onSubmitEditing={verify}
+                className={codeInvalid ? "border-primary" : undefined}
+              />
+            </View>
             <Problem>{problem}</Problem>
             <PillButton label={busy === "code" ? "One moment…" : "Sign in"} disabled={working} onPress={verify} />
             <TextAction label={busy === "send" ? "Sending…" : "Send a new code"} disabled={working} onPress={send} />
@@ -163,6 +218,7 @@ export default function SignInScreen() {
               onPress={() => {
                 setSentTo(undefined);
                 setProblem(undefined);
+                setInvalidField(undefined);
               }}
             />
           </View>
@@ -171,7 +227,25 @@ export default function SignInScreen() {
             <GoogleButton disabled={working} onPress={google} />
             <Divider label="or" />
             <View className="gap-item">
-              <Field label="Email" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" autoComplete="email" textContentType="emailAddress" onSubmitEditing={withPassword ? undefined : send} />
+              <View className="gap-inline">
+                <Text className="font-body-medium text-[13px] leading-[18px] text-muted-foreground">Email</Text>
+                <Input
+                  ref={emailRef}
+                  accessibilityLabel="Email"
+                  aria-invalid={emailInvalid}
+                  value={email}
+                  onChangeText={(next) => {
+                    setEmail(next);
+                    if (invalidField === "email") setInvalidField(undefined);
+                  }}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  autoComplete="email"
+                  textContentType="emailAddress"
+                  onSubmitEditing={withPassword ? undefined : send}
+                  className={emailInvalid ? "border-primary" : undefined}
+                />
+              </View>
               {withPassword ? null : <Problem>{problem}</Problem>}
             </View>
             {withPassword ? (
@@ -185,10 +259,39 @@ export default function SignInScreen() {
                   onChange={(next) => {
                     setMode(next);
                     setProblem(undefined);
+                    setInvalidField(undefined);
                   }}
                 />
                 {confirm ? <Text className="font-body-medium text-[15px] leading-[21px] text-foreground">Check your email and confirm your account, then sign in here.</Text> : null}
-                <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" autoComplete={mode === "in" ? "current-password" : "new-password"} textContentType={mode === "in" ? "password" : "newPassword"} onSubmitEditing={submitPassword} />
+                <View className="gap-inline">
+                  <Text className="font-body-medium text-[13px] leading-[18px] text-muted-foreground">Password</Text>
+                  <View className="relative justify-center">
+                    <Input
+                      ref={passwordRef}
+                      accessibilityLabel="Password"
+                      aria-invalid={passwordInvalid}
+                      value={password}
+                      onChangeText={(next) => {
+                        setPassword(next);
+                        if (invalidField === "password") setInvalidField(undefined);
+                      }}
+                      secureTextEntry={!showPassword}
+                      autoCapitalize="none"
+                      autoComplete={mode === "in" ? "current-password" : "new-password"}
+                      textContentType={mode === "in" ? "password" : "newPassword"}
+                      onSubmitEditing={submitPassword}
+                      className={passwordInvalid ? "border-primary pr-[68px]" : "pr-[68px]"}
+                    />
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={showPassword ? "Hide password" : "Show password"}
+                      onPress={() => setShowPassword((prev) => !prev)}
+                      className="absolute right-0 min-h-[44px] min-w-[56px] items-center justify-center px-3 active:opacity-60"
+                    >
+                      <Text className="font-body-medium text-[13px] text-primary">{showPassword ? "Hide" : "Show"}</Text>
+                    </Pressable>
+                  </View>
+                </View>
                 <Problem>{problem}</Problem>
                 <PillButton label={busy === "password" ? "One moment…" : mode === "in" ? "Sign in with password" : "Create account"} disabled={working} onPress={submitPassword} />
               </View>
@@ -201,6 +304,7 @@ export default function SignInScreen() {
               onPress={() => {
                 setWithPassword(!withPassword);
                 setProblem(undefined);
+                setInvalidField(undefined);
               }}
             />
           </>

@@ -12,12 +12,15 @@ export interface Booking {
   appointment_time: string | null;
   appointment_label: string;
   deposit_amount: number;
+  payment_choice?: "deposit" | "full" | string | null;
+  amount_paid?: number | null;
   status: string;
   notes: string;
   created_at: string;
   user_id: string | null;
   duration_minutes: number;
   estimated_total: number | null;
+  confirmed_by?: string | null;
   confirmed_at: string | null;
   proof_path: string | null;
   client_change_request: string;
@@ -70,8 +73,15 @@ export function travelFeeOf(b: Pick<Booking, "notes">): number | undefined {
   return m ? Number(m[1]) : undefined;
 }
 
-/** The client's own note, without the mobile-visit line. */
-export function clientNote(b: Pick<Booking, "notes">): string {
+/** Whether the client chose to pay in full upfront or pay a deposit, with fallback to legacy note tags. */
+export function paymentChoiceOf(b: Pick<Booking, "payment_choice" | "notes">): "full" | "deposit" {
+  if (b.payment_choice === "full") return "full";
+  if (b.payment_choice === "deposit") return "deposit";
+  return /\[Payment preference:\s*Pay in full/i.test(b.notes) ? "full" : "deposit";
+}
+
+/** The client's own note, without the mobile-visit line or structured payment tag. */
+export function clientNote(b: Pick<Booking, "notes" | "payment_choice">): string {
   return b.notes
     .replace(/mobile address:.*$/ims, "")
     .replace(/\[Payment preference:[^\]]*\]/gi, "")
@@ -113,18 +123,24 @@ export function totalOf(b: Booking): number {
   return Number(b.estimated_total ?? 0);
 }
 
-/** A deposit counts as collected once Faith has confirmed the booking. */
+/** A payment counts as collected once Faith has confirmed the booking or recorded a positive amount_paid. */
 export function depositPaid(b: Booking): boolean {
+  const paid = Number(b.amount_paid ?? 0);
+  if (Number.isFinite(paid) && paid > 0) return true;
   return b.status === "confirmed" || b.status === "completed" || Boolean(b.confirmed_at);
 }
 
+/** Collected payment for a booking: explicit amount_paid when recorded, or full total / deposit once confirmed. */
 export function depositOf(b: Booking): number {
-  return depositPaid(b) ? Number(b.deposit_amount) : 0;
+  const paid = Number(b.amount_paid ?? 0);
+  if (Number.isFinite(paid) && paid > 0) return paid;
+  if (!depositPaid(b)) return 0;
+  return paymentChoiceOf(b) === "full" ? totalOf(b) : Number(b.deposit_amount);
 }
 
-/** What is still owed on a visit: the total less a collected deposit. A completed or cancelled visit is settled. */
+/** What is still owed on a visit: the total less collected payment. A completed, cancelled, or no-show visit is settled. */
 export function balanceOf(b: Booking, state: State): number {
-  if (state === "completed" || state === "cancelled") return 0;
+  if (state === "completed" || state === "cancelled" || state === "no_show") return 0;
   return Math.max(0, totalOf(b) - depositOf(b));
 }
 

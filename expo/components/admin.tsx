@@ -8,12 +8,13 @@ import { Input } from "@/components/ui/Input";
 import { SkeletonCard } from "@/components/ui/Skeleton";
 import { Text } from "@/components/ui/Text";
 import { tick } from "@/lib/haptics";
+import { formatUsd } from "@/lib/pricing";
 import { symbolProps } from "@/lib/symbols";
 import { useThemeColors } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 export function usd(amount: number): string {
-  return `$${Math.round(amount).toLocaleString("en-US")}`;
+  return formatUsd(amount);
 }
 
 export function percent(share: number): string {
@@ -154,10 +155,12 @@ export function Nothing({ children }: { children: string }) {
 }
 
 export function Problem({ children }: { children?: string }) {
+  const colors = useThemeColors();
   if (!children) return null;
   return (
-    <Text accessibilityLiveRegion="polite" className="font-body-medium text-[13px] leading-[18px] text-primary">
-      {children}
-    </Text>
+    <View accessibilityRole="alert" accessibilityLiveRegion="assertive" className="flex-row items-start gap-[6px]">
+      <SymbolView {...symbolProps("exclamationmark.triangle.fill")} size={15} tintColor={colors.primary} style={{ marginTop: 1 }} />
+      <Text className="flex-1 font-body-medium text-[13px] leading-[18px] text-primary">{children}</Text>
+    </View>
   );
 }

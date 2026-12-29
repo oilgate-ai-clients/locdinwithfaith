@@ -426,13 +426,13 @@ test('rendered Expo web build passes responsive layout and Oilgate design rules 
       const addr = document.querySelector('input[placeholder="Street, city, ZIP"]');
       if (addr) setNativeValue(addr, '12345 North Scottsdale Superlongavenue Boulevard Apartment 402B, Phoenix, AZ 85004');
       await new Promise(r => setTimeout(r, 200));
-      // Pick first enabled date button (contains open times)
-      const dayBtn = Array.from(document.querySelectorAll('[role="button"]'))
+      // Pick first enabled date radio option (contains open times)
+      const dayBtn = Array.from(document.querySelectorAll('[role="radio"]'))
         .find(b => /open times/i.test(b.getAttribute('aria-label') || '') && b.getAttribute('aria-disabled') !== 'true');
       if (dayBtn) dayBtn.click();
       await new Promise(r => setTimeout(r, 250));
-      // Pick first time slot (e.g. AM/PM)
-      const timeBtn = Array.from(document.querySelectorAll('[role="button"]'))
+      // Pick first time slot radio option (e.g. AM/PM)
+      const timeBtn = Array.from(document.querySelectorAll('[role="radio"]'))
         .find(b => /^\\d{1,2}:\\d{2}\\s*(AM|PM)$/i.test((b.innerText || '').trim()));
       if (timeBtn) timeBtn.click();
       await new Promise(r => setTimeout(r, 200));

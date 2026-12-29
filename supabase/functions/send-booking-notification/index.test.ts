@@ -1,7 +1,7 @@
 // Integration tests for send-booking-notification Edge Function.
 // Compatible with both `deno test` (via Deno.test) and `bun test`.
 
-import { handleRequest, type SupabaseClientLike } from "./handler.ts";
+import { extractClientIp, handleRequest, type SupabaseClientLike } from "./handler.ts";
 
 // Cross-runtime test registration: uses built-in Deno.test under Deno, or Bun.jest under Bun.
 const registerTest: (name: string, fn: () => void | Promise<void>) => void = (() => {
@@ -669,4 +669,118 @@ registerTest("9. All existing guest email types still send without regression", 
     assertEquals(body.email, "sent", `${type} should send email`);
     assertEquals(sentEmailCount, 1, `${type} should invoke Resend once`);
   }
+});
+
+registerTest("10. booking_received merges site_settings.services_json for edited prices, deposits, and custom services", async () => {
+  const servicesJson = JSON.stringify([
+    { key: "retwist", name: "Signature Retwist", price: "$95", deposit: 30, active: true },
+    { key: "custom-abc1", name: "Loc Detox Spa", price: "$120", deposit: 35, active: true },
+  ]);
+
+  for (const scenario of [
+    {
+      serviceName: "Signature Retwist with Wash",
+      expectedLine: "Deposit: $30 toward $110 estimated total",
+      ip: "203.0.113.41",
+    },
+    {
+      serviceName: "Loc Detox Spa",
+      expectedLine: "Deposit: $35 toward $120 estimated total",
+      ip: "203.0.113.42",
+    },
+  ]) {
+    const booking = makeBooking({
+      service_name: scenario.serviceName,
+      deposit_amount: 1,
+      estimated_total: 2,
+      email_updates_opt_in: true,
+      sms_updates_opt_in: false,
+    });
+    const stub = createStubSupabase({
+      bookings: [booking],
+      settings: {
+        services_json: servicesJson,
+        deposit_retwist: "20",
+      },
+    });
+    let capturedHtml = "";
+    const fetchFn: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("api.resend.com")) {
+        const payload = JSON.parse(String(init?.body ?? "{}")) as { html?: string };
+        capturedHtml = payload.html ?? "";
+        return new Response(JSON.stringify({ id: "email_services_json" }), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch to ${url}`);
+    };
+
+    const req = new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "cf-connecting-ip": scenario.ip },
+      body: JSON.stringify({ bookingId: BOOKING_ID, type: "booking_received" }),
+    });
+    const res = await handleRequest(req, { createClient: stub.createClient, getEnv: baseEnv(), fetchFn, now: () => BASE_NOW });
+    assertEquals(res.status, 200);
+    assert(capturedHtml.includes(scenario.expectedLine), `Expected ${scenario.expectedLine} in HTML, got: ${capturedHtml}`);
+  }
+});
+
+registerTest("11. Proxy IP extraction prefers cf-connecting-ip and uses rightmost x-forwarded-for hop for rate limiting", async () => {
+  // Prefers cf-connecting-ip even when x-forwarded-for is present
+  const cfReq = new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
+    method: "POST",
+    headers: {
+      "cf-connecting-ip": " 203.0.113.50 ",
+      "x-forwarded-for": "198.51.100.1, 198.51.100.2",
+    },
+  });
+  assertEquals(extractClientIp(cfReq), "203.0.113.50", "cf-connecting-ip must take precedence");
+
+  // Falls back to rightmost non-empty x-forwarded-for hop when cf-connecting-ip is absent
+  const xffReq = new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
+    method: "POST",
+    headers: {
+      "x-forwarded-for": "1.2.3.4, 5.6.7.8, 198.51.100.77 , , ",
+    },
+  });
+  assertEquals(extractClientIp(xffReq), "198.51.100.77", "must pick rightmost non-empty x-forwarded-for hop");
+
+  // Empty/blank proxy headers fall back to "unknown"
+  const emptyReq = new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
+    method: "POST",
+    headers: { "x-forwarded-for": " , , " },
+  });
+  assertEquals(extractClientIp(emptyReq), "unknown", "blank x-forwarded-for should fall back to unknown");
+
+  // Spoofed leading x-forwarded-for IPs share the same rate-limit bucket (rightmost trusted proxy hop)
+  const booking1 = makeBooking({ id: "55555555-5555-4555-8555-555555555551" });
+  const booking2 = makeBooking({ id: "55555555-5555-4555-8555-555555555552" });
+  const stub = createStubSupabase({ bookings: [booking1, booking2], rateLimitMax: 1 });
+  let resendCalls = 0;
+  const fetchFn: typeof fetch = async (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.includes("api.resend.com")) {
+      resendCalls += 1;
+      return new Response(JSON.stringify({ id: "email_xff" }), { status: 200 });
+    }
+    throw new Error(`Unexpected fetch to ${url}`);
+  };
+
+  const req1 = new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-forwarded-for": "10.0.0.1, 198.51.100.77" },
+    body: JSON.stringify({ bookingId: booking1.id, type: "booking_received" }),
+  });
+  const res1 = await handleRequest(req1, { createClient: stub.createClient, getEnv: baseEnv(), fetchFn, now: () => BASE_NOW });
+  assertEquals(res1.status, 200, "first request from rightmost hop should succeed");
+
+  const req2 = new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-forwarded-for": "10.0.0.2, 198.51.100.77" },
+    body: JSON.stringify({ bookingId: booking2.id, type: "booking_received" }),
+  });
+  const res2 = await handleRequest(req2, { createClient: stub.createClient, getEnv: baseEnv(), fetchFn, now: () => BASE_NOW });
+  assertEquals(res2.status, 429, "spoofed leading x-forwarded-for IP must hit the same rate-limit bucket");
+  assertEquals(stub.rateLimitCounts.size, 1, "both requests must map to a single IP hash bucket");
+  assertEquals(resendCalls, 1, "provider must not be called for rate-limited spoofed request");
 });

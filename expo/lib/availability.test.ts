@@ -73,3 +73,16 @@ test("A start time that still fits is retained, and an unknown length leaves the
   expect(reconcileSlot(510, 0, [])).toBe(510);
   expect(reconcileSlot(undefined, 135, slotsForDay(wed, 135, now))).toBe(undefined);
 });
+
+test("slotsForDay rejects durations outside PostgreSQL's 15–720 minute bounds", () => {
+  const wed = "2026-12-16";
+  expect(slotsForDay(wed, 0, now)).toEqual([]);
+  expect(slotsForDay(wed, 10, now)).toEqual([]);
+  expect(slotsForDay(wed, 14, now)).toEqual([]);
+  expect(slotsForDay(wed, 721, now)).toEqual([]);
+  expect(slotsForDay(wed, 780, now)).toEqual([]);
+  expect(slotsForDay(wed, Number.NaN, now)).toEqual([]);
+  // Boundary values 15 and 720 minutes remain valid.
+  expect(slotsForDay(wed, 15, now).length).toBeGreaterThan(0);
+  expect(slotsForDay(wed, 720, now).length).toBeGreaterThan(0);
+});

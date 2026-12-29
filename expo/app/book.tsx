@@ -31,7 +31,7 @@ import { bookingNote, serviceLine } from "@/lib/bookings";
 import { findService } from "@/lib/catalog";
 import { tick } from "@/lib/haptics";
 import { readable } from "@/lib/layout";
-import { addOnDetail, bundleSuggestion, checkoutRoutes, durationLabel, lineLabel, money, quote, rangeLabel, toggleAddOn, totalLabel, travelFee, type Location } from "@/lib/pricing";
+import { addOnDetail, bundleSuggestion, checkoutRoutes, depositNoticeFor, durationLabel, lineLabel, money, quote, rangeLabel, toggleAddOn, totalLabel, travelFee, type Location } from "@/lib/pricing";
 import { type DriveEstimate, estimateKey, replyStillCurrent, safeTravelError, tierFromEstimate, travelPlan } from "@/lib/travel";
 import { locationForDate, useStudio } from "@/lib/studio-context";
 import { symbolProps } from "@/lib/symbols";
@@ -130,11 +130,13 @@ function StepHeading({ number, title }: { number: number; title: string }) {
 }
 
 function Problem({ children }: { children?: string }) {
+  const colors = useThemeColors();
   if (!children) return null;
   return (
-    <Text accessibilityLiveRegion="polite" className="font-body-medium text-[13px] leading-[18px] text-primary">
-      {children}
-    </Text>
+    <View accessibilityRole="alert" accessibilityLiveRegion="assertive" className="flex-row items-start gap-[6px]">
+      <SymbolView {...symbolProps("exclamationmark.triangle.fill")} size={15} tintColor={colors.primary} style={{ marginTop: 1 }} />
+      <Text className="flex-1 font-body-medium text-[13px] leading-[18px] text-primary">{children}</Text>
+    </View>
   );
 }
 
@@ -349,12 +351,7 @@ export default function BookScreen() {
   // The chosen payment is one the server would refuse (e.g. a $50 deposit on a $10–$50 estimate): nothing is offered
   // as payable and nothing is sent. Faith confirms the price and deposit with the customer instead.
   const checkoutBlocked = Boolean(q && !q.needsChoice) && !(payFull || routes.deposit);
-  const depositNotice =
-    q && !q.needsChoice && !routes.deposit
-      ? routes.full
-        ? `A deposit can't be paid online for this choice: the ${money(q.deposit)} deposit isn't less than the ${money(q.serviceMin)} price.`
-        : `Online booking isn't open for this choice yet. The ${money(q.deposit)} deposit isn't less than the lowest price (${money(q.serviceMin)}), so Faith confirms your price and deposit with you first.`
-      : undefined;
+  const depositNotice = depositNoticeFor(q, routes);
   useEffect(() => {
     if (paymentChoice === "full" && q && !q.exact) setPaymentChoice("deposit");
   }, [paymentChoice, q]);
@@ -488,6 +485,7 @@ export default function BookScreen() {
         appointment_time: new Date(start).toISOString(),
         appointment_label: label,
         deposit_amount: q.deposit,
+        payment_choice: payFull ? "full" : "deposit",
         notes: bookingNote(
           notes,
           location === "mobile"
@@ -611,6 +609,7 @@ export default function BookScreen() {
                 <Text className="font-body-medium text-[13px] text-muted-foreground">Mobile street address</Text>
                 <Input
                   value={address}
+                  aria-invalid={Boolean(show(problems.address))}
                   onChangeText={(t) => {
                     setAddress(t);
                     estimateSeq.current += 1;
@@ -731,44 +730,46 @@ export default function BookScreen() {
           </View>
           {minutes ? (
             <>
-              <FlatList
-                horizontal
-                data={days}
-                keyExtractor={(d) => d.key}
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}
-                renderItem={({ item }) => {
-                  const selected = item.key === dayKey;
-                  const closed = !item.slots.length;
-                  return (
-                    <Pressable
-                      accessibilityRole="button"
-                      aria-selected={selected}
-                      aria-disabled={closed}
-                      accessibilityLabel={`${item.weekday} ${item.month} ${item.day}, ${closed ? "no open times" : `${item.slots.length} open times`}`}
-                      disabled={closed}
-                      onPress={() => {
-                        tick();
-                        const prevOrigin = locationForDate(locationSchedule, dayKey);
-                        const nextOrigin = locationForDate(locationSchedule, item.key);
-                        setDayKey(item.key);
-                        setSlot(undefined);
-                        // Preserve travel fee estimate unless the scheduled studio origin actually changed for this date.
-                        // Any date change invalidates the drive estimate: it was computed for the old date's origin.
-                        if (item.key !== dayKey || prevOrigin !== nextOrigin) {
-                          estimateSeq.current += 1;
-                          setEstimate({ status: "idle" });
-                        }
-                      }}
-                      className={cn("min-h-[76px] w-[60px] items-center justify-center rounded-card border-hairline active:opacity-70", selected ? "border-primary bg-primary" : "border-foreground/15 bg-card", closed && "opacity-40")}
-                    >
-                      <Text className={cn("font-body-medium text-[12px]", selected ? "text-primary-foreground" : "text-muted-foreground")}>{item.weekday}</Text>
-                      <Text className={cn("font-display text-[26px] leading-[30px]", selected ? "text-primary-foreground" : "text-card-foreground")}>{item.day}</Text>
-                      <Text className={cn("font-body-medium text-[12px]", selected ? "text-primary-foreground" : "text-muted-foreground")}>{item.month}</Text>
-                    </Pressable>
-                  );
-                }}
-              />
+              <View accessibilityRole="radiogroup" accessibilityLabel="Date">
+                <FlatList
+                  horizontal
+                  data={days}
+                  keyExtractor={(d) => d.key}
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}
+                  renderItem={({ item }) => {
+                    const selected = item.key === dayKey;
+                    const closed = !item.slots.length;
+                    return (
+                      <Pressable
+                        accessibilityRole="radio"
+                        aria-checked={selected}
+                        aria-disabled={closed}
+                        accessibilityLabel={`${item.weekday} ${item.month} ${item.day}, ${closed ? "no open times" : `${item.slots.length} open times`}`}
+                        disabled={closed}
+                        onPress={() => {
+                          tick();
+                          const prevOrigin = locationForDate(locationSchedule, dayKey);
+                          const nextOrigin = locationForDate(locationSchedule, item.key);
+                          setDayKey(item.key);
+                          setSlot(undefined);
+                          // Preserve travel fee estimate unless the scheduled studio origin actually changed for this date.
+                          // Any date change invalidates the drive estimate: it was computed for the old date's origin.
+                          if (item.key !== dayKey || prevOrigin !== nextOrigin) {
+                            estimateSeq.current += 1;
+                            setEstimate({ status: "idle" });
+                          }
+                        }}
+                        className={cn("min-h-[76px] w-[60px] items-center justify-center rounded-card border-hairline active:opacity-70", selected ? "border-primary bg-primary" : "border-foreground/15 bg-card", closed && "opacity-40")}
+                      >
+                        <Text className={cn("font-body-medium text-[12px]", selected ? "text-primary-foreground" : "text-muted-foreground")}>{item.weekday}</Text>
+                        <Text className={cn("font-display text-[26px] leading-[30px]", selected ? "text-primary-foreground" : "text-card-foreground")}>{item.day}</Text>
+                        <Text className={cn("font-body-medium text-[12px]", selected ? "text-primary-foreground" : "text-muted-foreground")}>{item.month}</Text>
+                      </Pressable>
+                    );
+                  }}
+                />
+              </View>
               <View className="gap-item px-margin">
                 {day ? (
                   <Text nativeID="book-selected-date" accessibilityRole="header" accessibilityLiveRegion="polite" className="font-body-semibold text-[15px] text-foreground">
@@ -776,30 +777,32 @@ export default function BookScreen() {
                   </Text>
                 ) : null}
                 {day ? (
-                  groups.map((g) => (
-                    <View key={g.part} className="gap-stack">
-                      <Text className="font-body-semibold text-[13px] text-muted-foreground">{g.part}</Text>
-                      <View className="flex-row flex-wrap gap-stack">
-                        {g.slots.map((s) => {
-                          const selected = s === slot;
-                          return (
-                            <Pressable
-                              key={s}
-                              accessibilityRole="button"
-                              aria-selected={selected}
-                              onPress={() => {
-                                tick();
-                                setSlot(s);
-                              }}
-                              className={cn("min-h-[44px] min-w-[96px] items-center justify-center rounded-full border-hairline px-inset active:opacity-70", selected ? "border-primary bg-primary" : "border-foreground/20 bg-card")}
-                            >
-                              <Text className={cn("font-body-medium text-[15px]", selected ? "text-primary-foreground" : "text-card-foreground")}>{timeLabel(s)}</Text>
-                            </Pressable>
-                          );
-                        })}
+                  <View accessibilityRole="radiogroup" accessibilityLabel={`Times for ${day.weekday}, ${day.month} ${day.day}`} className="gap-item">
+                    {groups.map((g) => (
+                      <View key={g.part} className="gap-stack">
+                        <Text className="font-body-semibold text-[13px] text-muted-foreground">{g.part}</Text>
+                        <View className="flex-row flex-wrap gap-stack">
+                          {g.slots.map((s) => {
+                            const selected = s === slot;
+                            return (
+                              <Pressable
+                                key={s}
+                                accessibilityRole="radio"
+                                aria-checked={selected}
+                                onPress={() => {
+                                  tick();
+                                  setSlot(s);
+                                }}
+                                className={cn("min-h-[44px] min-w-[96px] items-center justify-center rounded-full border-hairline px-inset active:opacity-70", selected ? "border-primary bg-primary" : "border-foreground/20 bg-card")}
+                              >
+                                <Text className={cn("font-body-medium text-[15px]", selected ? "text-primary-foreground" : "text-card-foreground")}>{timeLabel(s)}</Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
                       </View>
-                    </View>
-                  ))
+                    ))}
+                  </View>
                 ) : (
                   <Text className="text-[15px] leading-[21px] text-foreground">Pick a day to see start times.</Text>
                 )}
@@ -933,13 +936,25 @@ export default function BookScreen() {
           ) : (
             <View onLayout={(e) => setFormHeight(e.nativeEvent.layout.height)} className="gap-item">
               <View className="gap-stack">
-                <Input ref={nameRef} nativeID="book-name" aria-invalid={Boolean(show(problems.name))} value={name} onChangeText={setName} placeholder="Your full name" autoComplete="name" textContentType="name" accessibilityLabel="Your full name, required" />
+                <View className="gap-inline">
+                  <Text className="font-body-medium text-[13px] text-muted-foreground">Full name</Text>
+                  <Input ref={nameRef} nativeID="book-name" aria-invalid={Boolean(show(problems.name))} value={name} onChangeText={setName} placeholder="Your full name" autoComplete="name" textContentType="name" accessibilityLabel="Your full name, required" />
+                </View>
                 <Problem>{show(problems.name)}</Problem>
-                <Input ref={emailRef} nativeID="book-email" aria-invalid={Boolean(show(problems.email))} value={email} onChangeText={setEmail} placeholder="Email address" keyboardType="email-address" autoCapitalize="none" autoComplete="email" textContentType="emailAddress" accessibilityLabel="Email address, required" />
+                <View className="gap-inline">
+                  <Text className="font-body-medium text-[13px] text-muted-foreground">Email address</Text>
+                  <Input ref={emailRef} nativeID="book-email" aria-invalid={Boolean(show(problems.email))} value={email} onChangeText={setEmail} placeholder="Email address" keyboardType="email-address" autoCapitalize="none" autoComplete="email" textContentType="emailAddress" accessibilityLabel="Email address, required" />
+                </View>
                 <Problem>{show(problems.email)}</Problem>
-                <Input ref={phoneRef} nativeID="book-phone" aria-invalid={Boolean(show(problems.phone))} value={phone} onChangeText={setPhone} placeholder="Phone number" keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" accessibilityLabel="Phone number, required" />
+                <View className="gap-inline">
+                  <Text className="font-body-medium text-[13px] text-muted-foreground">Phone number</Text>
+                  <Input ref={phoneRef} nativeID="book-phone" aria-invalid={Boolean(show(problems.phone))} value={phone} onChangeText={setPhone} placeholder="Phone number" keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" accessibilityLabel="Phone number, required" />
+                </View>
                 <Problem>{show(problems.phone)}</Problem>
-                <Input value={notes} onChangeText={setNotes} placeholder="Notes for Faith (optional)" multiline className="min-h-[88px]" textAlignVertical="top" accessibilityLabel="Notes for Faith, optional" />
+                <View className="gap-inline">
+                  <Text className="font-body-medium text-[13px] text-muted-foreground">Notes for Faith (optional)</Text>
+                  <Input value={notes} onChangeText={setNotes} placeholder="Notes for Faith (optional)" multiline className="min-h-[88px]" textAlignVertical="top" accessibilityLabel="Notes for Faith, optional" />
+                </View>
               </View>
 
               {q && !q.needsChoice ? (

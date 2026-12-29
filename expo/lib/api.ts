@@ -65,8 +65,15 @@ export async function readSiteImages(): Promise<SiteImageRow[]> {
   return unwrap(await db().from("site_images").select("*").order("updated_at", { ascending: true }));
 }
 
-const BOOKING_CLIENT_COLUMNS =
+const BOOKING_CLIENT_COLUMNS_LEGACY =
   "id,client_name,client_email,client_phone,service_name,duration_minutes,estimated_total,appointment_time,appointment_label,deposit_amount,status,source,notes,proof_path,proof_uploaded_at,confirmed_by,confirmed_at,created_at,cal_booking_uid,user_id,email_updates_opt_in,sms_updates_opt_in,sms_consent_at,client_change_request,client_change_requested_at,hair_photo_paths,hair_photo_received_at,hair_photo_reminded_at";
+
+const BOOKING_CLIENT_COLUMNS = `${BOOKING_CLIENT_COLUMNS_LEGACY},payment_choice,amount_paid`;
+
+function isMissingColumnError(error: { code?: string; message?: string } | null | undefined, columnPattern: RegExp): boolean {
+  if (!error) return false;
+  return error.code === "PGRST204" || error.code === "42703" || columnPattern.test(error.message ?? "");
+}
 
 /** Generates a 64-character lowercase hex access token for guest booking ownership verification. */
 export function generateBookingAccessToken(): string {
@@ -90,6 +97,8 @@ export interface NewBooking {
   appointment_time: string;
   appointment_label: string;
   deposit_amount: number;
+  payment_choice?: "deposit" | "full";
+  amount_paid?: number;
   notes: string;
   email_updates_opt_in: boolean;
   sms_updates_opt_in: boolean;
@@ -99,22 +108,20 @@ export interface NewBooking {
 
 /** A booking request, saved awaiting Faith's confirmation and deposit, the same way her website saves one. */
 export async function createBooking(booking: NewBooking): Promise<void> {
-  const row = {
+  const row: Record<string, unknown> = {
     ...booking,
     status: "pending_deposit",
     source: "site_request",
     sms_consent_at: booking.sms_updates_opt_in ? new Date().toISOString() : null,
   };
-  let res = await db().from("bookings").insert(row);
+  let res = await db().from("bookings").insert(row as never);
   if (
     res.error &&
-    row.booking_access_token_hash !== undefined &&
-    (res.error.code === "PGRST204" ||
-      res.error.code === "42703" ||
-      /booking_access_token_hash/i.test(res.error.message ?? ""))
+    (row.payment_choice !== undefined || row.amount_paid !== undefined) &&
+    isMissingColumnError(res.error, /payment_choice|amount_paid/i)
   ) {
-    const { booking_access_token_hash: _omit, ...legacyRow } = row;
-    res = await db().from("bookings").insert(legacyRow);
+    const { payment_choice: _pc, amount_paid: _ap, ...withoutPaymentLedger } = row;
+    res = await db().from("bookings").insert(withoutPaymentLedger as never);
   }
   check(res);
 }
@@ -174,7 +181,12 @@ export async function sendBookingNotification(input: {
 // ---- A signed-in client ------------------------------------------------------------------------------------------
 
 export async function readMyBookings(userId: string): Promise<BookingRow[]> {
-  return unwrap(await db().from("bookings").select(BOOKING_CLIENT_COLUMNS).eq("user_id", userId).order("created_at", { ascending: false }).limit(200));
+  const res = await db().from("bookings").select(BOOKING_CLIENT_COLUMNS).eq("user_id", userId).order("created_at", { ascending: false }).limit(200);
+  if (res.error && isMissingColumnError(res.error, /payment_choice|amount_paid/i)) {
+    const legacy = await db().from("bookings").select(BOOKING_CLIENT_COLUMNS_LEGACY).eq("user_id", userId).order("created_at", { ascending: false }).limit(200);
+    return unwrap(legacy as { data: BookingRow[] | null; error: { message: string } | null });
+  }
+  return unwrap(res as { data: BookingRow[] | null; error: { message: string } | null });
 }
 
 export async function readMyProfile(userId: string): Promise<ProfileRow | null> {
@@ -245,11 +257,28 @@ export async function readAdminEmailAllowed(email: string): Promise<boolean> {
 }
 
 export async function readAllBookings(): Promise<BookingRow[]> {
-  return unwrap(await db().from("bookings").select(BOOKING_CLIENT_COLUMNS).order("created_at", { ascending: false }).limit(1000));
+  const res = await db().from("bookings").select(BOOKING_CLIENT_COLUMNS).order("created_at", { ascending: false }).limit(1000);
+  if (res.error && isMissingColumnError(res.error, /payment_choice|amount_paid/i)) {
+    const legacy = await db().from("bookings").select(BOOKING_CLIENT_COLUMNS_LEGACY).order("created_at", { ascending: false }).limit(1000);
+    return unwrap(legacy as { data: BookingRow[] | null; error: { message: string } | null });
+  }
+  return unwrap(res as { data: BookingRow[] | null; error: { message: string } | null });
 }
 
-export async function updateBooking(id: string, patch: Partial<Pick<BookingRow, "status" | "confirmed_by" | "confirmed_at" | "appointment_time" | "appointment_label" | "notes">>): Promise<void> {
-  check(await db().from("bookings").update(patch).eq("id", id));
+export async function updateBooking(
+  id: string,
+  patch: Partial<Pick<BookingRow, "status" | "confirmed_by" | "confirmed_at" | "appointment_time" | "appointment_label" | "notes" | "payment_choice" | "amount_paid">>,
+): Promise<void> {
+  let res = await db().from("bookings").update(patch).eq("id", id);
+  if (
+    res.error &&
+    (patch.payment_choice !== undefined || patch.amount_paid !== undefined) &&
+    isMissingColumnError(res.error, /payment_choice|amount_paid/i)
+  ) {
+    const { payment_choice: _pc, amount_paid: _ap, ...legacyPatch } = patch;
+    res = await db().from("bookings").update(legacyPatch).eq("id", id);
+  }
+  check(res);
 }
 
 export async function deleteBooking(id: string): Promise<void> {

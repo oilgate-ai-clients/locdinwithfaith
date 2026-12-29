@@ -1,6 +1,6 @@
 import { router } from "expo-router";
 import { SymbolIcon as SymbolView } from "@/components/symbol-icon";
-import { useState } from "react";
+import { type ComponentRef, useCallback, useEffect, useRef, useState } from "react";
 import { Modal, Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -13,27 +13,43 @@ import { night, useThemeColors } from "@/lib/theme";
 
 export const TOP_BAR_HEIGHT = 48;
 
-const NO_FOCUS_BOX =
-  Platform.OS === "web"
-    ? ({
-        outlineStyle: "none",
-        outlineWidth: 0,
-        boxShadow: "none",
-        borderWidth: 0,
-        borderColor: "transparent",
-      } as object)
-    : { borderWidth: 0 };
-
 /**
  * The account circle: 28 by 28. A clean person icon while nobody is signed in, the person's initial on pink
- * once they are - NO square border or focus box around it.
+ * once they are - NO square border or focus box on pointer click; crisp :focus-visible ring on keyboard nav.
  */
 function AccountCircle() {
   const insets = useSafeAreaInsets();
   const auth = useAuth();
   const { pendingDecisionsCount } = useStudio();
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<ComponentRef<typeof Pressable>>(null);
   const signedIn = Boolean(auth.session);
+  const closeMenu = useCallback((restoreFocus = false) => {
+    setOpen(false);
+    if (restoreFocus && Platform.OS === "web") {
+      setTimeout(() => {
+        (triggerRef.current as unknown as { focus?: () => void } | null)?.focus?.();
+      }, 0);
+    }
+  }, []);
+  useEffect(() => {
+    if (!open || Platform.OS !== "web") return;
+    const win = globalThis as {
+      addEventListener?: (type: string, listener: (e: { key?: string; preventDefault?: () => void }) => void) => void;
+      removeEventListener?: (type: string, listener: (e: { key?: string; preventDefault?: () => void }) => void) => void;
+    };
+    if (!win.addEventListener || !win.removeEventListener) return;
+    const onKeyDown = (e: { key?: string; preventDefault?: () => void }) => {
+      if (e.key === "Escape") {
+        e.preventDefault?.();
+        closeMenu(true);
+      }
+    };
+    win.addEventListener("keydown", onKeyDown);
+    return () => {
+      win.removeEventListener?.("keydown", onKeyDown);
+    };
+  }, [open, closeMenu]);
   const go = (path: "/sign-in" | "/account" | "/admin" | "/admin/settings" | "/admin/decisions") => {
     setOpen(false);
     router.push(path);
@@ -72,11 +88,11 @@ function AccountCircle() {
   return (
     <>
       <Pressable
+        ref={triggerRef}
         accessibilityRole="button"
         accessibilityLabel={signedIn ? `Account, signed in as ${auth.email}` : "Account"}
         aria-expanded={open}
         onPress={() => setOpen(true)}
-        style={NO_FOCUS_BOX}
         className="faith-avatar-btn min-h-[44px] min-w-[44px] items-center justify-center rounded-full active:opacity-70"
       >
         {signedIn ? (
@@ -97,10 +113,18 @@ function AccountCircle() {
           </View>
         )}
       </Pressable>
-      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)} statusBarTranslucent>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close account menu" onPress={() => setOpen(false)} style={{ flex: 1 }}>
+      <Modal visible={open} transparent animationType="fade" onRequestClose={() => closeMenu(true)} statusBarTranslucent>
+        <View style={{ flex: 1 }}>
+          <Pressable
+            accessible={false}
+            accessibilityElementsHidden
+            importantForAccessibility="no"
+            onPress={() => closeMenu(true)}
+            style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
+          />
           <View
             accessibilityRole="menu"
+            accessibilityLabel="Account menu"
             className="rounded-card border-hairline border-foreground/20 bg-card px-inset py-stack"
             style={{ position: "absolute", top: insets.top + TOP_BAR_HEIGHT, right: 12, width: 248 }}
           >
@@ -127,7 +151,7 @@ function AccountCircle() {
                 key={item.label}
                 accessibilityRole="menuitem"
                 onPress={item.onPress}
-                style={item.separated ? [NO_FOCUS_BOX, { marginTop: 4, borderTopWidth: 1, borderTopColor: "rgba(128,128,128,0.25)" }] : NO_FOCUS_BOX}
+                style={item.separated ? { marginTop: 4, borderTopWidth: 1, borderTopColor: "rgba(128,128,128,0.25)" } : undefined}
                 className="min-h-[44px] flex-row items-center justify-between gap-item active:opacity-60"
               >
                 <Text className="font-body-medium text-base text-primary">{item.label}</Text>
@@ -147,7 +171,7 @@ function AccountCircle() {
               </Pressable>
             ))}
           </View>
-        </Pressable>
+        </View>
       </Modal>
     </>
   );
@@ -184,7 +208,14 @@ export function TopBar({ back = false, onNight = false, floating = false }: { ba
             justifyContent: "center",
           }}
         >
-          <Signature height={36} onNight={onNight} />
+          <Pressable
+            accessibilityRole="link"
+            accessibilityLabel="Loc'd In with Faith, Home"
+            onPress={() => router.dismissTo("/")}
+            className="h-[40px] items-center justify-center rounded-sm px-inline active:opacity-70"
+          >
+            <Signature height={36} onNight={onNight} />
+          </Pressable>
         </View>
 
         {/* Left slot: Back button only when requested (zero hamburger menu) */}
@@ -194,7 +225,6 @@ export function TopBar({ back = false, onNight = false, floating = false }: { ba
               accessibilityRole="button"
               accessibilityLabel="Back"
               onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))}
-              style={NO_FOCUS_BOX}
               className="min-h-[44px] min-w-[44px] items-center justify-center rounded-full active:opacity-60"
             >
               <SymbolView {...symbolProps("chevron.left")} size={22} tintColor={ink} />
