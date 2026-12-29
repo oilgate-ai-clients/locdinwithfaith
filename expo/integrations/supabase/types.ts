@@ -38,6 +38,7 @@ export type Database = {
           notes: string
           proof_path: string | null
           proof_uploaded_at: string | null
+          received_notification_sent_at: string | null
           service_name: string
           sms_consent_at: string | null
           sms_updates_opt_in: boolean
@@ -71,6 +72,7 @@ export type Database = {
           notes?: string
           proof_path?: string | null
           proof_uploaded_at?: string | null
+          received_notification_sent_at?: string | null
           service_name?: string
           sms_consent_at?: string | null
           sms_updates_opt_in?: boolean
@@ -103,6 +105,7 @@ export type Database = {
           notes?: string
           proof_path?: string | null
           proof_uploaded_at?: string | null
+          received_notification_sent_at?: string | null
           service_name?: string
           sms_consent_at?: string | null
           sms_updates_opt_in?: boolean

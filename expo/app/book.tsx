@@ -37,8 +37,41 @@ import { symbolProps } from "@/lib/symbols";
 import { useThemeColors } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
-declare const window: { location: { origin: string; assign: (url: string) => void } } | undefined;
+interface TurnstileApi {
+  render: (
+    container: unknown,
+    options: {
+      sitekey: string;
+      callback?: (token: string) => void;
+      "expired-callback"?: () => void;
+      "error-callback"?: () => void;
+    },
+  ) => string;
+  remove: (widgetId: string) => void;
+}
 
+declare const window:
+  | {
+      location: { origin: string; assign: (url: string) => void };
+      turnstile?: TurnstileApi;
+    }
+  | undefined;
+
+declare const document:
+  | {
+      querySelector: (selector: string) => { addEventListener: (event: string, cb: () => void, opts?: { once?: boolean }) => void } | null;
+      createElement: (tag: string) => {
+        src: string;
+        async: boolean;
+        defer: boolean;
+        dataset: Record<string, string>;
+        addEventListener: (event: string, cb: () => void, opts?: { once?: boolean }) => void;
+      };
+      head: { appendChild: (node: unknown) => void };
+    }
+  | undefined;
+
+const TURNSTILE_SITE_KEY = process.env.EXPO_PUBLIC_TURNSTILE_SITE_KEY ?? "";
 const STEPS = ["Location", "Services", "Date & Time", "Checkout"] as const;
 const PROGRESS_HEIGHT = 56;
 
@@ -165,6 +198,8 @@ export default function BookScreen() {
   const [sent, setSent] = useState<"no" | "sending" | "sent" | "previewed">("no");
   const [checkoutNote, setCheckoutNote] = useState<string | undefined>();
   const [sendProblem, setSendProblem] = useState<string | undefined>();
+  const [turnstileToken, setTurnstileToken] = useState<string | undefined>();
+  const turnstileRef = useRef<unknown>(null);
   const previewed = sent === "sent" || sent === "previewed";
   const [formHeight, setFormHeight] = useState(0);
   const [busy, setBusy] = useState<Busy[]>([]);
@@ -221,6 +256,53 @@ export default function BookScreen() {
   useEffect(() => {
     if (location === "mobile" && !mobileOffered) setLocation(undefined);
   }, [location, mobileOffered]);
+
+  // On web, mount Cloudflare Turnstile during checkout review when EXPO_PUBLIC_TURNSTILE_SITE_KEY is configured.
+  useEffect(() => {
+    if (Platform.OS !== "web" || !TURNSTILE_SITE_KEY || !reviewing || previewed || typeof window === "undefined" || typeof document === "undefined") {
+      return;
+    }
+    let cancelled = false;
+    let widgetId: string | undefined;
+
+    const mountWidget = () => {
+      if (cancelled || !window?.turnstile || !turnstileRef.current) return;
+      widgetId = window.turnstile.render(turnstileRef.current, {
+        sitekey: TURNSTILE_SITE_KEY,
+        callback: (token) => setTurnstileToken(token),
+        "expired-callback": () => setTurnstileToken(undefined),
+        "error-callback": () => setTurnstileToken(undefined),
+      });
+    };
+
+    if (window.turnstile) {
+      mountWidget();
+    } else {
+      const existing = document.querySelector('script[data-turnstile="1"]');
+      if (existing) {
+        existing.addEventListener("load", mountWidget, { once: true });
+      } else {
+        const script = document.createElement("script");
+        script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+        script.async = true;
+        script.defer = true;
+        script.dataset.turnstile = "1";
+        script.addEventListener("load", mountWidget, { once: true });
+        document.head.appendChild(script);
+      }
+    }
+
+    return () => {
+      cancelled = true;
+      if (widgetId && window?.turnstile) {
+        try {
+          window.turnstile.remove(widgetId);
+        } catch {
+          // Ignore teardown errors if the widget container was already detached.
+        }
+      }
+    };
+  }, [reviewing, previewed]);
 
   const publicStudio = locationSchedule.studioAddress || `${business.street}, ${business.city}`;
   const plan = travelPlan(locationSchedule, dayKey, publicStudio);
@@ -423,10 +505,11 @@ export default function BookScreen() {
         ...(bookingAccessToken ? { bookingAccessToken } : {}),
       });
 
-      // Best-effort initial booking-received notification (server verifies bookingId + opt-ins).
+      // Best-effort initial booking-received notification (server verifies bookingId, Turnstile token & opt-ins).
       sendBookingNotification({
         bookingId,
         type: "booking_received",
+        turnstileToken,
       }).catch(() => undefined);
 
       if (checkout.mode === "stripe_redirect" && checkout.url && Platform.OS === "web" && typeof window !== "undefined" && window) {
@@ -818,6 +901,7 @@ export default function BookScreen() {
                     A post-appointment tip &amp; review prompt follows every visit.
                   </Text>
                   <PaymentMarks />
+                  {Platform.OS === "web" && TURNSTILE_SITE_KEY ? <View ref={turnstileRef as never} nativeID="book-turnstile" /> : null}
                   <Problem>{sendProblem}</Problem>
                   <PillButton
                     label={

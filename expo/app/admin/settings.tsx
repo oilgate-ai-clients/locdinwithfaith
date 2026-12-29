@@ -93,6 +93,10 @@ export default function SettingsScreen() {
   }
 
   async function checkEmail() {
+    if (!auth.isAdmin) {
+      setChecked("Only studio admins can check the admin list.");
+      return;
+    }
     const email = check.trim();
     if (!/^\S+@\S+\.\S+$/.test(email)) return setChecked("Enter an email address to check.");
     try {
@@ -221,14 +225,16 @@ export default function SettingsScreen() {
           </Button>
         </Group>
 
-        <Group title="Admin access">
-          <Text className="text-[15px] leading-[21px] text-foreground">You are signed in as {auth.email}, which is on the studio admin list.</Text>
-          <Field label="Check another email" value={check} onChangeText={setCheck} keyboardType="email-address" autoCapitalize="none" />
-          {checked ? <Text accessibilityLiveRegion="polite" className="font-body-medium text-[15px] leading-[21px] text-foreground">{checked}</Text> : null}
-          <Button variant="tinted" onPress={checkEmail}>
-            Check
-          </Button>
-        </Group>
+        {auth.isAdmin ? (
+          <Group title="Admin access">
+            <Text className="text-[15px] leading-[21px] text-foreground">You are signed in as {auth.email}, which is on the studio admin list.</Text>
+            <Field label="Check another email" value={check} onChangeText={setCheck} keyboardType="email-address" autoCapitalize="none" />
+            {checked ? <Text accessibilityLiveRegion="polite" className="font-body-medium text-[15px] leading-[21px] text-foreground">{checked}</Text> : null}
+            <Button variant="tinted" onPress={checkEmail}>
+              Check
+            </Button>
+          </Group>
+        ) : null}
       </ScrollView>
     </KeyboardAvoidingView>
   );

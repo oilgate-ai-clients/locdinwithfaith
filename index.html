@@ -1,7 +1,41 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag('js',new Date());gtag('config','G-5M1NB9P5ZH',{send_page_view:false});(function(){var l=0;function g(){if(l)return;l=1;var s=document.createElement('script');s.async=true;s.src='https://www.googletagmanager.com/gtag/js?id=G-5M1NB9P5ZH';document.head.appendChild(s);}['pointerdown','keydown','touchstart','scroll'].forEach(function(e){window.addEventListener(e,g,{once:true,passive:true});});window.addEventListener('load',function(){setTimeout(g,6000);},{once:true});})();</script>
+<script>
+(function () {
+  var h = location.hash || '';
+  var q = location.search || '';
+  var isSensitive =
+    /^#(admin|account)\b/i.test(h) ||
+    /access_token=|refresh_token=|error_code=|type=(magiclink|signup|recovery|email)/i.test(h) ||
+    /[?&](auth_target|code|token_hash|ogid)=/i.test(q);
+  if (isSensitive) return;
+
+  window.dataLayer = window.dataLayer || [];
+  window.gtag = function () { window.dataLayer.push(arguments); };
+  window.gtag('js', new Date());
+  window.gtag('config', 'G-5M1NB9P5ZH', { send_page_view: false });
+
+  var loaded = false;
+  function loadPublicScripts() {
+    if (loaded || /^#(admin|account)\b/i.test(location.hash || '')) return;
+    loaded = true;
+    var g = document.createElement('script');
+    g.async = true;
+    g.src = 'https://www.googletagmanager.com/gtag/js?id=G-5M1NB9P5ZH';
+    document.head.appendChild(g);
+  }
+  ['pointerdown', 'keydown', 'touchstart', 'scroll'].forEach(function (ev) {
+    window.addEventListener(ev, loadPublicScripts, { once: true, passive: true });
+  });
+  window.addEventListener('load', function () { setTimeout(loadPublicScripts, 6000); }, { once: true });
+
+  var f = document.createElement('script');
+  f.type = 'module';
+  f.src = 'assets/vendor/oilgate-footer.js?v=20261227';
+  document.head.appendChild(f);
+})();
+</script>
 <link rel="icon" href="favicon.ico" sizes="48x48">
 <link rel="icon" id="faith-icon-32" href="assets/icons/favicon-32.png" type="image/png" sizes="32x32">
 <link rel="icon" id="faith-icon-16" href="assets/icons/favicon-16.png" type="image/png" sizes="16x16">
@@ -21,8 +55,7 @@
 <link rel="stylesheet" href="assets/booking-calendar.css?v=r23-20261216">
 <link rel="stylesheet" href="payments/universal-payments.css?v=r25-20261216">
 <link rel="stylesheet" href="assets/booking-steps.css?v=r26-20261217">
-<!-- Oilgate family footer (Crew x AI), owner rule 2026-12-10. Logos come from oilgateai.com/brand. -->
-<script type="module" src="https://oilgateai.com/brand/footer.js"></script>
+<!-- Oilgate family footer (Crew x AI), owner rule 2026-12-10. Loaded conditionally on public routes via assets/vendor/oilgate-footer.js; logos come from oilgateai.com/brand. -->
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">

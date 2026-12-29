@@ -53,6 +53,47 @@ if (fs.existsSync(jsDir)) {
   console.log('Bundle check skipped (expo/dist JS dir not present)');
 }
 
+// Guardrail 2b: Static supply-chain & admin isolation security guardrail
+const securityTargets = [
+  path.join(ROOT, 'index.html'),
+  ...walk(path.join(ROOT, 'assets'), ['.js', '.mjs']),
+  ...walk(path.join(ROOT, 'supabase', 'functions'), ['.ts', '.js']),
+];
+const unpinnedEsmRe = /https:\/\/esm\.sh\/[^\s'"`]+@(?:2|\d+)(?:['"`/\s]|$)/g;
+const extScriptTagRe = /<script\b[^>]*\bsrc=["']https?:\/\/[^"']+["'][^>]*>/gi;
+
+for (const file of securityTargets) {
+  if (!fs.existsSync(file)) continue;
+  const rel = path.relative(ROOT, file);
+  const txt = fs.readFileSync(file, 'utf8');
+  if (unpinnedEsmRe.test(txt)) {
+    FAILURES.push(`Unpinned esm.sh import in ${rel}`);
+  }
+  unpinnedEsmRe.lastIndex = 0;
+  for (const match of txt.matchAll(extScriptTagRe)) {
+    const tag = match[0];
+    if (!/\bintegrity=["']sha(?:256|384|512)-/.test(tag) || !/\bcrossorigin=["']anonymous["']/i.test(tag)) {
+      FAILURES.push(`External script without SRI and crossorigin in ${rel}: ${tag}`);
+    }
+  }
+}
+
+const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+if (indexHtml.includes('googletagmanager.com/gtag/js') && !indexHtml.includes('^#(admin|account)')) {
+  FAILURES.push('index.html loads gtag without excluding #admin and auth callbacks');
+}
+for (const reqFile of [
+  'supabase/functions/deno.json',
+  'supabase/functions/deno.lock',
+  'expo/public/_headers',
+  'assets/vendor/supabase-js.mjs',
+  'assets/vendor/oilgate-footer.js',
+]) {
+  if (!fs.existsSync(path.join(ROOT, reqFile))) {
+    FAILURES.push(`Missing required security file: ${reqFile}`);
+  }
+}
+
 // Guardrail 3: Live Playwright check across desktop & mobile (unless --skip-live)
 if (!process.argv.includes('--skip-live')) {
   const pwCandidates = [

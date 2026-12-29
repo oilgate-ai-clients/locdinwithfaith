@@ -6,7 +6,7 @@
 //   LITELLM_FREE_API_KEY   (required — free-tier LiteLLM key ONLY)
 //   LITELLM_FREE_MODEL     (optional — defaults to gemini-3.8-flash-free; MUST match *-free allowlist)
 
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.120.1";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
