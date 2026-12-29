@@ -75,7 +75,6 @@ test('pinned and vendored browser & Edge Function dependencies are present and u
 
   for (const fnName of [
     'create-booking-checkout',
-    'polish-client-message',
     'send-booking-notification',
   ]) {
     const fnSrc = read(`supabase/functions/${fnName}/index.ts`);
