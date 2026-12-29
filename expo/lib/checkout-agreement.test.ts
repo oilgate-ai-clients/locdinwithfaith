@@ -95,3 +95,60 @@ test("An unpicked option offers no payment at all", () => {
   expect(q.needsChoice).toBe(true);
   expect(checkoutRoutes(q)).toEqual({ deposit: false, full: false });
 });
+
+test("Server checkout guard rejects cancelled, completed, and no_show bookings even if legacy status is still pending_deposit", () => {
+  const bookingId = "00000000-0000-0000-0000-000000000001";
+  const baseBooking = {
+    id: bookingId,
+    service_name: "Retwist + Style",
+    deposit_amount: 20,
+    estimated_total: 70,
+    status: "pending_deposit",
+    notes: "",
+  };
+
+  for (const status of ["confirmed", "cancelled", "completed", "no_show"]) {
+    const v = evaluateCheckout({
+      booking: { ...baseBooking, status },
+      paymentChoice: "deposit",
+      gate: GATE_OPEN,
+      menu: SERVER_MENU,
+    });
+    expect(v.ok).toBe(false);
+    if (!v.ok) expect(v.reason).toBe("not_awaiting_payment");
+  }
+
+  for (const outcome of ["cancelled", "completed", "no_show"]) {
+    const outcomesJson = JSON.stringify({ [bookingId]: { outcome, at: "2026-12-28T00:00:00Z" } });
+    const v = evaluateCheckout({
+      booking: baseBooking,
+      paymentChoice: "deposit",
+      gate: GATE_OPEN,
+      menu: SERVER_MENU,
+      outcomesJson,
+    });
+    expect(v.ok).toBe(false);
+    if (!v.ok) expect(v.reason).toBe("not_awaiting_payment");
+
+    const viaSettings = evaluateCheckout({
+      booking: baseBooking,
+      paymentChoice: "full",
+      gate: GATE_OPEN,
+      menu: SERVER_MENU,
+      settings: { app_booking_outcomes_json: outcomesJson },
+    });
+    expect(viaSettings.ok).toBe(false);
+    if (!viaSettings.ok) expect(viaSettings.reason).toBe("not_awaiting_payment");
+  }
+
+  // An outcome for a different booking does not block this pending_deposit booking.
+  const otherOutcome = JSON.stringify({ "00000000-0000-0000-0000-000000000002": { outcome: "cancelled", at: "2026-12-28T00:00:00Z" } });
+  const allowed = evaluateCheckout({
+    booking: baseBooking,
+    paymentChoice: "deposit",
+    gate: GATE_OPEN,
+    menu: SERVER_MENU,
+    outcomesJson: otherOutcome,
+  });
+  expect(allowed).toEqual({ ok: true, choice: "deposit", amountDollars: 20 });
+});

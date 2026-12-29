@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { phoenixInstant } from "./availability";
-import { analytics, balanceOf, bookingNote, type Booking, mobileAddress, overview, roster, serviceLine, serviceParts, stateOf, travelFeeOf, visitKind } from "./bookings";
+import { analytics, balanceOf, bookingNote, type Booking, clientNote, depositOf, mobileAddress, moneyOf, overview, paymentChoiceOf, roster, serviceLine, serviceParts, splitByTime, stateOf, travelFeeOf, visitKind } from "./bookings";
 
 // Wednesday 16 Dec 2026, noon in Phoenix.
 const now = phoenixInstant("2026-12-16", 720);
@@ -119,4 +119,57 @@ test("The client roster groups bookings by email; visits are completed ones only
   const outcomes = { [rows[0].id]: { outcome: "completed" as const, at: "" }, [rows[1].id]: { outcome: "completed" as const, at: "" } };
   const [done] = roster(rows, profiles, outcomes, now);
   expect([done.visits, done.lastVisit, done.outstanding, done.nextVisit]).toEqual([2, Date.parse(rows[1].appointment_time!), 230, Date.parse(rows[2].appointment_time!)]);
+});
+
+test("Confirmed pay-in-full bookings show $0 balance due and count full collected payment in overview and analytics", () => {
+  const paidFull = booking({
+    day: "2026-12-18",
+    estimated_total: 70,
+    deposit_amount: 20,
+    payment_choice: "full",
+    amount_paid: 70,
+    notes: bookingNote("Please use light oil", undefined, "Pay in full upfront ($70)"),
+  });
+  const legacyFull = booking({
+    day: "2026-12-19",
+    estimated_total: 85,
+    deposit_amount: 20,
+    notes: bookingNote("", undefined, "Pay in full upfront ($85)"),
+  });
+  const pendingFull = booking({
+    day: "2026-12-20",
+    estimated_total: 70,
+    deposit_amount: 20,
+    payment_choice: "full",
+    amount_paid: 0,
+    status: "pending_deposit",
+    confirmed_at: null,
+  });
+
+  expect(paymentChoiceOf(paidFull)).toBe("full");
+  expect(paymentChoiceOf(legacyFull)).toBe("full");
+  expect(clientNote(paidFull)).toBe("Please use light oil");
+  expect([depositOf(paidFull), balanceOf(paidFull, "confirmed")]).toEqual([70, 0]);
+  expect([depositOf(legacyFull), balanceOf(legacyFull, "confirmed")]).toEqual([85, 0]);
+  expect([depositOf(pendingFull), balanceOf(pendingFull, "pending")]).toEqual([0, 70]);
+  expect(moneyOf(paidFull, "confirmed")).toMatchObject({ booked: 70, collected: 70, outstanding: 0, unrecorded: 0 });
+  expect(moneyOf(paidFull, "completed")).toMatchObject({ booked: 70, collected: 70, outstanding: 0, unrecorded: 0 });
+
+  const o = overview([paidFull, legacyFull, pendingFull], {}, now);
+  expect([o.depositsCollected, o.balancesDue]).toEqual([155, 0]);
+  const a = analytics([paidFull, legacyFull, pendingFull], {}, now);
+  expect([a.collected, a.balanceDue]).toEqual([155, 0]);
+});
+
+test("Cancelling a future booking with status cancelled moves it to past without needing an outcomes map", () => {
+  const cancelledFuture = booking({
+    day: "2026-12-28",
+    status: "cancelled",
+    confirmed_at: null,
+  });
+  const split = splitByTime([cancelledFuture], now);
+  expect(stateOf(cancelledFuture)).toBe("cancelled");
+  expect(split.upcoming).toEqual([]);
+  expect(split.awaiting).toEqual([]);
+  expect(split.past.map((b) => b.id)).toEqual([cancelledFuture.id]);
 });

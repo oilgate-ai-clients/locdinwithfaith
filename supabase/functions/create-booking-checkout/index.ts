@@ -109,11 +109,11 @@ Deno.serve(async (req: Request) => {
     return json({ error: authCheck.error }, authCheck.status);
   }
 
-  // Launch gate and deposit overrides come from the studio's own saved settings, read with the service role.
+  // Launch gate, booking outcomes, and deposit overrides come from the studio's own saved settings, read with the service role.
   const { data: settingRows } = await adminClient
     .from("site_settings")
     .select("key, value")
-    .in("key", ["app_decisions_json", "deposit_retwist", "deposit_all3", "deposit_reattach", "deposit_mobile"]);
+    .in("key", ["app_decisions_json", "app_booking_outcomes_json", "deposit_retwist", "deposit_all3", "deposit_reattach", "deposit_mobile"]);
   const settings = Object.fromEntries((settingRows ?? []).map((r: { key: string; value: string }) => [r.key, r.value]));
 
   const verdict = evaluateCheckout({
@@ -122,6 +122,7 @@ Deno.serve(async (req: Request) => {
     gate: launchGateFrom(settings.app_decisions_json),
     menu: SERVER_MENU,
     settings,
+    outcomesJson: settings.app_booking_outcomes_json,
   });
   if (!verdict.ok) {
     // No Stripe call, no session, no payment intent. The request stays saved for Faith to confirm.

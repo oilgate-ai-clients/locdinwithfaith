@@ -1974,9 +1974,16 @@ function renderClientBookings(rows = [], note = '') {
     return;
   }
   list.replaceChildren(...rows.map(row => {
-    const isConfirmed = row.status === 'confirmed';
-    const badgeText = isConfirmed ? 'Confirmed' : 'Pending deposit';
-    const badgeClass = isConfirmed ? 'ok' : 'warn';
+    const statusMeta = {
+      confirmed: { text: 'Confirmed', cls: 'ok' },
+      completed: { text: 'Completed', cls: 'ok' },
+      cancelled: { text: 'Cancelled', cls: 'muted' },
+      no_show: { text: 'No-show', cls: 'muted' },
+      pending_deposit: { text: 'Pending deposit', cls: 'warn' },
+    };
+    const meta = statusMeta[row.status] || statusMeta.pending_deposit;
+    const badgeText = meta.text;
+    const badgeClass = meta.cls;
     const whenText = row.appointment_time
       ? formatDateTime(row.appointment_time)
       : (row.appointment_label || 'Pending date');
@@ -2041,7 +2048,7 @@ function renderClientBookings(rows = [], note = '') {
     const actions = document.createElement('div');
     actions.className = 'client-appt-actions';
 
-    if (!isConfirmed) {
+    if (row.status === 'pending_deposit') {
       const payLink = document.createElement('a');
       payLink.href = '#book';
       payLink.className = 'btn btn-dark btn-sm';

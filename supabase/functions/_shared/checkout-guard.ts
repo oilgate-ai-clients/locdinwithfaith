@@ -34,6 +34,7 @@ export interface ServerService {
 }
 
 export interface CheckoutBooking {
+  id?: string;
   service_name: string;
   deposit_amount: number | string | null;
   estimated_total: number | string | null;
@@ -87,6 +88,26 @@ export function splitServiceLine(line: string): { base: string; addOns: string[]
   return { base: (base ?? "").trim(), addOns: extras ? extras.split(",").map((a) => a.trim()).filter(Boolean) : [] };
 }
 
+const CLOSED_OUTCOMES = new Set(["cancelled", "completed", "no_show"]);
+
+/** Reads app_booking_outcomes_json and returns any closed outcome recorded for bookingId. */
+export function closedOutcomeFrom(
+  raw: string | null | undefined,
+  bookingId: string | null | undefined,
+): "cancelled" | "completed" | "no_show" | undefined {
+  if (!raw || !bookingId) return undefined;
+  try {
+    const saved = JSON.parse(raw) as Record<string, { outcome?: unknown } | undefined>;
+    const outcome = saved?.[bookingId]?.outcome;
+    if (typeof outcome === "string" && CLOSED_OUTCOMES.has(outcome)) {
+      return outcome as "cancelled" | "completed" | "no_show";
+    }
+  } catch {
+    // Malformed outcomes JSON falls back to booking.status.
+  }
+  return undefined;
+}
+
 export function evaluateCheckout(input: {
   booking: CheckoutBooking;
   paymentChoice: unknown;
@@ -94,6 +115,8 @@ export function evaluateCheckout(input: {
   menu: ServerService[];
   /** The studio's saved site settings that may override deposits (deposit_retwist, …). */
   settings?: Record<string, string>;
+  /** Raw app_booking_outcomes_json from site_settings (falls back to settings.app_booking_outcomes_json). */
+  outcomesJson?: string | null;
 }): CheckoutVerdict {
   const { booking, gate, menu } = input;
   const refuse = (reason: CheckoutRefusal, message = CONFIRM): CheckoutVerdict => ({ ok: false, reason, message });
@@ -101,7 +124,10 @@ export function evaluateCheckout(input: {
   if (!gate.approvePricing || !gate.connectStripe) {
     return refuse("launch_gate_incomplete", "Online card checkout is not open yet. Your request is saved with Faith, and no card was charged.");
   }
-  if (booking.status !== "pending_deposit") return refuse("not_awaiting_payment", "This booking is not awaiting payment.");
+  const closedOutcome = closedOutcomeFrom(input.outcomesJson ?? input.settings?.app_booking_outcomes_json, booking.id);
+  if (booking.status !== "pending_deposit" || closedOutcome) {
+    return refuse("not_awaiting_payment", "This booking is not awaiting payment.");
+  }
 
   const { base, addOns } = splitServiceLine(booking.service_name ?? "");
   const service = menu.find((s) => s.name === base);
