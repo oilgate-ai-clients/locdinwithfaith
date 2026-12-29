@@ -1,18 +1,20 @@
 import type { SFSymbol } from "expo-symbols";
 import { SymbolIcon as SymbolView } from "@/components/symbol-icon";
 import type { ReactNode } from "react";
-import { Pressable, type TextInputProps, View } from "react-native";
+import { Platform, Pressable, type TextInputProps, View } from "react-native";
 
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { SkeletonCard } from "@/components/ui/Skeleton";
 import { Text } from "@/components/ui/Text";
 import { tick } from "@/lib/haptics";
+import { formatUsd } from "@/lib/pricing";
 import { symbolProps } from "@/lib/symbols";
 import { useThemeColors } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 export function usd(amount: number): string {
-  return `$${Math.round(amount).toLocaleString("en-US")}`;
+  return formatUsd(amount);
 }
 
 export function percent(share: number): string {
@@ -61,9 +63,14 @@ export function Panel({ children, className }: { children: ReactNode; className?
 /** One line of a record: what it is, and its value. */
 export function Fact({ label, value }: { label: string; value: string }) {
   return (
-    <View className="min-h-[40px] flex-row items-center justify-between gap-item py-inline">
-      <Text className="text-[15px] text-muted-foreground">{label}</Text>
-      <Text className="flex-1 text-right font-body-medium text-[15px] leading-[21px] text-card-foreground">{value}</Text>
+    <View className="min-h-[40px] min-w-0 flex-row items-center justify-between gap-item py-inline">
+      <Text className="min-w-0 shrink text-[15px] text-muted-foreground">{label}</Text>
+      <Text
+        className="min-w-0 flex-1 shrink text-right font-body-medium text-[15px] leading-[21px] text-card-foreground"
+        style={Platform.OS === "web" ? ({ overflowWrap: "anywhere", wordBreak: "break-word" } as never) : undefined}
+      >
+        {value}
+      </Text>
     </View>
   );
 }
@@ -126,7 +133,7 @@ export function Loading({ rows = 4 }: { rows?: number }) {
   return (
     <View accessibilityLabel="Loading" className="gap-item">
       {Array.from({ length: rows }, (_, i) => (
-        <View key={i} className="h-[64px] rounded-card bg-muted" />
+        <SkeletonCard key={i} />
       ))}
     </View>
   );

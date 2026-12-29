@@ -1,3 +1,4 @@
+import { isValidDuration, MAX_DURATION_MINUTES, MIN_DURATION_MINUTES } from "./availability";
 import { services as published, weeklyHours as publishedHours, type Service } from "./catalog";
 
 // How the studio's saved settings (site_settings) shape the menu, the hours and the booking rules. The formats match
@@ -34,7 +35,6 @@ const DEPOSIT_SETTING: Record<string, string> = {
   reattach: "deposit_reattach",
   fullhead: "deposit_reattach",
   treatment: "deposit_retwist",
-  mobile: "deposit_mobile",
 };
 
 export function parseSavedServices(raw: string | undefined | null): SavedService[] {
@@ -109,6 +109,23 @@ export function parseDuration(text: string): number | undefined {
   return Math.round((h ? Number(h[1]) * 60 : 0) + (m ? Number(m[1]) : 0));
 }
 
+/** Validates admin service edits against checkout ($1–$1,000 deposits) and PostgreSQL (15–720 min durations) rules. */
+export function validateServiceMenu(menu: MenuEntry[], travelUnder: number, travelOver: number): string | undefined {
+  const badDeposit = menu.find((e) => !e.name.trim() || !Number.isFinite(e.deposit) || e.deposit < 1 || e.deposit > 1000);
+  if (badDeposit) return `${badDeposit.name.trim() || "A service"} needs a name and a deposit between $1 and $1,000.`;
+  const badDuration = menu.find((e) => {
+    const parsed = parseDuration(e.duration);
+    return parsed !== undefined && !isValidDuration(parsed);
+  });
+  if (badDuration) {
+    return `${badDuration.name.trim() || "A service"} needs a time between ${MIN_DURATION_MINUTES} min and ${MAX_DURATION_MINUTES / 60} hr (${MAX_DURATION_MINUTES} min).`;
+  }
+  if (!Number.isFinite(travelUnder) || travelUnder < 0 || !Number.isFinite(travelOver) || travelOver < 0) {
+    return "Enter both travel fees as dollar amounts.";
+  }
+  return undefined;
+}
+
 /** The services as booking prices them: Faith's saved name, description, deposit, price and time over the published menu. */
 export function liveServices(menu: MenuEntry[]): Service[] {
   return menu
@@ -116,7 +133,8 @@ export function liveServices(menu: MenuEntry[]): Service[] {
     .map((m): Service => {
       const base = published.find((s) => s.key === m.key);
       const price = parsePrice(m.price);
-      const minutes = parseDuration(m.duration);
+      const parsedMinutes = parseDuration(m.duration);
+      const minutes = parsedMinutes !== undefined && isValidDuration(parsedMinutes) ? parsedMinutes : undefined;
       if (!base) {
         return { key: m.key, name: m.name, price: m.price, duration: m.duration, deposit: m.deposit, desc: m.desc, basePrice: price ?? 0, baseMinutes: minutes ?? 60, from: price === undefined || /\+|from/i.test(m.price), addOns: [], photosRequired: false };
       }
