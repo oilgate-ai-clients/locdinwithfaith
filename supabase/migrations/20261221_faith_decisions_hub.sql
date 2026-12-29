@@ -1,4 +1,4 @@
-﻿-- Loc'd In with Faith — Decisions Hub public read keys migration (2026-12-21, idempotent)
+-- Loc'd In with Faith — Decisions Hub public read keys migration (2026-12-21, idempotent)
 -- Project: ibialnlmhcdinleajkud
 
 ALTER TABLE IF EXISTS public.site_settings ENABLE ROW LEVEL SECURITY;
