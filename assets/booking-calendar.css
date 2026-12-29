@@ -363,7 +363,7 @@
 
 @media (min-width: 860px) {
   #book .booking-split-picker {
-    grid-template-columns: minmax(310px, 376px) minmax(0, 1fr);
+    grid-template-columns: minmax(344px, 380px) minmax(0, 1fr);
     align-items: stretch;
   }
 }
@@ -380,7 +380,7 @@
 }
 
 #book #booking-calendar {
-  max-width: 340px;
+  max-width: 344px;
   margin: 0 auto;
 }
 
@@ -403,9 +403,10 @@
 
 #book .cal-nav-btn,
 #book .calendar-heading button {
-  width: 38px;
-  height: 38px;
-  min-height: 38px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0;
   border-radius: 999px;
   border: 1px solid rgba(255, 227, 238, 0.22);
@@ -457,7 +458,7 @@
   width: 100%;
   max-width: 44px;
   aspect-ratio: 1 / 1;
-  min-height: 40px;
+  min-height: 44px;
   margin: 0 auto;
   padding: 0;
   border-radius: 12px;
@@ -571,7 +572,11 @@
 }
 
 #book .slot-period-pill {
-  min-height: 34px;
+  min-height: 44px;
+  min-width: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 0 12px;
   border-radius: 999px;
   border: 1px solid rgba(255, 227, 238, 0.18);
@@ -651,7 +656,7 @@
 }
 
 #book .time-slot {
-  min-height: 42px;
+  min-height: 44px;
   padding: 8px 6px;
   border-radius: 10px;
   border: 1px solid rgba(255, 227, 238, 0.16);
@@ -1030,12 +1035,12 @@
 
   #book .calendar-grid {
     grid-template-columns: repeat(7, minmax(0, 1fr));
-    gap: 4px;
+    gap: 2px;
   }
 
   #book .calendar-day {
-    max-width: none;
-    min-height: 38px;
+    max-width: 44px;
+    min-height: 44px;
     border-radius: 10px;
     font-size: 13px;
   }
@@ -1050,7 +1055,7 @@
   }
 
   #book .time-slot {
-    min-height: 40px;
+    min-height: 44px;
     padding: 8px 4px;
     font-size: 12.5px;
   }
@@ -1311,7 +1316,7 @@
 #book .booking-avail-head { margin: 0; }
 #book .booking-split-picker { gap: 0; }
 #book .booking-cal-pane, #book .booking-slots-pane { padding: 14px 16px; }
-#book .calendar-day { min-height: 36px; max-width: 40px; border-radius: 10px; }
+#book .calendar-day { min-height: 44px; max-width: 44px; border-radius: 10px; }
 #book .fp-hours-hint { margin: 0; padding-block: 8px; }
 #book .client-form { gap: 10px 14px; }
 #book .fp-consent-box { padding: 10px 14px; margin: 0; }
@@ -1322,8 +1327,8 @@
 @media (max-width: 600px) {
   #book .book-shell { padding: 16px 0 36px; }
   #book .book-choice { padding: 12px 14px; }
-  #book .fp-book-card { padding: 16px; gap: 12px; border-radius: 16px; }
-  #book .booking-cal-pane, #book .booking-slots-pane { padding: 12px; }
+  #book .fp-book-card { padding: 14px 8px; gap: 12px; border-radius: 16px; }
+  #book .booking-cal-pane, #book .booking-slots-pane { padding: 12px 4px; }
   #book .booking-running-total { padding: 14px; }
   #book .proof-card { padding: 16px; }
 }
