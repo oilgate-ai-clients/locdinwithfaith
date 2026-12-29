@@ -169,6 +169,9 @@ function createStubSupabase(config: StubConfig): {
 
 const BOOKING_ID = "11111111-1111-4111-8111-111111111111";
 const BASE_NOW = Date.parse("2026-12-27T17:00:00.000Z");
+const DEFAULT_GUEST_TOKEN = "c".repeat(64);
+const DEFAULT_GUEST_TOKEN_HASH = await sha256Hex(DEFAULT_GUEST_TOKEN);
+const DEFAULT_GUEST_TOKEN_EXPIRES_AT = new Date(BASE_NOW + 7 * 24 * 60 * 60 * 1000).toISOString();
 
 function baseEnv(overrides: Record<string, string> = {}): (key: string) => string {
   const map: Record<string, string> = {
@@ -189,8 +192,8 @@ function makeBooking(overrides: Partial<BookingRecord> = {}): BookingRecord {
   return {
     id: BOOKING_ID,
     user_id: null,
-    booking_access_token_hash: null,
-    booking_access_token_expires_at: null,
+    booking_access_token_hash: DEFAULT_GUEST_TOKEN_HASH,
+    booking_access_token_expires_at: DEFAULT_GUEST_TOKEN_EXPIRES_AT,
     client_name: "Guest Client",
     client_email: "guest@example.com",
     client_phone: "(555) 555-0100",
@@ -226,7 +229,7 @@ registerTest("1. Replay rejection: concurrent booking_received requests succeed 
     new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
       method: "POST",
       headers: { "Content-Type": "application/json", "cf-connecting-ip": "203.0.113.10" },
-      body: JSON.stringify({ bookingId: BOOKING_ID, type: "booking_received" }),
+      body: JSON.stringify({ bookingId: BOOKING_ID, type: "booking_received", bookingAccessToken: DEFAULT_GUEST_TOKEN }),
     });
 
   const [r1, r2] = await Promise.all([
@@ -310,7 +313,7 @@ registerTest("3. Guest first SMS and email: missing sms_notifications_live is tr
   const req = new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
     method: "POST",
     headers: { "Content-Type": "application/json", "cf-connecting-ip": "203.0.113.11" },
-    body: JSON.stringify({ bookingId: BOOKING_ID, type: "booking_received" }),
+    body: JSON.stringify({ bookingId: BOOKING_ID, type: "booking_received", bookingAccessToken: DEFAULT_GUEST_TOKEN }),
   });
 
   const res = await handleRequest(req, { createClient: stub.createClient, getEnv: baseEnv(), fetchFn, now: () => BASE_NOW });
@@ -337,7 +340,7 @@ registerTest("3. Guest first SMS and email: missing sms_notifications_live is tr
     new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
       method: "POST",
       headers: { "Content-Type": "application/json", "cf-connecting-ip": "203.0.113.14" },
-      body: JSON.stringify({ bookingId: emptySettingBooking.id, type: "booking_received" }),
+      body: JSON.stringify({ bookingId: emptySettingBooking.id, type: "booking_received", bookingAccessToken: DEFAULT_GUEST_TOKEN }),
     }),
     { createClient: emptySettingStub.createClient, getEnv: baseEnv(), fetchFn, now: () => BASE_NOW },
   );
@@ -362,7 +365,7 @@ registerTest("3. Guest first SMS and email: missing sms_notifications_live is tr
     new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
       method: "POST",
       headers: { "Content-Type": "application/json", "cf-connecting-ip": "203.0.113.15" },
-      body: JSON.stringify({ bookingId: intlBooking.id, type: "booking_received" }),
+      body: JSON.stringify({ bookingId: intlBooking.id, type: "booking_received", bookingAccessToken: DEFAULT_GUEST_TOKEN }),
     }),
     { createClient: intlStub.createClient, getEnv: baseEnv(), fetchFn, now: () => BASE_NOW },
   );
@@ -388,7 +391,7 @@ registerTest("3. Guest first SMS and email: missing sms_notifications_live is tr
       new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
         method: "POST",
         headers: { "Content-Type": "application/json", "cf-connecting-ip": `203.0.113.${16 + idx}` },
-        body: JSON.stringify({ bookingId: unliveBooking.id, type: "booking_received" }),
+        body: JSON.stringify({ bookingId: unliveBooking.id, type: "booking_received", bookingAccessToken: DEFAULT_GUEST_TOKEN }),
       }),
       { createClient: unliveStub.createClient, getEnv: baseEnv(), fetchFn, now: () => BASE_NOW },
     );
@@ -424,7 +427,7 @@ registerTest("4. Server-derived quote rendering: forged deposit_amount=0 and est
   const req = new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
     method: "POST",
     headers: { "Content-Type": "application/json", "cf-connecting-ip": "203.0.113.12" },
-    body: JSON.stringify({ bookingId: BOOKING_ID, type: "booking_received" }),
+    body: JSON.stringify({ bookingId: BOOKING_ID, type: "booking_received", bookingAccessToken: DEFAULT_GUEST_TOKEN }),
   });
 
   const res = await handleRequest(req, { createClient: stub.createClient, getEnv: baseEnv(), fetchFn, now: () => BASE_NOW });
@@ -474,7 +477,7 @@ registerTest("5. Turnstile and IP rate limit reject before database claim or pro
   const validReq1 = new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
     method: "POST",
     headers: { "Content-Type": "application/json", "cf-connecting-ip": "203.0.113.99" },
-    body: JSON.stringify({ bookingId: BOOKING_ID, type: "booking_received", turnstileToken: "valid-token" }),
+    body: JSON.stringify({ bookingId: BOOKING_ID, type: "booking_received", turnstileToken: "valid-token", bookingAccessToken: DEFAULT_GUEST_TOKEN }),
   });
   const okRes = await handleRequest(validReq1, {
     createClient: stub.createClient,
@@ -490,7 +493,7 @@ registerTest("5. Turnstile and IP rate limit reject before database claim or pro
   const validReq2 = new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
     method: "POST",
     headers: { "Content-Type": "application/json", "cf-connecting-ip": "203.0.113.99" },
-    body: JSON.stringify({ bookingId: BOOKING_ID, type: "booking_received", turnstileToken: "valid-token" }),
+    body: JSON.stringify({ bookingId: BOOKING_ID, type: "booking_received", turnstileToken: "valid-token", bookingAccessToken: DEFAULT_GUEST_TOKEN }),
   });
   const limitedRes = await handleRequest(validReq2, {
     createClient: stub.createClient,
@@ -686,7 +689,11 @@ registerTest("9. All existing guest email types still send without regression", 
     const req = new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
       method: "POST",
       headers,
-      body: JSON.stringify({ bookingId: BOOKING_ID, type }),
+      body: JSON.stringify({
+        bookingId: BOOKING_ID,
+        type,
+        ...(type === "booking_received" ? { bookingAccessToken: DEFAULT_GUEST_TOKEN } : {}),
+      }),
     });
     const res = await handleRequest(req, { createClient: stub.createClient, getEnv: baseEnv(), fetchFn, now: () => BASE_NOW });
     assertEquals(res.status, 200, `${type} should return 200`);
@@ -696,7 +703,61 @@ registerTest("9. All existing guest email types still send without regression", 
   }
 });
 
-registerTest("10. Fail-closed Turnstile: unauthenticated booking_received with TURNSTILE_SECRET_KEY unset returns 503 without claiming or calling providers", async () => {
+registerTest("10. booking_received merges site_settings.services_json for edited prices, deposits, and custom services", async () => {
+  const servicesJson = JSON.stringify([
+    { key: "retwist", name: "Signature Retwist", price: "$95", deposit: 30, active: true },
+    { key: "custom-abc1", name: "Loc Detox Spa", price: "$120", deposit: 35, active: true },
+  ]);
+
+  for (const scenario of [
+    {
+      serviceName: "Signature Retwist with Wash",
+      expectedLine: "Deposit: $30 toward $110 estimated total",
+      ip: "203.0.113.41",
+    },
+    {
+      serviceName: "Loc Detox Spa",
+      expectedLine: "Deposit: $35 toward $120 estimated total",
+      ip: "203.0.113.42",
+    },
+  ]) {
+    const booking = makeBooking({
+      service_name: scenario.serviceName,
+      deposit_amount: 1,
+      estimated_total: 2,
+      email_updates_opt_in: true,
+      sms_updates_opt_in: false,
+    });
+    const stub = createStubSupabase({
+      bookings: [booking],
+      settings: {
+        services_json: servicesJson,
+        deposit_retwist: "20",
+      },
+    });
+    let capturedHtml = "";
+    const fetchFn: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("api.resend.com")) {
+        const payload = JSON.parse(String(init?.body ?? "{}")) as { html?: string };
+        capturedHtml = payload.html ?? "";
+        return new Response(JSON.stringify({ id: "email_services_json" }), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch to ${url}`);
+    };
+
+    const req = new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "cf-connecting-ip": scenario.ip },
+      body: JSON.stringify({ bookingId: BOOKING_ID, type: "booking_received", bookingAccessToken: DEFAULT_GUEST_TOKEN }),
+    });
+    const res = await handleRequest(req, { createClient: stub.createClient, getEnv: baseEnv(), fetchFn, now: () => BASE_NOW });
+    assertEquals(res.status, 200);
+    assert(capturedHtml.includes(scenario.expectedLine), `Expected ${scenario.expectedLine} in HTML, got: ${capturedHtml}`);
+  }
+});
+
+registerTest("11. Fail-closed Turnstile: unauthenticated booking_received with TURNSTILE_SECRET_KEY unset returns 503 without claiming or calling providers", async () => {
   let claimAttempts = 0;
   let providerCalls = 0;
   const booking = makeBooking();
@@ -716,7 +777,7 @@ registerTest("10. Fail-closed Turnstile: unauthenticated booking_received with T
   const unauthReq = new Request("https://stub.supabase.local/functions/v1/send-booking-notification", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ bookingId: BOOKING_ID, type: "booking_received" }),
+    body: JSON.stringify({ bookingId: BOOKING_ID, type: "booking_received", bookingAccessToken: DEFAULT_GUEST_TOKEN }),
   });
 
   const unauthRes = await handleRequest(unauthReq, {
@@ -732,7 +793,7 @@ registerTest("10. Fail-closed Turnstile: unauthenticated booking_received with T
   assertEquals(providerCalls, 0, "must not call Resend or Twilio when failing closed");
 });
 
-registerTest("11. Booking ownership on booking_received: enforces owner JWT, guest bookingAccessToken, or studio admin before claim/providers", async () => {
+registerTest("12. Booking ownership on booking_received: enforces owner JWT, guest bookingAccessToken, or studio admin before claim/providers", async () => {
   const USER_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const USER_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
   const VALID_TOKEN = "a".repeat(64);
@@ -753,7 +814,7 @@ registerTest("11. Booking ownership on booking_received: enforces owner JWT, gue
   };
 
   // A) Signed-in booking owned by USER_A
-  const ownedBooking = makeBooking({ user_id: USER_A });
+  const ownedBooking = makeBooking({ user_id: USER_A, booking_access_token_hash: null, booking_access_token_expires_at: null });
   const ownedStub = createStubSupabase({
     bookings: [ownedBooking],
     authUsers: { "jwt-user-a": USER_A, "jwt-user-b": USER_B },
@@ -886,6 +947,37 @@ registerTest("11. Booking ownership on booking_received: enforces owner JWT, gue
   assertEquals(claimAttempts, 2);
   assertEquals(providerCalls, 2);
 
+  // Tokenless guest booking fails closed with 403
+  const tokenlessGuestId = "56666666-6666-4666-8666-666666666666";
+  const tokenlessGuest = makeBooking({
+    id: tokenlessGuestId,
+    user_id: null,
+    booking_access_token_hash: null,
+    booking_access_token_expires_at: null,
+  });
+  const tokenlessStub = createStubSupabase({
+    bookings: [tokenlessGuest],
+    onClaimAttempt: () => {
+      claimAttempts += 1;
+    },
+  });
+  const tokenlessRes = await handleRequest(
+    new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "cf-connecting-ip": "203.0.113.47" },
+      body: JSON.stringify({
+        bookingId: tokenlessGuestId,
+        type: "booking_received",
+        turnstileToken: "valid-token",
+      }),
+    }),
+    { createClient: tokenlessStub.createClient, getEnv: baseEnv({ TURNSTILE_SECRET_KEY: "secret_turnstile" }), fetchFn, now: () => BASE_NOW },
+  );
+  assertEquals(tokenlessRes.status, 403, "tokenless guest booking must fail closed with 403");
+  assertEquals(tokenlessGuest.received_notification_sent_at, null);
+  assertEquals(claimAttempts, 2);
+  assertEquals(providerCalls, 2);
+
   // C) Verified studio admin JWT can trigger booking_received on any booking without Turnstile or guest token
   const adminTargetId = "66666666-6666-4666-8666-666666666666";
   const adminTarget = makeBooking({
@@ -907,9 +999,9 @@ registerTest("11. Booking ownership on booking_received: enforces owner JWT, gue
   assert(adminTarget.received_notification_sent_at !== null);
 });
 
-registerTest("12. Legacy DB fallback: retries without token columns on 42703 and preserves signed-in ownership check", async () => {
+registerTest("13. Legacy DB fallback: retries without token columns on 42703 and preserves signed-in ownership check", async () => {
   const USER_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-  const booking = makeBooking({ user_id: USER_A });
+  const booking = makeBooking({ user_id: USER_A, booking_access_token_hash: null, booking_access_token_expires_at: null });
   const stub = createStubSupabase({
     bookings: [booking],
     authUsers: { "jwt-user-a": USER_A },
@@ -932,7 +1024,7 @@ registerTest("12. Legacy DB fallback: retries without token columns on 42703 and
   assertEquals(res.status, 200, "legacy DB without token columns should fall back cleanly");
 });
 
-registerTest("13. Trusted IP extraction: spoofing leftmost X-Forwarded-For with constant rightmost proxy IP hits 429 on request 6", async () => {
+registerTest("14. Trusted IP extraction: spoofing leftmost X-Forwarded-For with constant rightmost proxy IP hits 429 on request 6", async () => {
   // Direct unit checks for extractClientIp
   assertEquals(
     extractClientIp(new Request("https://example.com", { headers: { "x-forwarded-for": "198.51.100.1, 203.0.113.50" } })),
@@ -984,6 +1076,7 @@ registerTest("13. Trusted IP extraction: spoofing leftmost X-Forwarded-For with 
         bookingId: bookings[i].id,
         type: "booking_received",
         turnstileToken: "valid-token",
+        bookingAccessToken: DEFAULT_GUEST_TOKEN,
       }),
     });
     const res = await handleRequest(req, {

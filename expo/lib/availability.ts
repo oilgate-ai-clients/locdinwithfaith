@@ -5,6 +5,13 @@ const PHOENIX_OFFSET_MIN = -7 * 60;
 const DAY_MS = 86_400_000;
 
 export const bookingRules = { noticeHours: 4, windowDays: 60 } as const;
+/** Matches public.bookings check (duration_minutes between 15 and 720) in supabase/round7-booking-calendar.sql. */
+export const MIN_DURATION_MINUTES = 15;
+export const MAX_DURATION_MINUTES = 720;
+
+export function isValidDuration(durationMinutes: number): boolean {
+  return Number.isFinite(durationMinutes) && durationMinutes >= MIN_DURATION_MINUTES && durationMinutes <= MAX_DURATION_MINUTES;
+}
 
 export interface Busy {
   /** Epoch milliseconds. */
@@ -67,7 +74,7 @@ export function slotsForDay(
   rules: { noticeHours: number; windowDays: number } = bookingRules,
   week: Record<number, { open: number; close: number } | undefined> = weeklyHours,
 ): number[] {
-  if (durationMinutes <= 0) return [];
+  if (!isValidDuration(durationMinutes)) return [];
   const hours = week[weekday(dayKey)];
   if (!hours) return [];
   const earliest = now + rules.noticeHours * 3_600_000;

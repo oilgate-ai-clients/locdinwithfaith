@@ -6,14 +6,26 @@ const money = n => new Intl.NumberFormat('en-US', { style: 'currency', currency:
 const date = r => r?.appointment_time ? new Date(r.appointment_time).toLocaleString('en-US', { timeZone: 'America/Phoenix', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'No upcoming booking';
 const button = (label, action, id = '') => `<button type="button" class="btn-admin-ghost" data-action="${action}" data-id="${esc(id)}">${label}</button>`;
 
+function rowRevenue(r, priceFn) {
+  const est = r?.estimated_total;
+  if (est !== null && est !== undefined && est !== '' && Number.isFinite(Number(est)) && Number(est) >= 0) {
+    return Number(est);
+  }
+  const parsed = priceFn ? priceFn(r?.service_name) : null;
+  if (parsed !== null && parsed !== undefined && Number.isFinite(Number(parsed))) {
+    return Number(parsed);
+  }
+  return Number(r?.deposit_amount) || 0;
+}
+
 function buildTrendSvg(rows, priceFn, now = Date.now()) {
   const weeks = [], DAY = 86400000;
   for (let w = 5; w >= 0; w--) {
     const end = now + (w === 0 ? 14 * DAY : -((w - 1) * 7 * DAY));
     const start = now - (w * 7 * DAY);
     const label = w === 0 ? 'This wk+' : w === 1 ? 'Last wk' : `${w}w ago`;
-    const inWin = rows.filter(r => r.status !== 'cancelled' && new Date(r.appointment_time).getTime() >= start && new Date(r.appointment_time).getTime() < end);
-    const rev = inWin.reduce((s, r) => s + (Number(priceFn(r.service_name)) || Number(r.deposit_amount) || 70), 0);
+    const inWin = rows.filter(r => (r.status === 'confirmed' || r.status === 'completed') && new Date(r.appointment_time).getTime() >= start && new Date(r.appointment_time).getTime() < end);
+    const rev = inWin.reduce((s, r) => s + rowRevenue(r, priceFn), 0);
     const deps = inWin.reduce((s, r) => s + (Number(r.deposit_amount) || 0), 0);
     weeks.push({ label, rev, deps, count: inWin.length });
   }
@@ -200,7 +212,11 @@ export function mountStudioDashboard(api) {
     const monthFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Phoenix', year: 'numeric', month: '2-digit' });
     const month = monthFormat.format(new Date());
     const monthly = m.paid.filter(r => r.appointment_time && monthFormat.format(new Date(r.appointment_time)) === month);
-    const pricedMonthly = monthly.map(r => r.estimated_total ?? api.servicePrice(r.service_name)).filter(p => p !== null && Number.isFinite(Number(p)));
+    const pricedMonthly = monthly
+      .map(r => (r.estimated_total !== null && r.estimated_total !== undefined && r.estimated_total !== '' && Number.isFinite(Number(r.estimated_total)))
+        ? Number(r.estimated_total)
+        : api.servicePrice(r.service_name))
+      .filter(p => p !== null && Number.isFinite(Number(p)));
     const monthlyRevenue = pricedMonthly.reduce((n, p) => n + Number(p), 0);
 
     home.innerHTML = `<div class="overview-heading"><div><small>DAILY OPERATIONS</small><h1>Studio Overview</h1><p>${esc(state.status)}</p></div><div class="overview-actions">${button('Open Analytics', 'analytics')}${button('View Clients', 'clients')}</div></div>
@@ -209,7 +225,7 @@ export function mountStudioDashboard(api) {
       <section class="admin-card"><h2>Action queue</h2><p>Pending deposits &amp; reviews needing your OK</p><div class="deposit-pipeline" aria-label="${m.paid.length} paid and ${m.pending.length} pending"><span style="width:${confirmPct}%"></span></div><div class="pipeline-legend"><b>Paid ${m.paid.length} · ${money(m.collected)}</b><span>Pending ${m.pending.length} · ${money(m.outstanding)}</span></div>${m.pending.map(r => `<article class="queue-row"><div><b>${esc(r.client_name)}</b><small>${money(Number(r.deposit_amount) || 0)} deposit · ${esc(date(r))}</small></div><div class="overview-actions">${r.hair_photo_paths?.length ? button('Hair photo', 'hair', r.id) : ''}${button('Mark deposit paid', 'approve', r.id)}</div></article>`).join('') || '<p class="overview-empty">All deposits are up to date.</p>'}<div class="queue-row"><div><b>${pendingReviews.length} pending reviews</b><small>Review before publishing</small></div>${button('Open reviews', 'reviews')}</div><div class="overview-actions" style="margin-top:12px">${button('All deposits', 'deposits')}${button('Full Analytics', 'analytics')}</div></section></div>`;
 
     const scopedRows = filterByRange(state.rows), am = studioOverview(scopedRows, state.profiles, state.reviews);
-    const estRevenue = am.paid.reduce((sum, r) => sum + (Number(api.servicePrice(r.service_name)) || Number(r.deposit_amount) || 70), 0);
+    const estRevenue = am.paid.reduce((sum, r) => sum + rowRevenue(r, api.servicePrice), 0);
     const avgTicket = am.paid.length ? Math.round(estRevenue / am.paid.length) : 0;
     const amActive = am.paid.length + am.pending.length;
     const amConfirmPct = amActive ? (am.paid.length / amActive) * 100 : 0;
