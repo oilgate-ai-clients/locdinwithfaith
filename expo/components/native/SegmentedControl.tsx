@@ -32,7 +32,7 @@ export function SegmentedControl<T extends string>({
               style={{ borderRadius: innerRadius(radius.control, 2) }}
               className={cn(
                 "grow items-center px-2 py-1.5",
-                selected && "bg-card shadow-sm",
+                selected ? "border border-foreground/40 bg-card shadow-sm" : "border border-transparent",
               )}
             >
               <Text

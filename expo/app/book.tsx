@@ -14,6 +14,7 @@ import {
   ScrollView,
   type ScrollViewInstance,
   type TextInputInstance,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -30,7 +31,7 @@ import { bookingNote, serviceLine } from "@/lib/bookings";
 import { findService } from "@/lib/catalog";
 import { tick } from "@/lib/haptics";
 import { readable } from "@/lib/layout";
-import { addOnDetail, bundleSuggestion, checkoutRoutes, durationLabel, lineLabel, money, quote, rangeLabel, toggleAddOn, totalLabel, travelFee, type Location } from "@/lib/pricing";
+import { addOnDetail, bundleSuggestion, checkoutRoutes, depositNoticeFor, durationLabel, lineLabel, money, quote, rangeLabel, toggleAddOn, totalLabel, travelFee, type Location } from "@/lib/pricing";
 import { type DriveEstimate, estimateKey, replyStillCurrent, safeTravelError, tierFromEstimate, travelPlan } from "@/lib/travel";
 import { locationForDate, useStudio } from "@/lib/studio-context";
 import { symbolProps } from "@/lib/symbols";
@@ -139,9 +140,14 @@ function Problem({ children }: { children?: string }) {
 
 function SummaryRow({ label, value, strong = false }: { label: string; value: string; strong?: boolean }) {
   return (
-    <View className="min-h-[36px] flex-row items-center justify-between gap-item">
-      <Text className={cn("flex-1 text-[15px] text-card-foreground", strong && "font-body-semibold text-base")}>{label}</Text>
-      <Text className={cn("text-[15px] text-card-foreground", strong ? "font-body-bold text-base" : "font-body-medium")}>{value}</Text>
+    <View className="min-h-[36px] min-w-0 flex-row items-center justify-between gap-item py-inline">
+      <Text className={cn("min-w-0 shrink text-[15px] text-card-foreground", strong && "font-body-semibold text-base")}>{label}</Text>
+      <Text
+        className={cn("min-w-0 flex-1 shrink text-right text-[15px] leading-[21px] text-card-foreground", strong ? "font-body-bold text-base" : "font-body-medium")}
+        style={Platform.OS === "web" ? ({ overflowWrap: "anywhere", wordBreak: "break-word" } as never) : undefined}
+      >
+        {value}
+      </Text>
     </View>
   );
 }
@@ -149,6 +155,8 @@ function SummaryRow({ label, value, strong = false }: { label: string; value: st
 export default function BookScreen() {
   const params = useLocalSearchParams<{ service?: string; location?: string; checkout?: string; from?: string }>();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const compactSteps = width < 520;
   const colors = useThemeColors();
   const studio = useStudio();
   const auth = useAuth();
@@ -341,12 +349,7 @@ export default function BookScreen() {
   // The chosen payment is one the server would refuse (e.g. a $50 deposit on a $10–$50 estimate): nothing is offered
   // as payable and nothing is sent. Faith confirms the price and deposit with the customer instead.
   const checkoutBlocked = Boolean(q && !q.needsChoice) && !(payFull || routes.deposit);
-  const depositNotice =
-    q && !q.needsChoice && !routes.deposit
-      ? routes.full
-        ? `A deposit can't be paid online for this choice: the ${money(q.deposit)} deposit isn't less than the ${money(q.serviceMin)} price.`
-        : `Online booking isn't open for this choice yet. The ${money(q.deposit)} deposit isn't less than the lowest price (${money(q.serviceMin)}), so Faith confirms your price and deposit with you first.`
-      : undefined;
+  const depositNotice = depositNoticeFor(q, routes);
   useEffect(() => {
     if (paymentChoice === "full" && q && !q.exact) setPaymentChoice("deposit");
   }, [paymentChoice, q]);
@@ -574,13 +577,13 @@ export default function BookScreen() {
                   aria-selected={current}
                   accessibilityLabel={`Step ${i + 1} of 4, ${label}`}
                   onPress={() => goTo(i)}
-                  className="min-h-[52px] flex-1 items-center justify-center gap-inline active:opacity-60"
+                  className="min-h-[56px] flex-1 items-center justify-center gap-inline active:opacity-60"
                 >
-                  <View className="flex-row items-center gap-inline">
+                  <View className={compactSteps ? "items-center gap-[2px]" : "flex-row items-center gap-inline"}>
                     <View className={cn("h-[20px] w-[20px] items-center justify-center rounded-full border-hairline", current ? "border-primary bg-primary" : "border-foreground/40")}>
                       <Text className={cn("font-body-bold text-[11px] leading-[14px]", current ? "text-primary-foreground" : "text-muted-foreground")}>{i + 1}</Text>
                     </View>
-                    <Text numberOfLines={1} className={cn("text-[12px] leading-[16px]", current ? "font-body-semibold text-primary" : "font-body-medium text-muted-foreground")}>{label}</Text>
+                    <Text numberOfLines={1} className={cn("text-center text-[12px] leading-[16px]", current ? "font-body-semibold text-primary" : "font-body-medium text-muted-foreground")}>{label}</Text>
                   </View>
                   <View className={cn("h-[2px] w-full rounded-full", current ? "bg-primary" : "bg-transparent")} />
                 </Pressable>
@@ -603,6 +606,7 @@ export default function BookScreen() {
                 <Text className="font-body-medium text-[13px] text-muted-foreground">Mobile street address</Text>
                 <Input
                   value={address}
+                  aria-invalid={Boolean(show(problems.address))}
                   onChangeText={(t) => {
                     setAddress(t);
                     estimateSeq.current += 1;
@@ -807,15 +811,20 @@ export default function BookScreen() {
         <View style={readable} onLayout={onSection(3)} className="gap-item px-margin pt-group">
           <StepHeading number={4} title="Your Info & Checkout" />
           {!auth.session ? (
-            <View className="flex-row items-center justify-between gap-item rounded-card border-hairline border-primary/25 bg-card px-inset py-item">
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Create a free account, Sign up"
+              onPress={() => router.push({ pathname: "/sign-in", params: { mode: "up" } })}
+              className="min-h-[56px] flex-row items-center justify-between gap-item rounded-card border-hairline border-primary/25 bg-card px-inset py-item active:opacity-70"
+            >
               <View className="flex-1 gap-inline">
                 <Text className="font-body-semibold text-[14px] text-card-foreground">Create a free account</Text>
                 <Text className="text-[12px] leading-[17px] text-muted-foreground">Save your contact info, upload loc photos, and rebook in one tap.</Text>
               </View>
-              <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: "/sign-in", params: { mode: "up" } })} className="min-h-[38px] items-center justify-center rounded-full bg-primary/15 px-item active:opacity-70">
+              <View className="min-h-[44px] items-center justify-center rounded-full bg-primary/15 px-item">
                 <Text className="font-body-semibold text-[13px] text-primary">Sign up</Text>
-              </Pressable>
-            </View>
+              </View>
+            </Pressable>
           ) : null}
 
           {reviewing && q ? (
@@ -920,13 +929,25 @@ export default function BookScreen() {
           ) : (
             <View onLayout={(e) => setFormHeight(e.nativeEvent.layout.height)} className="gap-item">
               <View className="gap-stack">
-                <Input ref={nameRef} nativeID="book-name" aria-invalid={Boolean(show(problems.name))} value={name} onChangeText={setName} placeholder="Your full name" autoComplete="name" textContentType="name" accessibilityLabel="Your full name, required" />
+                <View className="gap-inline">
+                  <Text className="font-body-medium text-[13px] text-muted-foreground">Full name</Text>
+                  <Input ref={nameRef} nativeID="book-name" aria-invalid={Boolean(show(problems.name))} value={name} onChangeText={setName} placeholder="Your full name" autoComplete="name" textContentType="name" accessibilityLabel="Your full name, required" />
+                </View>
                 <Problem>{show(problems.name)}</Problem>
-                <Input ref={emailRef} nativeID="book-email" aria-invalid={Boolean(show(problems.email))} value={email} onChangeText={setEmail} placeholder="Email address" keyboardType="email-address" autoCapitalize="none" autoComplete="email" textContentType="emailAddress" accessibilityLabel="Email address, required" />
+                <View className="gap-inline">
+                  <Text className="font-body-medium text-[13px] text-muted-foreground">Email address</Text>
+                  <Input ref={emailRef} nativeID="book-email" aria-invalid={Boolean(show(problems.email))} value={email} onChangeText={setEmail} placeholder="Email address" keyboardType="email-address" autoCapitalize="none" autoComplete="email" textContentType="emailAddress" accessibilityLabel="Email address, required" />
+                </View>
                 <Problem>{show(problems.email)}</Problem>
-                <Input ref={phoneRef} nativeID="book-phone" aria-invalid={Boolean(show(problems.phone))} value={phone} onChangeText={setPhone} placeholder="Phone number" keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" accessibilityLabel="Phone number, required" />
+                <View className="gap-inline">
+                  <Text className="font-body-medium text-[13px] text-muted-foreground">Phone number</Text>
+                  <Input ref={phoneRef} nativeID="book-phone" aria-invalid={Boolean(show(problems.phone))} value={phone} onChangeText={setPhone} placeholder="Phone number" keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" accessibilityLabel="Phone number, required" />
+                </View>
                 <Problem>{show(problems.phone)}</Problem>
-                <Input value={notes} onChangeText={setNotes} placeholder="Notes for Faith (optional)" multiline className="min-h-[88px]" textAlignVertical="top" accessibilityLabel="Notes for Faith, optional" />
+                <View className="gap-inline">
+                  <Text className="font-body-medium text-[13px] text-muted-foreground">Notes for Faith (optional)</Text>
+                  <Input value={notes} onChangeText={setNotes} placeholder="Notes for Faith (optional)" multiline className="min-h-[88px]" textAlignVertical="top" accessibilityLabel="Notes for Faith, optional" />
+                </View>
               </View>
 
               {q && !q.needsChoice ? (

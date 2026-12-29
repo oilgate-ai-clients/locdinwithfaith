@@ -146,6 +146,7 @@ export default function AccountScreen() {
   const [editingDetails, setEditingDetails] = useState(false);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
+  const [invalidField, setInvalidField] = useState<"name" | "phone" | undefined>();
 
   // Prefill from profile AND fallback to most recent booking so clients aren't re-asked what's already on file.
   useEffect(() => {
@@ -159,7 +160,17 @@ export default function AccountScreen() {
     }
   }, [profile.data, bookings.data]);
 
-  if (!auth.loading && !auth.session) return <Redirect href="/sign-in" />;
+  if (auth.loading) {
+    return (
+      <View className="flex-1 bg-background">
+        <TopBar back />
+        <View style={[readable, { paddingHorizontal: 20, paddingTop: 16 }]}>
+          <Loading rows={2} />
+        </View>
+      </View>
+    );
+  }
+  if (!auth.session) return <Redirect href="/sign-in" />;
 
   function rebook(booking: Booking) {
     const svcName = serviceParts(booking.service_name).service.split(" · ")[0];
@@ -174,6 +185,19 @@ export default function AccountScreen() {
 
   async function save(overrides?: { emailUpdates?: boolean; smsUpdates?: boolean }) {
     if (!userId || profile.loading) return;
+    if (!overrides) {
+      if (!name.trim()) {
+        setInvalidField("name");
+        setProblem("Enter your full name.");
+        return;
+      }
+      if (phone.replace(/\D/g, "").length < 10) {
+        setInvalidField("phone");
+        setProblem("Enter a phone number with at least 10 digits.");
+        return;
+      }
+    }
+    setInvalidField(undefined);
     setSaving(true);
     setProblem(undefined);
     const prevEmail = emailUpdates;
@@ -259,7 +283,7 @@ export default function AccountScreen() {
             <View className="flex-row flex-wrap gap-item">
               {myPhotos.data.map((p) => (
                 <View key={p.id} className="w-[100px] gap-inline">
-                  {p.signedUrl ? <Image source={{ uri: p.signedUrl }} style={{ width: 100, height: 100 }} className="rounded-card" contentFit="cover" /> : null}
+                  {p.signedUrl ? <Image source={{ uri: p.signedUrl }} accessibilityLabel="Uploaded loc photo" style={{ width: 100, height: 100 }} className="rounded-card" contentFit="cover" /> : null}
                 </View>
               ))}
             </View>
@@ -280,9 +304,32 @@ export default function AccountScreen() {
             </Panel>
           ) : (
             <View className="gap-item">
-              <Field label="Full name" value={name} onChangeText={setName} autoComplete="name" textContentType="name" />
+              <Field
+                label="Full name"
+                aria-invalid={invalidField === "name"}
+                value={name}
+                onChangeText={(next) => {
+                  setName(next);
+                  if (invalidField === "name") setInvalidField(undefined);
+                }}
+                autoComplete="name"
+                textContentType="name"
+                className={invalidField === "name" ? "border-primary" : undefined}
+              />
               <Field label="Email" value={auth.email} editable={false} accessibilityLabel="Email address" className="opacity-70" />
-              <Field label="Phone" value={phone} onChangeText={setPhone} keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" />
+              <Field
+                label="Phone"
+                aria-invalid={invalidField === "phone"}
+                value={phone}
+                onChangeText={(next) => {
+                  setPhone(next);
+                  if (invalidField === "phone") setInvalidField(undefined);
+                }}
+                keyboardType="phone-pad"
+                autoComplete="tel"
+                textContentType="telephoneNumber"
+                className={invalidField === "phone" ? "border-primary" : undefined}
+              />
               <Problem>{problem}</Problem>
               <PillButton label={saving ? "Saving…" : "Save my details"} disabled={saving} onPress={() => save()} />
             </View>

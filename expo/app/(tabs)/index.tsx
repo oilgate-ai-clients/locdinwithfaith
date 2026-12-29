@@ -9,10 +9,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { PillButton, SectionTitle, StarRow, useTabBottomPadding } from "@/components/brand";
 import { SiteFooter } from "@/components/brand-footer";
 import { TOP_BAR_HEIGHT, TopBar } from "@/components/top-bar";
+import { SkeletonBlock } from "@/components/ui/Skeleton";
 import { Text } from "@/components/ui/Text";
 import { useAuth } from "@/lib/auth";
 import type { Service } from "@/lib/catalog";
-import { useWideStyle } from "@/lib/layout";
+import { DESKTOP_BREAKPOINT, DESKTOP_MAX_WIDTH, useWideStyle } from "@/lib/layout";
 import { photos, servicePhoto } from "@/lib/photos";
 import { useStudio } from "@/lib/studio-context";
 import { useTopOnTabPress } from "@/lib/tab-top";
@@ -58,9 +59,11 @@ export default function FaithScreen() {
   // The hero photo is portrait (619 x 730). Covering a wide desktop window blew it up and cropped it hard, so from 900px
   // wide it keeps its own proportions on the right of the hero; phones keep the full-bleed cover. Same image either way.
   const HERO_ASPECT = 619 / 730;
-  const sideHero = width >= 900;
+  const sideHero = width >= DESKTOP_BREAKPOINT;
   const wide = useWideStyle();
   const heroHeight = Math.max(480, Math.round(height * 0.66));
+  const heroImageWidth = Math.round(heroHeight * HERO_ASPECT);
+  const heroContentMaxWidth = Math.min(480, Math.max(280, Math.min(width, DESKTOP_MAX_WIDTH) - heroImageWidth - 64));
   // The top bar floats over the photograph, and takes the ground once the photograph has scrolled away.
   const [pastHero, setPastHero] = useState(false);
   const homeScroll = useRef<ScrollViewInstance>(null);
@@ -86,20 +89,30 @@ export default function FaithScreen() {
       >
         {pastHero ? <StatusBar style="auto" /> : <StatusBar style="light" />}
         <View style={{ height: heroHeight, backgroundColor: night.solid }}>
-          <Image
-            source={photos.hero}
-            style={
-              sideHero
-                ? { position: "absolute", top: 0, bottom: 0, right: Math.max(0, (width - 1200) / 2), width: Math.round(heroHeight * HERO_ASPECT) }
-                : { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }
-            }
-            contentFit="cover"
-            contentPosition={sideHero ? "center" : "top"}
-            accessibilityLabel="Faith retwisting a client's locs"
-          />
+          {sideHero ? (
+            <View pointerEvents="none" style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center" }}>
+              <View style={{ width: "100%", maxWidth: DESKTOP_MAX_WIDTH, flex: 1 }}>
+                <Image
+                  source={photos.hero}
+                  style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: heroImageWidth }}
+                  contentFit="cover"
+                  contentPosition="center"
+                  accessibilityLabel="Faith retwisting a client's locs"
+                />
+              </View>
+            </View>
+          ) : (
+            <Image
+              source={photos.hero}
+              style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+              contentFit="cover"
+              contentPosition="top"
+              accessibilityLabel="Faith retwisting a client's locs"
+            />
+          )}
           <LinearGradient colors={[night.veil, night.clear, night.clear, night.solid]} locations={[0, 0.22, 0.45, 0.96]} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} />
           <View style={[wide, { flex: 1, paddingHorizontal: 20, paddingBottom: 20, justifyContent: "flex-end" }]}>
-            <View className="gap-inset">
+            <View className="gap-inset" style={sideHero ? { width: "100%", maxWidth: heroContentMaxWidth } : undefined}>
               <View className="gap-stack">
                 <Text accessibilityRole="header" className="font-display-italic text-[52px] leading-[56px] text-white">
                   Lock in your chair.
@@ -165,8 +178,20 @@ export default function FaithScreen() {
             </View>
           </Pressable>
 
-          {!auth.loading && !auth.session ? (
-            <View className="mx-margin gap-item rounded-card border-hairline border-primary/25 bg-card p-inset">
+          {auth.loading ? (
+            <View accessibilityLabel="Loading account options" className="mx-margin min-h-[180px] justify-between gap-item rounded-card border-hairline border-primary/25 bg-card p-inset">
+              <View className="gap-stack">
+                <SkeletonBlock className="h-[26px] w-[55%] rounded-control" />
+                <SkeletonBlock className="h-[16px] w-full rounded-control" />
+                <SkeletonBlock className="h-[16px] w-[82%] rounded-control" />
+              </View>
+              <View className="flex-row flex-wrap gap-stack">
+                <SkeletonBlock className="h-[52px] w-[184px] rounded-full" />
+                <SkeletonBlock className="h-[52px] w-[104px] rounded-full" />
+              </View>
+            </View>
+          ) : !auth.session ? (
+            <View className="mx-margin min-h-[180px] justify-between gap-item rounded-card border-hairline border-primary/25 bg-card p-inset">
               <View className="gap-inline">
                 <Text className="font-display text-[24px] leading-[28px] text-card-foreground">Create an account</Text>
                 <Text className="text-[14px] leading-[20px] text-muted-foreground">

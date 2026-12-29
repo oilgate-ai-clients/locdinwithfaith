@@ -252,20 +252,18 @@ test("create-booking-checkout enforces authorizeBookingCaller BEFORE evaluateChe
   expect(leakedEmail).toBe("private-client@example.com");
 });
 
-test("Site-first deploy order: web and Expo clients gracefully fall back when new DB columns or p_access_token do not exist yet", () => {
+test("Hardened clients never fall back to tokenless booking inserts, while keeping 2-arg attach_hair_photo fallback", () => {
   const studioJs = readFileSync(resolve(REPO_ROOT, "assets/studio.js"), "utf8");
   const expoApiTs = readFileSync(resolve(REPO_ROOT, "expo/lib/api.ts"), "utf8");
 
-  // Web client strips only booking_access_token_hash first so user_id is preserved on site-first deploys.
-  expect(studioJs).toContain("delete tokenlessPayload.booking_access_token_hash;");
-  // Web client falls back to 2-arg attach_hair_photo when p_access_token is not yet deployed.
+  // Neither web nor Expo clients may strip booking_access_token_hash and retry a tokenless insert.
+  expect(studioJs).not.toContain("delete tokenlessPayload.booking_access_token_hash;");
+  expect(studioJs).not.toContain("delete fallbackPayload.booking_access_token_hash;");
+  expect(expoApiTs).not.toContain("booking_access_token_hash: _omit, ...legacyRow");
+
+  // Web client still falls back to 2-arg attach_hair_photo when p_access_token is not yet deployed.
   expect(studioJs).toContain("['PGRST202', '42883'].includes(rpc.error.code)");
   expect(studioJs).toContain("client.rpc('attach_hair_photo', { p_booking_id: bookingId, p_path: path })");
-
-  // Expo client falls back to inserting without booking_access_token_hash when column is not yet migrated.
-  expect(expoApiTs).toContain("booking_access_token_hash: _omit, ...legacyRow");
-  expect(expoApiTs).toContain('res.error.code === "PGRST204"');
-  expect(expoApiTs).toContain('res.error.code === "42703"');
 });
 
 test("Migration SQL uses 14-digit timestamp, allows tokenless bookings, gives guests 7 days, and allows hair photos after confirmation", () => {
