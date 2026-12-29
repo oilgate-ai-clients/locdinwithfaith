@@ -138,6 +138,7 @@ export function VisitBlock({ children }: { children?: ReactNode }) {
   const stacked = width < 520;
   const { business, hoursLines, visibility } = useStudio();
   const privateArea = !visibility.showAddress;
+  const hasLocation = visibility.showAddress || privateArea || visibility.showPhone;
   const map = () => openLink(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${business.street} ${business.city}`)}`);
   const igs = [
     visibility.showBusinessInstagram && business.instagram ? { handle: business.instagram, open: () => openLink(`https://www.instagram.com/${business.instagram}/`) } : null,
@@ -146,24 +147,22 @@ export function VisitBlock({ children }: { children?: ReactNode }) {
 
   return (
     <View className="gap-inset">
-      {visibility.showAddress || visibility.showPhone || visibility.showHours ? (
+      {hasLocation || visibility.showHours ? (
         <View className={stacked ? "gap-inset" : "flex-row gap-inset"}>
-          {visibility.showAddress || visibility.showPhone ? (
+          {hasLocation ? (
             <View className={stacked ? "gap-stack" : "flex-1 gap-stack"}>
               <Text className="font-body-semibold text-[13px] text-muted-foreground">Location</Text>
-              {visibility.showAddress ? (
-                privateArea ? (
-                  <View className="min-h-[44px] justify-center">
-                    <Text className="text-[15px] leading-[21px] text-foreground">Home Studio · Central Phoenix</Text>
-                    <Text className="text-[12px] leading-[17px] text-muted-foreground">Exact address sent after booking</Text>
-                  </View>
-                ) : (
-                  <Pressable accessibilityRole="link" accessibilityLabel={`Open map for ${business.street}, ${business.city}`} onPress={map} className="min-h-[44px] active:opacity-60">
-                    <Text className="text-[15px] leading-[21px] text-foreground">{business.street}</Text>
-                    <Text className="text-[15px] leading-[21px] text-foreground">{business.city}</Text>
-                  </Pressable>
-                )
-              ) : null}
+              {privateArea ? (
+                <View className="min-h-[44px] justify-center">
+                  <Text className="text-[15px] leading-[21px] text-foreground">Home Studio · Central Phoenix</Text>
+                  <Text className="text-[12px] leading-[17px] text-muted-foreground">Exact address sent after booking</Text>
+                </View>
+              ) : (
+                <Pressable accessibilityRole="link" accessibilityLabel={`Open map for ${business.street}, ${business.city}`} onPress={map} className="min-h-[44px] active:opacity-60">
+                  <Text className="text-[15px] leading-[21px] text-foreground">{business.street}</Text>
+                  <Text className="text-[15px] leading-[21px] text-foreground">{business.city}</Text>
+                </Pressable>
+              )}
               {visibility.showPhone ? (
                 <Pressable accessibilityRole="link" accessibilityLabel={`Call ${business.phone}`} onPress={() => openLink(`tel:${dialNumber(business.phone)}`)} className="min-h-[44px] justify-center active:opacity-60">
                   <Text className="font-body-medium text-[15px] text-primary">{business.phone}</Text>
