@@ -198,6 +198,16 @@ test('source checks: VisitBlock typo, SiteFooter branding, ScreenTitle subtext, 
     /Home Studio · Central Phoenix/,
     'VisitBlock must render "Home Studio · Central Phoenix"'
   );
+  assert.match(
+    brandTsx,
+    /Exact address sent after booking/,
+    'VisitBlock must render "Exact address sent after booking"'
+  );
+  assert.doesNotMatch(
+    brandTsx,
+    /visibility\.showAddress\s*\?\s*\(\s*privateArea\s*\?/,
+    'VisitBlock must not nest privateArea inside a visibility.showAddress truthy branch'
+  );
 
   const footerTsx = read('expo/components/brand-footer.tsx');
   assert.doesNotMatch(
@@ -462,6 +472,115 @@ test('rendered Expo web build passes responsive layout and Oilgate design rules 
     );
   } finally {
     await cdp.close();
+    await srv.close();
+  }
+});
+
+test('VisitBlock renders private studio notice when showAddress is false (including when showPhone and showHours are false)', async (t) => {
+  assert.ok(
+    fs.existsSync(path.join(EXPO_DIST, 'index.html')),
+    'expo/dist/index.html is missing — run `cd expo && bun run build` first'
+  );
+  const chromeBin = findChromeBinary();
+  if (!chromeBin) {
+    t.skip('No local Chrome/Chromium binary available');
+    return;
+  }
+
+  const srv = await startStaticServer(EXPO_DIST);
+
+  const runWithVisibility = async (visibility, width, height) => {
+    const cdp = await launchChromeCdp(chromeBin);
+    try {
+      const payload = JSON.stringify([
+        { key: 'app_visibility_json', value: JSON.stringify(visibility) },
+      ]);
+      await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+        source: `(() => {
+          const origFetch = window.fetch.bind(window);
+          window.fetch = async (input, init) => {
+            const url = typeof input === 'string' ? input : (input && input.url) || '';
+            if (url.includes('/rest/v1/site_settings')) {
+              return new Response(${JSON.stringify(payload)}, {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+              });
+            }
+            return origFetch(input, init);
+          };
+        })();`,
+      });
+      await cdp.setViewport(width, height);
+      await cdp.goto(`${srv.url}/`, 1800);
+      return await cdp.evalJs(`(() => {
+        const overflow = document.documentElement.scrollWidth - window.innerWidth;
+        const bodyText = document.body.innerText || '';
+        const allEls = Array.from(document.querySelectorAll('*'));
+        const locEl = allEls.find(el => el.children.length === 0 && (el.textContent || '').trim() === 'Location');
+        const hoursEl = allEls.find(el => el.children.length === 0 && (el.textContent || '').trim() === 'Hours');
+        const mapLink = document.querySelector('[aria-label^="Open map for"]');
+        const callLink = document.querySelector('[aria-label^="Call "]');
+        const locRect = locEl ? locEl.getBoundingClientRect() : null;
+        const hoursRect = hoursEl ? hoursEl.getBoundingClientRect() : null;
+        return {
+          overflow,
+          hasLocationHeading: Boolean(locEl),
+          hasHoursHeading: Boolean(hoursEl),
+          hasPrivateTitle: bodyText.includes('Home Studio · Central Phoenix'),
+          hasPrivateNote: bodyText.includes('Exact address sent after booking'),
+          hasMapLink: Boolean(mapLink),
+          hasCallLink: Boolean(callLink),
+          locRect: locRect ? { top: locRect.top, bottom: locRect.bottom, left: locRect.left } : null,
+          hoursRect: hoursRect ? { top: hoursRect.top, bottom: hoursRect.bottom, left: hoursRect.left } : null,
+        };
+      })()`);
+    } finally {
+      await cdp.close();
+    }
+  };
+
+  try {
+    // Private mode with phone & hours visible: 390px stacked and 1440px side-by-side
+    const mobilePrivate = await runWithVisibility(
+      { showAddress: false, showPhone: true, showHours: true },
+      390,
+      844
+    );
+    assert.ok(mobilePrivate.overflow <= 0, `Private mode at 390px overflowed by ${mobilePrivate.overflow}px`);
+    assert.equal(mobilePrivate.hasLocationHeading, true, 'Private mode must render Location heading at 390px');
+    assert.equal(mobilePrivate.hasPrivateTitle, true, 'Private mode must render "Home Studio · Central Phoenix" at 390px');
+    assert.equal(mobilePrivate.hasPrivateNote, true, 'Private mode must render "Exact address sent after booking" at 390px');
+    assert.equal(mobilePrivate.hasMapLink, false, 'Private mode must not render clickable street address map link');
+    assert.ok(
+      mobilePrivate.locRect && mobilePrivate.hoursRect && mobilePrivate.hoursRect.top >= mobilePrivate.locRect.bottom - 2,
+      'Private mode at 390px must stack Hours below Location'
+    );
+
+    const desktopPrivate = await runWithVisibility(
+      { showAddress: false, showPhone: true, showHours: true },
+      1440,
+      900
+    );
+    assert.ok(desktopPrivate.overflow <= 0, `Private mode at 1440px overflowed by ${desktopPrivate.overflow}px`);
+    assert.equal(desktopPrivate.hasLocationHeading, true, 'Private mode must render Location heading at 1440px');
+    assert.equal(desktopPrivate.hasPrivateTitle, true, 'Private mode must render "Home Studio · Central Phoenix" at 1440px');
+    assert.equal(desktopPrivate.hasPrivateNote, true, 'Private mode must render "Exact address sent after booking" at 1440px');
+    assert.equal(desktopPrivate.hasMapLink, false, 'Private mode must not render clickable street address map link at 1440px');
+
+    // Edge case: showAddress, showPhone, and showHours all false
+    const allOff = await runWithVisibility(
+      { showAddress: false, showPhone: false, showHours: false },
+      390,
+      844
+    );
+    assert.ok(allOff.overflow <= 0, `All-off private mode at 390px overflowed by ${allOff.overflow}px`);
+    assert.equal(allOff.hasLocationHeading, true, 'Location heading must remain visible when showAddress, showPhone, and showHours are all false');
+    assert.equal(allOff.hasPrivateTitle, true, '"Home Studio · Central Phoenix" must render when showAddress, showPhone, and showHours are all false');
+    assert.equal(allOff.hasPrivateNote, true, '"Exact address sent after booking" must render when showAddress, showPhone, and showHours are all false');
+    assert.equal(allOff.hasMapLink, false, 'No map link should render when showAddress is false');
+    assert.equal(allOff.hasCallLink, false, 'No phone link should render when showPhone is false');
+    assert.equal(allOff.hasHoursHeading, false, 'No Hours heading should render when showHours is false');
+  } finally {
     await srv.close();
   }
 });
