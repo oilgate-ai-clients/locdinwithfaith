@@ -4457,11 +4457,30 @@ function syncAccountMenu() {
   const view = h.startsWith('#admin') ? (currentAdminTab === 'settings' ? 'setup' : 'admin') : 'public';
   $$('#admin-acct-menu [data-acct-view], #site-acct-menu [data-acct-view]').forEach(b => b.setAttribute('aria-current', String(b.dataset.acctView === view)));
 }
-function setAccountMenuOpen(open, m = ACCOUNT_MENUS[0]) {
+function getVisibleMenuItems(menu) {
+  if (!menu || menu.hidden) return [];
+  return [...menu.querySelectorAll('[role="menuitem"]')].filter(el => {
+    if (el.disabled) return false;
+    let node = el;
+    while (node && node !== menu) {
+      if (node.hidden) return false;
+      node = node.parentElement;
+    }
+    return true;
+  });
+}
+function setAccountMenuOpen(open, m = ACCOUNT_MENUS[0], focusTarget = null) {
   const btn = $(m.btn), menu = $(m.menu);
   if (!btn || !menu) return;
   menu.hidden = !open;
   btn.setAttribute('aria-expanded', String(open));
+  if (open && focusTarget) {
+    const items = getVisibleMenuItems(menu);
+    if (items.length) {
+      const target = focusTarget === 'last' ? items[items.length - 1] : items[0];
+      target.focus();
+    }
+  }
 }
 function closeAccountMenus() { ACCOUNT_MENUS.forEach(m => setAccountMenuOpen(false, m)); }
 function refreshSiteAccountMenu() {
@@ -4507,7 +4526,43 @@ function wireAccountMenu() {
       e.stopPropagation();
       const open = menu.hidden;
       closeAccountMenus();
-      setAccountMenuOpen(open, m);
+      setAccountMenuOpen(open, m, open ? 'first' : null);
+    });
+    btn.addEventListener('keydown', e => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        closeAccountMenus();
+        setAccountMenuOpen(true, m, e.key === 'ArrowUp' ? 'last' : 'first');
+      }
+    });
+    menu.addEventListener('keydown', e => {
+      const items = getVisibleMenuItems(menu);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeAccountMenus();
+        btn.focus();
+        return;
+      }
+      if (e.key === 'Tab') {
+        closeAccountMenus();
+        btn.focus();
+        return;
+      }
+      if (!items.length) return;
+      const idx = items.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        items[(idx + 1) % items.length].focus();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        items[(idx <= 0 ? items.length : idx) - 1].focus();
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        items[0].focus();
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        items[items.length - 1].focus();
+      }
     });
     menu.addEventListener('click', async e => {
       if (e.target.closest('[data-acct-signout], #signout')) {
