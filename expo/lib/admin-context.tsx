@@ -1,5 +1,6 @@
 import { createContext, type ReactNode, useCallback, useContext, useMemo } from "react";
 
+import { applyOutcomeChange, type BookingOutcomeFields } from "./admin-outcomes";
 import { deleteBooking, readAllBookings, readProfiles, readSettings, saveClientProfileAdmin, saveSettings, updateBooking } from "./api";
 import type { ClientPrefsMap, ClientRecord, Outcome, Outcomes } from "./bookings";
 import type { BookingRow, ProfileRow } from "./db";
@@ -22,7 +23,7 @@ interface Admin {
   patchBooking: (id: string, patch: BookingPatch) => Promise<void>;
   removeBooking: (id: string) => Promise<void>;
   /** Records how a visit ended (or clears it with `undefined`), optimistically and persistently. */
-  setOutcome: (id: string, outcome: Outcome | undefined) => Promise<void>;
+  setOutcome: (id: string, outcome: Outcome | undefined, restore?: BookingOutcomeFields) => Promise<void>;
   /** Saves client email/SMS update toggles permanently (profile table + studio settings fallback). */
   saveClientPrefs: (client: ClientRecord, prefs: { emailUpdates: boolean; smsUpdates: boolean }) => Promise<void>;
   saveSetting: (values: Record<string, string>) => Promise<void>;
@@ -72,47 +73,27 @@ export function AdminProvider({ children }: { children: ReactNode }) {
           prev ? { ...prev, bookings: prev.bookings.filter((b) => b.id !== id) } : prev,
         );
       },
-      async setOutcome(id, outcome) {
+      async setOutcome(id, outcome, restore) {
         const previousSettings = data?.settings[SETTING.outcomes];
         const previousBooking = data?.bookings.find((b) => b.id === id);
-        const next: Outcomes = { ...outcomes };
-        if (outcome) next[id] = { outcome, at: new Date().toISOString() };
-        else delete next[id];
-        const serialized = JSON.stringify(next);
-        const nextStatus = outcome ?? (previousBooking?.confirmed_at ? "confirmed" : "pending_deposit");
-
-        // Optimistic UI update immediately so Completed / No-show / Cancelled feel instant.
-        setData((prev) => {
-          if (!prev) return prev;
-          return {
-            ...prev,
-            settings: { ...prev.settings, [SETTING.outcomes]: serialized },
-            bookings: prev.bookings.map((b) => (b.id === id ? { ...b, status: nextStatus } : b)),
-          };
+        await applyOutcomeChange({
+          id,
+          outcome,
+          restore,
+          settingKey: SETTING.outcomes,
+          outcomes,
+          previousSettings,
+          previousBooking,
+          setState: (updater) =>
+            setData((prev) => {
+              if (!prev) return prev;
+              const next = updater({ bookings: prev.bookings, settings: prev.settings });
+              return next ? { ...prev, bookings: next.bookings, settings: next.settings } : prev;
+            }),
+          persistBooking: updateBooking,
+          persistSettings: saveSettings,
+          onReload: studio.reload,
         });
-
-        try {
-          await saveSettings({ [SETTING.outcomes]: serialized });
-          // Mirror directly onto bookings.status when the DB check constraint allows it.
-          await updateBooking(id, { status: nextStatus }).catch(() => undefined);
-          studio.reload();
-        } catch (err) {
-          // Roll back optimistic state on real write failure.
-          setData((prev) => {
-            if (!prev) return prev;
-            const restored = { ...prev.settings };
-            if (previousSettings === undefined) delete restored[SETTING.outcomes];
-            else restored[SETTING.outcomes] = previousSettings;
-            return {
-              ...prev,
-              settings: restored,
-              bookings: previousBooking
-                ? prev.bookings.map((b) => (b.id === id ? previousBooking : b))
-                : prev.bookings,
-            };
-          });
-          throw err;
-        }
       },
       async saveClientPrefs(client, prefs) {
         const now = new Date().toISOString();
