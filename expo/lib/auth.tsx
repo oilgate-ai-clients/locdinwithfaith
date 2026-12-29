@@ -47,16 +47,14 @@ async function verifyCode(email: string, code: string): Promise<void> {
   if (error) throw error;
 }
 
-async function finishLink(url: string): Promise<boolean> {
+export async function finishLink(url: string): Promise<boolean> {
   const link = readAuthLink(url);
   if (link.kind === "none") return false;
   if (link.kind === "problem") throw new Error(link.code);
   const { error } =
-    link.kind === "tokens"
-      ? await db().auth.setSession({ access_token: link.accessToken, refresh_token: link.refreshToken })
-      : link.kind === "hash"
-        ? await db().auth.verifyOtp({ token_hash: link.tokenHash, type: link.type })
-        : await db().auth.exchangeCodeForSession(link.code);
+    link.kind === "hash"
+      ? await db().auth.verifyOtp({ token_hash: link.tokenHash, type: link.type })
+      : await db().auth.exchangeCodeForSession(link.code);
   if (error) throw error;
   return true;
 }

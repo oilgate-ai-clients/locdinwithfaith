@@ -1,7 +1,7 @@
 import "react-native-url-polyfill/auto";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createClient } from "@supabase/supabase-js";
-import { AppState, Platform } from "react-native";
+import { AppState } from "react-native";
 
 function isNewSupabaseApiKey(value: string): boolean {
   return value.startsWith("sb_publishable_") || value.startsWith("sb_secret_");
@@ -46,9 +46,10 @@ function createSupabaseClient() {
     },
     auth: {
       storage: AsyncStorage,
+      flowType: "pkce",
       persistSession: true,
       autoRefreshToken: true,
-      detectSessionInUrl: Platform.OS === "web",
+      detectSessionInUrl: false,
     },
   });
 

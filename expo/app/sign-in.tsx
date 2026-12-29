@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/Input";
 import { Text } from "@/components/ui/Text";
 import { readGoogleSignInOn } from "@/lib/api";
 import { GOOGLE_OFF, useAuth } from "@/lib/auth";
-import { cleanCode, codeLooksComplete, emailLooksRight } from "@/lib/auth-link";
+import { cleanCode, codeLooksComplete, emailLooksRight, stripAuthCallbackParams } from "@/lib/auth-link";
 import { readable } from "@/lib/layout";
 
 // In Quick view Google returns to this screen inside its own small window; this hands the result back and closes it.
@@ -81,9 +81,24 @@ export default function SignInScreen() {
   useEffect(() => {
     if (!url || finished.current === url) return;
     finished.current = url;
+    const clearWebCallbackParams = () => {
+      if (Platform.OS !== "web" || typeof window === "undefined" || !window.history?.replaceState) return;
+      const current = window.location.href;
+      const cleaned = stripAuthCallbackParams(current);
+      if (cleaned !== current) {
+        const next = new URL(cleaned);
+        window.history.replaceState(window.history.state, "", `${next.pathname}${next.search}${next.hash}`);
+      }
+    };
     finishLink(url)
-      .then((signedIn) => signedIn && router.replace("/account"))
-      .catch((error) => setProblem(plain(error, "link")));
+      .then((signedIn) => {
+        clearWebCallbackParams();
+        if (signedIn) router.replace("/account");
+      })
+      .catch((error) => {
+        clearWebCallbackParams();
+        setProblem(plain(error, "link"));
+      });
   }, [url, finishLink]);
 
   // Asked ahead of the tap, so Google's window opens straight from it.
