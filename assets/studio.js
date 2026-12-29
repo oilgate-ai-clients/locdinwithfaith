@@ -7,7 +7,7 @@
 
 import { mountStudioDashboard } from './studio-dashboard.js?v=r23-20261216';
 import { inMenuOrder, orderControls, wireServiceOrder } from './service-order.js?v=r26-20261217';
-import { phoenixDate, phoenixISO, openSlots, groupSlotsByPeriod, formatSelectedDay, calendarMarkup, shiftMonth, durationMinutes } from './booking-calendar.js?v=r23-20261216';
+import { phoenixDate, phoenixISO, addPhoenixDays, openSlots, groupSlotsByPeriod, formatSelectedDay, calendarMarkup, shiftMonth, durationMinutes } from './booking-calendar.js?v=r23-20261216';
 import { mountFaithUniversalPayments } from '../payments/universal-payments.js?v=r24-20261216';
 import { isValidStripePublishableKey, isValidStripePaymentLink, isValidHttpsEndpoint } from '../payments/payments-core.js?v=r24-20261216';
 import {
@@ -299,15 +299,31 @@ function getBookingSettings() {
   try {
     const parsed = settings.booking_settings_json ? JSON.parse(settings.booking_settings_json) : null;
     if (parsed && typeof parsed === 'object') {
+      const rawNotice = Number(parsed.noticeHours);
+      const rawWindow = Number(parsed.windowDays);
       return {
         enabled: parsed.enabled !== false,
-        noticeHours: Math.max(1, Number(parsed.noticeHours) || 4),
-        windowDays: Math.max(7, Number(parsed.windowDays) || 60),
+        noticeHours: Number.isFinite(rawNotice) && rawNotice > 0 ? Math.max(1, Math.min(72, Math.floor(rawNotice))) : 4,
+        windowDays: Number.isFinite(rawWindow) && rawWindow > 0 ? Math.max(7, Math.min(180, Math.floor(rawWindow))) : 60,
         policyNote: String(parsed.policyNote || '').trim()
       };
     }
   } catch { /* defaults */ }
   return { enabled: true, noticeHours: 4, windowDays: 60, policyNote: '' };
+}
+
+function getBookingRules(now = Date.now()) {
+  const { noticeHours, windowDays } = getBookingSettings();
+  const today = phoenixDate(now);
+  const maxDate = addPhoenixDays(today, windowDays);
+  return {
+    noticeHours,
+    windowDays,
+    today,
+    minMonth: today.slice(0, 7),
+    maxDate,
+    maxMonth: maxDate.slice(0, 7)
+  };
 }
 
 function getNotificationSettings() {
@@ -1200,13 +1216,14 @@ function getPostedWindowForDate(dateStr) {
 
 function validatePreferredDateTime(dateStr, timeStr) {
   if (!availabilityReady) return { ok: false, message: 'Availability is not loaded. Retry the calendar before requesting.' };
-  if (!openSlots(dateStr, getPostedWindowForDate(dateStr), bookingQuote().duration, busyIntervals).some(s => s.time === timeStr)) {
-    return { ok: false, message: 'Choose an available time slot. The full service must fit within studio hours.' };
-  }
   if (!dateStr) return { ok: false, message: 'Choose your preferred appointment date.' };
-  const todayStr = phoenixTodayString();
-  if (dateStr < todayStr) {
+  const now = Date.now();
+  const rules = getBookingRules(now);
+  if (dateStr < rules.today) {
     return { ok: false, message: 'Please choose today or a future date.' };
+  }
+  if (dateStr > rules.maxDate) {
+    return { ok: false, message: `Appointments can be booked up to ${rules.windowDays} days ahead.` };
   }
   const win = getPostedWindowForDate(dateStr);
   if (win && win.closed) {
@@ -1228,6 +1245,19 @@ function validatePreferredDateTime(dateStr, timeStr) {
       ok: false,
       message: `${win.label} posted studio hours are ${win.text}. Pick a time within studio hours, or text Faith at (480) 806-7675 for special timing.`
     };
+  }
+  const startMs = Date.parse(phoenixISO(dateStr, timeStr));
+  if (!Number.isFinite(startMs) || startMs <= now) {
+    return { ok: false, message: 'Choose a future appointment time.' };
+  }
+  if (startMs < now + rules.noticeHours * 3600000) {
+    return {
+      ok: false,
+      message: `Appointments require at least ${rules.noticeHours} ${rules.noticeHours === 1 ? 'hour' : 'hours'} notice.`
+    };
+  }
+  if (!openSlots(dateStr, win, bookingQuote().duration, busyIntervals, now, undefined, rules).some(s => s.time === timeStr)) {
+    return { ok: false, message: 'Choose an available time slot. The full service must fit within studio hours.' };
   }
   return {
     ok: true,
@@ -1393,20 +1423,24 @@ function formatDurationLabel(minutes) {
 function renderClientCalendar() {
   const root = $('#booking-calendar'); if (!root) return;
   const day = $('#book-date').value, duration = bookingQuote().duration;
-  const todayStr = phoenixDate();
+  const now = Date.now();
+  const rules = getBookingRules(now);
+  const todayStr = rules.today;
+  if (bookingMonth < rules.minMonth) bookingMonth = rules.minMonth;
+  if (bookingMonth > rules.maxMonth) bookingMonth = rules.maxMonth;
   root.innerHTML = calendarMarkup(bookingMonth, day, (date, on) => {
     const win = getPostedWindowForDate(date), past = date < todayStr;
-    const disabled = past || win?.closed || !availabilityReady || !openSlots(date, win, duration, busyIntervals).length;
+    const disabled = past || win?.closed || !availabilityReady || !openSlots(date, win, duration, busyIntervals, now, undefined, rules).length;
     const todayClass = date === todayStr ? ' is-today' : '';
     return `<button type="button" class="calendar-day${todayClass}${on ? ' selected' : ''}" data-book-day="${date}" ${disabled ? 'disabled' : ''} aria-label="${date}${past ? ' Past' : win?.closed ? ' Closed' : ''}" aria-pressed="${on}">${Number(date.slice(-2))}</button>`;
-  });
+  }, false, rules.maxMonth);
   const slotsHeading = $('#booking-slots-heading');
   const slotsMeta = $('#booking-slots-meta');
   const slotsDuration = $('#booking-slots-duration');
   const periodTabs = $('#booking-period-tabs');
   if (slotsDuration) slotsDuration.textContent = formatDurationLabel(duration);
 
-  const slots = availabilityReady ? openSlots(day, getPostedWindowForDate(day), duration, busyIntervals) : [];
+  const slots = availabilityReady ? openSlots(day, getPostedWindowForDate(day), duration, busyIntervals, now, undefined, rules) : [];
   if (availabilityReady && !slots.some(s => s.time === $('#book-time').value)) $('#book-time').value = '';
   const selectedTime = $('#book-time').value;
   const groups = groupSlotsByPeriod(slots);
@@ -1891,7 +1925,15 @@ function wireBookingInteractions() {
   $('#book-mobile-btn').addEventListener('click', () => { mobileVisit = true; syncVisitType(); });
   $('#booking-calendar').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || b.disabled) return;
-    if (b.dataset.month) { bookingMonth = shiftMonth(bookingMonth, Number(b.dataset.month)); refreshAvailability(); }
+    if (b.dataset.month) {
+      const { minMonth, maxMonth } = getBookingRules();
+      const nextMonth = shiftMonth(bookingMonth, Number(b.dataset.month));
+      const clamped = nextMonth < minMonth ? minMonth : nextMonth > maxMonth ? maxMonth : nextMonth;
+      if (clamped !== bookingMonth) {
+        bookingMonth = clamped;
+        refreshAvailability();
+      }
+    }
     if (b.dataset.bookDay) { activeSlotPeriod = 'all'; $('#book-date').value = b.dataset.bookDay; $('#book-time').value = ''; renderClientCalendar(); updateHoursHintUI(); }
   });
   $('#booking-period-tabs')?.addEventListener('click', e => {
@@ -1929,12 +1971,14 @@ function wireBookingInteractions() {
       if (!st || submitBtn.disabled || activeBooking) return;
       st.className = 'proof-status';
       if (mobileVisit && !$('#book-address').value.trim()) { $('#book-address').reportValidity(); st.textContent = 'Enter a street address for your mobile visit.'; return; }
+      const submittedDate = $('#book-date')?.value || '';
+      const submittedTime = $('#book-time')?.value || '';
       submitBtn.disabled = true;
       try { await refreshAvailability(); } finally { submitBtn.disabled = false; }
       if (activeBooking) return;
 
-      const dateVal = $('#book-date')?.value || '';
-      const timeVal = $('#book-time')?.value || '';
+      const dateVal = $('#book-date')?.value || submittedDate;
+      const timeVal = $('#book-time')?.value || submittedTime;
       const check = validatePreferredDateTime(dateVal, timeVal);
       if (!check.ok) {
         st.textContent = check.message;
