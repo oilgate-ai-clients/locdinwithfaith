@@ -485,6 +485,7 @@ export default function BookScreen() {
         appointment_time: new Date(start).toISOString(),
         appointment_label: label,
         deposit_amount: q.deposit,
+        payment_choice: payFull ? "full" : "deposit",
         notes: bookingNote(
           notes,
           location === "mobile"

@@ -4,7 +4,7 @@ import { Pressable, View } from "react-native";
 import { Tag, usd } from "@/components/admin";
 import { Text } from "@/components/ui/Text";
 import { appointmentLabel, timeLabel, phoenixMinutes } from "@/lib/availability";
-import { balanceOf, type Booking, depositPaid, isBlock, type Outcomes, serviceParts, startOf, stateLabel, stateOf, visitKind } from "@/lib/bookings";
+import { balanceOf, type Booking, depositOf, depositPaid, isBlock, type Outcomes, paymentChoiceOf, serviceParts, startOf, stateLabel, stateOf, totalOf, visitKind } from "@/lib/bookings";
 
 /** One appointment as a row that opens its full record. `timeOnly` is for a list already under its day. */
 export function BookingRowCard({ booking, outcomes, timeOnly = false }: { booking: Booking; outcomes: Outcomes; timeOnly?: boolean }) {
@@ -32,7 +32,10 @@ export function BookingRowCard({ booking, outcomes, timeOnly = false }: { bookin
             {serviceParts(booking.service_name).service} · {visitKind(booking) === "mobile" ? "Mobile visit" : "Studio"}
           </Text>
           <Text className="text-[13px] leading-[18px] text-muted-foreground">
-            Deposit {usd(booking.deposit_amount)} {depositPaid(booking) ? "received" : "not received"} · Balance {usd(balanceOf(booking, state))}
+            {paymentChoiceOf(booking) === "full"
+              ? `Paid in full ${usd(depositPaid(booking) ? depositOf(booking) : totalOf(booking))} ${depositPaid(booking) ? "received" : "not received"}`
+              : `Deposit ${usd(depositPaid(booking) ? depositOf(booking) : booking.deposit_amount)} ${depositPaid(booking) ? "received" : "not received"}`}{" "}
+            · Balance {usd(balanceOf(booking, state))}
           </Text>
         </>
       )}

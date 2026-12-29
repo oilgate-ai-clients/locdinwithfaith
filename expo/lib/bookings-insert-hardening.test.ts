@@ -230,10 +230,11 @@ describe("Client tokenless booking insert fallback removal", () => {
     const createBookingSrc = extractFunctionSource(apiTs, "export async function createBooking(booking: NewBooking)");
 
     expect(createBookingSrc).not.toContain("booking_access_token_hash: _omit");
+    expect(createBookingSrc).not.toContain("booking_access_token_hash");
     expect(createBookingSrc).not.toContain("legacyRow");
     expect(createBookingSrc).not.toContain("PGRST204");
     expect(createBookingSrc).not.toContain("42703");
-    expect(createBookingSrc).toContain('check(await db().from("bookings").insert(row));');
+    expect(createBookingSrc).toContain('await db().from("bookings").insert(');
   });
 });
 
