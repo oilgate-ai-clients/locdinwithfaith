@@ -121,6 +121,16 @@ begin
     raise exception 'FAIL: User B passed can_upload_to_booking on User A booking';
   end if;
 
+  v_ok := public.can_upload_to_booking(v_booking_guest::text || '/probe.png', array['pending_deposit', 'confirmed']);
+  if v_ok then
+    raise exception 'FAIL: User B passed can_upload_to_booking on guest booking';
+  end if;
+
+  v_ok := public.can_upload_to_booking(v_booking_tokenless::text || '/probe.png', array['pending_deposit', 'confirmed']);
+  if v_ok then
+    raise exception 'FAIL: User B passed can_upload_to_booking on tokenless guest booking';
+  end if;
+
   -- 2. Signed-in owner (User A) succeeds once on attach_deposit_proof, but cannot overwrite proof_path.
   perform set_config('request.jwt.claims', json_build_object('sub', v_user_a::text, 'role', 'authenticated', 'email', 'user-a-test@example.com')::text, true);
 
@@ -193,26 +203,33 @@ begin
     raise exception 'FAIL: guest path traversal upload was allowed';
   end if;
 
-  -- 4. Legacy/tokenless guest flow (DB-first deploy order) works with 2-arg RPC calls.
-  if not public.can_upload_to_booking(v_booking_tokenless::text || '/proof.png', array['pending_deposit']) then
-    raise exception 'FAIL: tokenless guest deposit-proof upload was rejected';
+  -- 4. Legacy/tokenless guest flow: anon direct storage uploads are rejected (must use signed upload URLs),
+  --    while 2-arg RPC calls remain compatible with pre-migration tokenless rows.
+  if public.can_upload_to_booking(v_booking_tokenless::text || '/proof.png', array['pending_deposit']) then
+    raise exception 'FAIL: anon direct deposit-proof upload on tokenless guest booking must be rejected';
   end if;
 
   if not public.attach_deposit_proof(v_booking_tokenless, v_booking_tokenless::text || '/proof.png') then
     raise exception 'FAIL: tokenless guest 2-arg attach_deposit_proof failed';
   end if;
 
-  if not public.can_upload_to_booking(v_booking_tokenless::text || '/hair-1.jpg', array['pending_deposit', 'confirmed']) then
-    raise exception 'FAIL: tokenless guest hair-photo upload was rejected';
+  if public.can_upload_to_booking(v_booking_tokenless::text || '/hair-1.jpg', array['pending_deposit', 'confirmed']) then
+    raise exception 'FAIL: anon direct hair-photo upload on tokenless guest booking must be rejected';
   end if;
 
   if not public.attach_hair_photo(v_booking_tokenless, v_booking_tokenless::text || '/hair-1.jpg') then
     raise exception 'FAIL: tokenless guest 2-arg attach_hair_photo failed';
   end if;
 
-  -- 5. Tokenized guest authorization test as anon.
-  if not public.can_upload_to_booking(v_booking_guest::text || '/hair-1.jpg', array['pending_deposit', 'confirmed']) then
-    raise exception 'FAIL: valid pending guest booking upload was rejected';
+  -- 5. Tokenized guest authorization test as anon: direct storage uploads via can_upload_to_booking
+  --    must return false (guests upload via create-booking-upload-url signed upload URLs), while
+  --    attach_* RPCs verify the SHA-256 guest access token.
+  if public.can_upload_to_booking(v_booking_guest::text || '/probe.png', array['pending_deposit']) then
+    raise exception 'FAIL: anon direct deposit-proof upload on guest booking must be rejected';
+  end if;
+
+  if public.can_upload_to_booking(v_booking_guest::text || '/hair-1.jpg', array['pending_deposit', 'confirmed']) then
+    raise exception 'FAIL: anon direct hair-photo upload on guest booking must be rejected';
   end if;
 
   if public.attach_hair_photo(v_booking_guest, v_booking_guest::text || '/hair-1.jpg', null) then
