@@ -14,7 +14,7 @@ export function Toggle({ label, detail, value, onChange, disabled = false, tint 
   const dark = useAppColorScheme() === "dark";
   const activeTrack = tint ?? c.primary;
   const offTrack = dark ? "#362632" : "#E8CFD9";
-  const offBorder = dark ? "rgba(255,107,181,0.35)" : "rgba(158,20,87,0.28)";
+  const offBorder = dark ? "rgba(255,107,181,0.70)" : "rgba(158,20,87,0.65)";
   const thumbColor = value ? (dark ? "#12080D" : "#FFFFFF") : dark ? "#FDF6F9" : "#FFFFFF";
 
   const flip = () => {

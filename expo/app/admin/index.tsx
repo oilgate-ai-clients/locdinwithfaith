@@ -40,12 +40,28 @@ export default function OverviewScreen() {
   }
 
   async function markOutcome(b: Booking, outcome: Outcome) {
+    const previousOutcome = admin.outcomes[b.id]?.outcome;
+    const previousSnapshot = {
+      status: b.status,
+      confirmed_by: b.confirmed_by ?? null,
+      confirmed_at: b.confirmed_at ?? null,
+    };
     try {
       await admin.setOutcome(b.id, outcome);
       toast.show({
         message: `${b.client_name || "Booking"} marked ${stateLabel[outcome].toLowerCase()}`,
         symbol: "checkmark.circle",
-        action: { label: "Undo", onPress: () => admin.setOutcome(b.id, undefined).catch(() => undefined) },
+        action: {
+          label: "Undo",
+          onPress: () => {
+            void admin.setOutcome(b.id, previousOutcome, previousSnapshot).catch((error) => {
+              toast.show({
+                message: plainError(error, "That change could not be undone. Try again."),
+                symbol: "exclamationmark.triangle",
+              });
+            });
+          },
+        },
       });
     } catch (error) {
       toast.show({ message: plainError(error, "That status could not be saved. Try again."), symbol: "exclamationmark.triangle" });
