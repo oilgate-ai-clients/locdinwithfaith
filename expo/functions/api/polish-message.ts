@@ -9,6 +9,9 @@ interface Env {
   SUPABASE_URL?: string;
   SUPABASE_ANON_KEY?: string;
   AI_MODEL?: string;
+  ALLOWED_ORIGINS?: string;
+  ALLOW_LOCALHOST_CORS?: string;
+  SITE_URL?: string;
 }
 
 const DEFAULT_SUPABASE_URL = "https://ibialnlmhcdinleajkud.supabase.co";
@@ -28,16 +31,108 @@ const EMOJI_GUIDE: Record<string, string> = {
   fun: "Use 3 to 4 fun, celebratory emojis naturally placed.",
 };
 
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
+const DEFAULT_ALLOWED_ORIGINS: readonly string[] = [
+  "https://locdinwithfaith.oilgateai.com",
+  "https://locdinwithfaith.com",
+  "https://www.locdinwithfaith.com",
+  "https://oilgate-ai-clients.github.io",
+];
+
+const SECURITY_HEADERS: Readonly<Record<string, string>> = {
+  "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+  "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+  "Cache-Control": "no-store",
 };
 
-function json(body: unknown, status = 200): Response {
+const CORS_ALLOW_HEADERS = "authorization, content-type";
+const CORS_ALLOW_METHODS = "POST, OPTIONS";
+
+function normalizeOrigin(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === "*" || trimmed.toLowerCase() === "null") return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    if (!parsed.hostname) return null;
+    return parsed.origin.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+function isLocalhostOrigin(normalizedOrigin: string): boolean {
+  try {
+    const parsed = new URL(normalizedOrigin);
+    return (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isTruthyFlag(value?: string): boolean {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  return normalized === "true" || normalized === "1";
+}
+
+function matchAllowedOrigin(originHeader: string | null, env?: Partial<Env>): string | null {
+  if (!originHeader) return null;
+  const normalized = normalizeOrigin(originHeader);
+  if (!normalized) return null;
+
+  const allowed = new Set<string>();
+  const configured = String(env?.ALLOWED_ORIGINS ?? "").trim();
+  if (configured) {
+    for (const part of configured.split(",")) {
+      const candidate = normalizeOrigin(part);
+      if (candidate) allowed.add(candidate);
+    }
+  } else {
+    for (const origin of DEFAULT_ALLOWED_ORIGINS) {
+      const candidate = normalizeOrigin(origin);
+      if (candidate) allowed.add(candidate);
+    }
+    const siteUrl = String(env?.SITE_URL ?? "").trim();
+    if (siteUrl) {
+      const candidate = normalizeOrigin(siteUrl);
+      if (candidate) allowed.add(candidate);
+    }
+  }
+
+  if (allowed.has(normalized)) return normalized;
+  if (isTruthyFlag(env?.ALLOW_LOCALHOST_CORS) && isLocalhostOrigin(normalized)) {
+    return normalized;
+  }
+  return null;
+}
+
+function buildResponseHeaders(request?: Request, env?: Partial<Env>): Record<string, string> {
+  const matchedOrigin = matchAllowedOrigin(request?.headers.get("Origin") ?? null, env);
+  const headers: Record<string, string> = {
+    ...SECURITY_HEADERS,
+    Vary: "Origin",
+    "Access-Control-Allow-Headers": CORS_ALLOW_HEADERS,
+    "Access-Control-Allow-Methods": CORS_ALLOW_METHODS,
+  };
+  if (matchedOrigin) {
+    headers["Access-Control-Allow-Origin"] = matchedOrigin;
+  }
+  return headers;
+}
+
+function json(request: Request, env: Partial<Env>, body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...CORS_HEADERS, "Content-Type": "application/json", "Cache-Control": "no-store" },
+    headers: {
+      ...buildResponseHeaders(request, env),
+      "Content-Type": "application/json",
+    },
   });
 }
 
@@ -46,16 +141,33 @@ function extractPlaceholders(text: string): string[] {
   return [...new Set(matches)];
 }
 
-export async function onRequestOptions(): Promise<Response> {
-  return new Response(null, { status: 204, headers: CORS_HEADERS });
+export async function onRequestOptions(context?: { request?: Request; env?: Partial<Env> }): Promise<Response> {
+  const request = context?.request;
+  const env = context?.env;
+  const originHeader = request?.headers.get("Origin") ?? null;
+  const matchedOrigin = matchAllowedOrigin(originHeader, env);
+
+  if (originHeader !== null && originHeader.trim() !== "" && !matchedOrigin) {
+    return new Response(JSON.stringify({ error: "Origin not allowed" }), {
+      status: 403,
+      headers: {
+        ...SECURITY_HEADERS,
+        Vary: "Origin",
+        "Content-Type": "application/json",
+      },
+    });
+  }
+
+  return new Response(null, { status: 204, headers: buildResponseHeaders(request, env) });
 }
 
 export async function onRequestPost(context: { request: Request; env: Env }): Promise<Response> {
   const { request, env } = context;
+  const respond = (body: unknown, status = 200) => json(request, env, body, status);
 
   const authHeader = request.headers.get("Authorization") ?? "";
   if (!authHeader.startsWith("Bearer ")) {
-    return json({ error: "Authentication required" }, 401);
+    return respond({ error: "Authentication required" }, 401);
   }
 
   const supabaseUrl = (env.SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/+$/, "");
@@ -73,20 +185,20 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
       },
       body: "{}",
     });
-    if (rpcRes.status === 401) return json({ error: "Invalid or expired session" }, 401);
-    if (!rpcRes.ok) return json({ error: `Admin check failed (HTTP ${rpcRes.status})` }, 403);
+    if (rpcRes.status === 401) return respond({ error: "Invalid or expired session" }, 401);
+    if (!rpcRes.ok) return respond({ error: `Admin check failed (HTTP ${rpcRes.status})` }, 403);
     const val = await rpcRes.json();
     isAdmin = val === true;
   } catch {
-    return json({ error: "Could not verify studio admin session" }, 502);
+    return respond({ error: "Could not verify studio admin session" }, 502);
   }
 
   if (!isAdmin) {
-    return json({ error: "Studio admin access required" }, 403);
+    return respond({ error: "Studio admin access required" }, 403);
   }
 
   if (!env.AI || typeof env.AI.run !== "function") {
-    return json({ error: "Workers AI binding (AI) is not configured on this Pages project" }, 503);
+    return respond({ error: "Workers AI binding (AI) is not configured on this Pages project" }, 503);
   }
 
   let payload: {
@@ -105,12 +217,12 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
   try {
     payload = await request.json();
   } catch {
-    return json({ error: "Invalid JSON body" }, 400);
+    return respond({ error: "Invalid JSON body" }, 400);
   }
 
   const draft = String(payload.message ?? "").trim();
-  if (!draft) return json({ error: "Message text is required" }, 400);
-  if (draft.length > 2000) return json({ error: "Message too long (max 2000 chars)" }, 400);
+  if (!draft) return respond({ error: "Message text is required" }, 400);
+  if (draft.length > 2000) return respond({ error: "Message too long (max 2000 chars)" }, 400);
 
   const channel = payload.channel === "sms" ? "sms" : "email";
   const templateKey = String(payload.templateKey ?? "").trim().slice(0, 60);
@@ -168,7 +280,7 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
     });
 
     let polished = String(result?.response ?? result?.result?.response ?? "").trim();
-    if (!polished) return json({ error: "Workers AI returned an empty response" }, 502);
+    if (!polished) return respond({ error: "Workers AI returned an empty response" }, 502);
 
     if ((polished.startsWith('"') && polished.endsWith('"')) || (polished.startsWith("'") && polished.endsWith("'"))) {
       polished = polished.slice(1, -1).trim();
@@ -179,13 +291,13 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
       polished = `${polished} ${missing.join(" ")}`.trim();
     }
 
-    return json({
+    return respond({
       polished,
       model,
       source: "cloudflare_workers_ai",
       preservedPlaceholders: requiredTokens.length,
     });
   } catch (err) {
-    return json({ error: err instanceof Error ? err.message : "Workers AI request failed" }, 502);
+    return respond({ error: err instanceof Error ? err.message : "Workers AI request failed" }, 502);
   }
 }
