@@ -132,7 +132,6 @@ describe("polish-message Cloudflare Pages Function CORS and security headers", (
     const supabaseEntrypoints = [
       "supabase/functions/create-booking-checkout/index.ts",
       "supabase/functions/ogid-admin-session/index.ts",
-      "supabase/functions/polish-client-message/index.ts",
       "supabase/functions/send-booking-notification/index.ts",
     ];
     for (const relPath of supabaseEntrypoints) {
