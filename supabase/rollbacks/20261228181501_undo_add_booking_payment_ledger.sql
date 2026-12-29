@@ -1,4 +1,4 @@
--- Rollback for 20261228180000_add_booking_payment_ledger.sql
+-- Rollback for 20261228181500_add_booking_payment_ledger.sql
 -- Removes the payment ledger check constraints and columns added to public.bookings.
 -- Placed in supabase/rollbacks/ (NOT supabase/migrations/) so it is only run manually if needed.
 

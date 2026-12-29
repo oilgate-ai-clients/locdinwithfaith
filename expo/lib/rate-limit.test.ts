@@ -462,9 +462,9 @@ describe("endpoint HTTP 429 enforcement before upstream calls", () => {
 });
 
 describe("sliding-window SQL migration and rollback static validation", () => {
-  const migrationPath = resolve(REPO_ROOT, "supabase/migrations/20261229164500_sliding_window_rate_limits.sql");
-  const rollbackPath = resolve(REPO_ROOT, "supabase/rollbacks/20261229164501_undo_sliding_window_rate_limits.sql");
-  const rollbackWrongDir = resolve(REPO_ROOT, "supabase/migrations/20261229164501_undo_sliding_window_rate_limits.sql");
+  const migrationPath = resolve(REPO_ROOT, "supabase/migrations/20261229165000_sliding_window_rate_limits.sql");
+  const rollbackPath = resolve(REPO_ROOT, "supabase/rollbacks/20261229165001_undo_sliding_window_rate_limits.sql");
+  const rollbackWrongDir = resolve(REPO_ROOT, "supabase/migrations/20261229165001_undo_sliding_window_rate_limits.sql");
   const prevNotifMigrationPath = resolve(REPO_ROOT, "supabase/migrations/20261227190200_harden_booking_notifications.sql");
 
   test("forward migration has 14-digit timestamp, atomic sliding-window RPC, cleanup, and service_role-only grants", () => {

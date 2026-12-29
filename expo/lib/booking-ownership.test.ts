@@ -413,8 +413,8 @@ test("assets/studio.js routes booking uploads through create-booking-upload-url 
 });
 
 test("restrict_guest_storage_uploads migration removes anon direct storage uploads and matching rollback restores prior policies", () => {
-  const migrationPath = resolve(REPO_ROOT, "supabase/migrations/20261229170000_restrict_guest_storage_uploads.sql");
-  const rollbackPath = resolve(REPO_ROOT, "supabase/rollbacks/20261229170001_undo_restrict_guest_storage_uploads.sql");
+  const migrationPath = resolve(REPO_ROOT, "supabase/migrations/20261229170500_restrict_guest_storage_uploads.sql");
+  const rollbackPath = resolve(REPO_ROOT, "supabase/rollbacks/20261229170501_undo_restrict_guest_storage_uploads.sql");
   const priorMigrationPath = resolve(REPO_ROOT, "supabase/migrations/20261229164500_enforce_fail_closed_guest_tokens.sql");
   const sqlTestPath = resolve(REPO_ROOT, "supabase/tests/booking_ownership_test.sql");
 

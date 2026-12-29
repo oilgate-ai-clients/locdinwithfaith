@@ -1,4 +1,4 @@
--- Rollback for 20261228180000_add_booking_payment_columns.sql
+-- Rollback for 20261228181000_add_booking_payment_columns.sql
 -- Drops the atomic payment confirmation RPC, unique session index, and payment columns added to public.bookings.
 -- Placed in supabase/rollbacks/ (NOT supabase/migrations/) so it is only run manually if needed.
 
