@@ -30,6 +30,7 @@ function json(body: unknown, status = 200) {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ACCESS_TOKEN_RE = /^[0-9a-f]{64}$/i;
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
@@ -52,12 +53,11 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Valid bookingId is required" }, 400);
   }
 
-  const stripeKey = Deno.env.get("STRIPE_SECRET_KEY") ?? "";
-  if (!stripeKey) {
-    return json({
-      mode: "pending_setup",
-      message: "Your booking request is saved! Online card checkout activates once the studio connects its Stripe account. No card was charged.",
-    });
+  const bearerJwt = extractBearerToken(req.headers.get("Authorization"));
+  const rawAccessToken = typeof payload.bookingAccessToken === "string" ? payload.bookingAccessToken.trim() : "";
+  const hasValidAccessTokenFormat = ACCESS_TOKEN_RE.test(rawAccessToken);
+  if (!bearerJwt && !hasValidAccessTokenFormat) {
+    return json({ error: "Authentication required" }, 401);
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
@@ -67,6 +67,17 @@ Deno.serve(async (req: Request) => {
   }
 
   const adminClient = createClient(supabaseUrl, serviceKey);
+
+  let callerUserId: string | null = null;
+  if (bearerJwt) {
+    const { data: authData, error: authErr } = await adminClient.auth.getUser(bearerJwt);
+    if (!authErr && authData?.user?.id) {
+      callerUserId = authData.user.id;
+    } else if (!hasValidAccessTokenFormat) {
+      return json({ error: "Invalid or expired session" }, 401);
+    }
+  }
+
   const fullColumns =
     "id, user_id, service_name, client_email, deposit_amount, estimated_total, status, notes, booking_access_token_hash, booking_access_token_expires_at";
 
@@ -82,25 +93,24 @@ Deno.serve(async (req: Request) => {
   }
 
   if (!booking) {
-    return json({ error: "Booking not found" }, 404);
-  }
-
-  let callerUserId: string | null = null;
-  const bearerJwt = extractBearerToken(req.headers.get("Authorization"));
-  if (bearerJwt) {
-    const { data: authData, error: authErr } = await adminClient.auth.getUser(bearerJwt);
-    if (!authErr && authData?.user?.id) {
-      callerUserId = authData.user.id;
-    }
+    return json({ error: "Forbidden" }, 403);
   }
 
   const authCheck = await authorizeBookingCaller({
     booking,
     callerUserId,
-    accessToken: typeof payload.bookingAccessToken === "string" ? payload.bookingAccessToken : null,
+    accessToken: hasValidAccessTokenFormat ? rawAccessToken : null,
   });
   if (!authCheck.ok) {
-    return json({ error: authCheck.error }, authCheck.status);
+    return json({ error: "Forbidden" }, 403);
+  }
+
+  const stripeKey = Deno.env.get("STRIPE_SECRET_KEY") ?? "";
+  if (!stripeKey) {
+    return json({
+      mode: "pending_setup",
+      message: "Your booking request is saved! Online card checkout activates once the studio connects its Stripe account. No card was charged.",
+    });
   }
 
   // Launch gate, booking outcomes, services_json overrides, and legacy deposit fallbacks come from site_settings via service role.
