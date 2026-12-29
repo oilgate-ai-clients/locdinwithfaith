@@ -24,11 +24,19 @@ import { Toggle } from "@/components/native";
 import { TopBar } from "@/components/top-bar";
 import { Input } from "@/components/ui/Input";
 import { Text } from "@/components/ui/Text";
-import { createBooking, generateBookingAccessToken, plainError, readBusy, readMyProfile, sendBookingNotification, startBookingCheckout } from "@/lib/api";
+import { checkBookingPaymentStatus, createBooking, generateBookingAccessToken, plainError, readBusy, readMyProfile, sendBookingNotification, startBookingCheckout } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { appointmentLabel, bookingDays, type Busy, dayParts, partOfDay, phoenixInstant, reconcileSlot, slotsForDay, timeLabel } from "@/lib/availability";
 import { bookingNote, serviceLine } from "@/lib/bookings";
 import { findService } from "@/lib/catalog";
+import {
+  clearGuestBookingToken,
+  pollCheckoutReturn,
+  readGuestBookingToken,
+  saveGuestBookingToken,
+  type CheckoutReturnState,
+} from "@/lib/checkout-return";
+import { getGuestTokenStorage } from "@/lib/guest-token-storage";
 import { tick } from "@/lib/haptics";
 import { readable } from "@/lib/layout";
 import { addOnDetail, bundleSuggestion, checkoutRoutes, depositNoticeFor, durationLabel, lineLabel, money, quote, rangeLabel, toggleAddOn, totalLabel, travelFee, type Location } from "@/lib/pricing";
@@ -155,7 +163,7 @@ function SummaryRow({ label, value, strong = false }: { label: string; value: st
 }
 
 export default function BookScreen() {
-  const params = useLocalSearchParams<{ service?: string; location?: string; checkout?: string; from?: string }>();
+  const params = useLocalSearchParams<{ service?: string; location?: string; checkout?: string; booking?: string; from?: string }>();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const compactSteps = width < 520;
@@ -213,6 +221,47 @@ export default function BookScreen() {
   const previewed = sent === "sent" || sent === "previewed";
   const [formHeight, setFormHeight] = useState(0);
   const [busy, setBusy] = useState<Busy[]>([]);
+  const [checkoutReturnState, setCheckoutReturnState] = useState<CheckoutReturnState>(() =>
+    params.checkout === "success" ? "checking" : "idle",
+  );
+
+  // Verify Stripe Checkout return server-side instead of trusting ?checkout=success alone.
+  useEffect(() => {
+    if (params.checkout !== "success") {
+      setCheckoutReturnState("idle");
+      return;
+    }
+    const bookingParam = typeof params.booking === "string" ? params.booking.trim() : "";
+    if (!auth.available) {
+      setCheckoutReturnState("unverified");
+      return;
+    }
+    let cancelled = false;
+    const storage = getGuestTokenStorage();
+    const guestToken = bookingParam ? readGuestBookingToken(storage, bookingParam) : undefined;
+
+    void pollCheckoutReturn({
+      bookingId: bookingParam,
+      bookingAccessToken: guestToken,
+      fetchStatus: checkBookingPaymentStatus,
+      onState: (next) => {
+        if (!cancelled) setCheckoutReturnState(next);
+      },
+      onTerminal: (finalState) => {
+        if ((finalState === "confirmed" || finalState === "slot_conflict") && bookingParam) {
+          clearGuestBookingToken(storage, bookingParam);
+        }
+        if (finalState === "confirmed" && !cancelled) {
+          setNow(Date.now());
+        }
+      },
+      isCancelled: () => cancelled,
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [params.checkout, params.booking, auth.available]);
 
   // Confirmed time on Faith's calendar, so a taken start time is never offered.
   useEffect(() => {
@@ -519,6 +568,9 @@ export default function BookScreen() {
       }).catch(() => undefined);
 
       if (checkout.mode === "stripe_redirect" && checkout.url && Platform.OS === "web" && typeof window !== "undefined" && window) {
+        if (bookingAccessToken) {
+          saveGuestBookingToken(getGuestTokenStorage(), bookingId, bookingAccessToken);
+        }
         window.location.assign(checkout.url);
         return;
       }
@@ -552,11 +604,35 @@ export default function BookScreen() {
           <Text accessibilityRole="header" className="font-display-italic text-[44px] leading-[50px] text-foreground">
             Lock in your chair.
           </Text>
-          {params.checkout === "success" ? (
-            <View className="mt-stack rounded-card border-hairline border-primary/40 bg-card p-inset">
+          {params.checkout === "success" && checkoutReturnState === "checking" ? (
+            <View accessibilityLiveRegion="polite" className="mt-stack flex-row items-center gap-stack rounded-card border-hairline border-foreground/20 bg-card p-inset">
+              <ActivityIndicator color={colors.primary} />
+              <View className="flex-1">
+                <Text className="font-body-semibold text-[15px] text-foreground">Checking your payment…</Text>
+                <Text className="text-[14px] leading-[20px] text-muted-foreground">
+                  Confirming with Stripe before locking in your time with Faith.
+                </Text>
+              </View>
+            </View>
+          ) : params.checkout === "success" && checkoutReturnState === "confirmed" ? (
+            <View accessibilityLiveRegion="polite" className="mt-stack rounded-card border-hairline border-primary/40 bg-card p-inset">
               <Text className="font-body-semibold text-[15px] text-primary">Payment received — thank you!</Text>
               <Text className="text-[14px] leading-[20px] text-card-foreground">
                 Your booking is locked in with Faith. After your appointment, you&apos;ll receive a quick tip &amp; review prompt.
+              </Text>
+            </View>
+          ) : params.checkout === "success" && checkoutReturnState === "slot_conflict" ? (
+            <View accessibilityLiveRegion="polite" className="mt-stack rounded-card border-hairline border-primary/40 bg-card p-inset">
+              <Text className="font-body-semibold text-[15px] text-primary">Payment received — time needs an update</Text>
+              <Text className="text-[14px] leading-[20px] text-card-foreground">
+                Another booking just confirmed that slot. Faith has your payment record and will reach out to reschedule or refund. Text Faith at {business.phone} if you need help sooner.
+              </Text>
+            </View>
+          ) : params.checkout === "success" && checkoutReturnState === "unverified" ? (
+            <View accessibilityLiveRegion="polite" className="mt-stack rounded-card border-hairline border-foreground/20 bg-card p-inset">
+              <Text className="font-body-semibold text-[15px] text-foreground">Payment not confirmed yet</Text>
+              <Text className="text-[14px] leading-[20px] text-muted-foreground">
+                Your time isn&apos;t locked in until payment is verified. If you just paid, refresh in a moment or text Faith at {business.phone}.
               </Text>
             </View>
           ) : params.checkout === "cancelled" ? (

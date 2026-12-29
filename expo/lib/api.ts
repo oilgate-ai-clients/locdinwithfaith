@@ -158,6 +158,40 @@ export async function startBookingCheckout(input: {
   }
 }
 
+export interface BookingPaymentStatus {
+  bookingId: string;
+  status: string;
+  paid: boolean;
+  paymentChoice: "deposit" | "full" | null;
+  amountPaidCents: number | null;
+  paidAt: string | null;
+  slotConflict: boolean;
+}
+
+/** Read-only server verification of booking payment status (authorized via signed-in JWT or guest bookingAccessToken). */
+export async function checkBookingPaymentStatus(input: {
+  bookingId: string;
+  bookingAccessToken?: string;
+}): Promise<BookingPaymentStatus | null> {
+  try {
+    const { data, error } = await db().functions.invoke("booking-payment-status", { body: input });
+    if (error || !data) return null;
+    const res = data as Partial<BookingPaymentStatus>;
+    if (typeof res.bookingId !== "string" || typeof res.status !== "string") return null;
+    return {
+      bookingId: res.bookingId,
+      status: res.status,
+      paid: Boolean(res.paid),
+      paymentChoice: res.paymentChoice === "deposit" || res.paymentChoice === "full" ? res.paymentChoice : null,
+      amountPaidCents: typeof res.amountPaidCents === "number" ? res.amountPaidCents : null,
+      paidAt: typeof res.paidAt === "string" ? res.paidAt : null,
+      slotConflict: Boolean(res.slotConflict),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export interface NotificationResult {
   email: "sent" | "skipped_unconfigured" | "skipped_opt_out" | "error";
   sms: "sent" | "skipped_unconfigured" | "skipped_opt_out" | "skipped_invalid_region" | "error";
