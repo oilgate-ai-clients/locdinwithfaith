@@ -35,7 +35,7 @@ test("a pasted code keeps only its digits and needs at least 6 of them", () => {
 });
 
 test("an email needs a name, an @ and a domain", () => {
-  expect(emailLooksRight(" oilgateai@gmail.com ")).toBe(true);
-  expect(emailLooksRight("oilgateai")).toBe(false);
+  expect(emailLooksRight(" stylist@example.com ")).toBe(true);
+  expect(emailLooksRight("stylist")).toBe(false);
   expect(emailLooksRight("a@b")).toBe(false);
 });
