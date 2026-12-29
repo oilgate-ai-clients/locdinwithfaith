@@ -7,9 +7,10 @@
 // - Derives displayed pricing from SERVER_MENU + site_settings for `booking_received`, and uses saved booking amounts for studio-sent emails
 // - Restricts SMS to valid US/Canada NANP (+1) numbers unless sms_notifications_live is explicitly set to "false"
 
-import { authorizeBookingCaller, extractBearerToken, isMissingTokenColumnError, sha256Hex } from "../_shared/booking-auth.ts";
+import { authorizeBookingCaller, extractBearerToken, isMissingTokenColumnError } from "../_shared/booking-auth.ts";
 import { deriveNotificationQuote, deriveSavedBookingQuote, normalizeNanpPhone } from "../_shared/notification-guard.ts";
-import { handleCorsPreflight, jsonResponse } from "../_shared/security-headers.ts";
+import { checkSlidingWindowRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts";
+import { buildEdgeHeaders, handleCorsPreflight, jsonResponse } from "../_shared/security-headers.ts";
 import { buildEffectiveServerMenu, SERVER_MENU } from "../_shared/server-menu.ts";
 import { completedVisit } from "../_shared/visit-status.ts";
 
@@ -182,14 +183,21 @@ export async function handleRequest(req: Request, deps: NotificationDeps): Promi
         }
       }
 
-      const ipHash = await sha256Hex(clientIp);
-      const { data: allowed, error: rateErr } = await adminClient.rpc("consume_notification_rate_limit", {
-        p_ip_hash: ipHash,
-        p_max_requests: 5,
-        p_window_minutes: 15,
+      const rateCheck = await checkSlidingWindowRateLimit({
+        req,
+        scope: "send_booking_notification",
+        maxRequests: 5,
+        windowSeconds: 15 * 60,
+        rpcClient: adminClient,
+        legacyNotificationFallback: true,
+        nowMs,
       });
-      if (rateErr || allowed !== true) {
-        return json({ error: "Too many notification requests. Please try again later." }, 429);
+      if (!rateCheck.allowed) {
+        return rateLimitResponse(
+          buildEdgeHeaders(req, { getEnv }),
+          rateCheck.retryAfterSeconds,
+          "Too many notification requests. Please try again later.",
+        );
       }
     }
   }

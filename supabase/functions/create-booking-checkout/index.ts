@@ -14,6 +14,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.120.1";
 import { authorizeBookingCaller, extractBearerToken } from "../_shared/booking-auth.ts";
 import { buildCheckoutIdempotencyKey, evaluateCheckout, launchGateFrom } from "../_shared/checkout-guard.ts";
 import { buildStripeExceptionLog, buildStripeFailureLog } from "../_shared/log-redact.ts";
+import { checkSlidingWindowRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts";
 import { buildEffectiveServerMenu, SERVER_MENU } from "../_shared/server-menu.ts";
 
 const PAYMENT_COLUMN_RE = /stripe_checkout_session_id|paid_at|payment_choice|amount_paid_cents|payment_slot_conflict/i;
@@ -35,6 +36,9 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
+
+const CHECKOUT_RATE_LIMIT_MAX_REQUESTS = 10;
+const CHECKOUT_RATE_LIMIT_WINDOW_SECONDS = 15 * 60;
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -81,6 +85,21 @@ Deno.serve(async (req: Request) => {
   }
 
   const adminClient = createClient(supabaseUrl, serviceKey);
+
+  const rateCheck = await checkSlidingWindowRateLimit({
+    req,
+    scope: "create_booking_checkout",
+    maxRequests: CHECKOUT_RATE_LIMIT_MAX_REQUESTS,
+    windowSeconds: CHECKOUT_RATE_LIMIT_WINDOW_SECONDS,
+    rpcClient: typeof adminClient.rpc === "function" ? adminClient : null,
+  });
+  if (!rateCheck.allowed) {
+    return rateLimitResponse(
+      corsHeaders,
+      rateCheck.retryAfterSeconds,
+      "Too many checkout requests. Please try again later.",
+    );
+  }
 
   let callerUserId: string | null = null;
   if (bearerJwt) {

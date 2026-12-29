@@ -9,7 +9,11 @@ import {
   DEFAULT_OGID_SUPABASE_URL,
   handleOgIdAdminSessionExchange,
 } from "../_shared/ogid-session.ts";
-import { handleCorsPreflight, jsonResponse } from "../_shared/security-headers.ts";
+import { checkSlidingWindowRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts";
+import { buildEdgeHeaders, handleCorsPreflight, jsonResponse } from "../_shared/security-headers.ts";
+
+const OGID_RATE_LIMIT_MAX_REQUESTS = 10;
+const OGID_RATE_LIMIT_WINDOW_SECONDS = 15 * 60;
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return handleCorsPreflight(req);
@@ -22,16 +26,31 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Server configuration incomplete" }, 500);
   }
 
+  const adminClient = createClient(supabaseUrl, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  const rateCheck = await checkSlidingWindowRateLimit({
+    req,
+    scope: "ogid_admin_session",
+    maxRequests: OGID_RATE_LIMIT_MAX_REQUESTS,
+    windowSeconds: OGID_RATE_LIMIT_WINDOW_SECONDS,
+    rpcClient: adminClient,
+  });
+  if (!rateCheck.allowed) {
+    return rateLimitResponse(
+      buildEdgeHeaders(req),
+      rateCheck.retryAfterSeconds,
+      "Too many sign-in attempts. Please try again later.",
+    );
+  }
+
   let payload: { access_token?: unknown } | null = null;
   try {
     payload = await req.json();
   } catch {
     return json({ error: "Invalid JSON body" }, 400);
   }
-
-  const adminClient = createClient(supabaseUrl, serviceKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
 
   const result = await handleOgIdAdminSessionExchange(payload, {
     ogIdSupabaseUrl: Deno.env.get("OGID_SUPABASE_URL") ?? DEFAULT_OGID_SUPABASE_URL,
