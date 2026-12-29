@@ -13,6 +13,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.120.1";
 import { authorizeBookingCaller, extractBearerToken } from "../_shared/booking-auth.ts";
 import { evaluateCheckout, launchGateFrom } from "../_shared/checkout-guard.ts";
+import { buildStripeExceptionLog, buildStripeFailureLog } from "../_shared/log-redact.ts";
 import { buildEffectiveServerMenu, SERVER_MENU } from "../_shared/server-menu.ts";
 
 const corsHeaders = {
@@ -167,9 +168,16 @@ Deno.serve(async (req: Request) => {
       },
       body: params.toString(),
     });
-    const session = (await res.json()) as { id?: string; url?: string; error?: { message?: string } };
+    const session = (await res.json()) as {
+      id?: string;
+      url?: string;
+      error?: { message?: string; type?: string; code?: string };
+    };
     if (!res.ok || !session.url) {
-      console.error("Stripe checkout creation failed:", res.status, session.error?.message);
+      console.error(
+        "Stripe checkout creation failed:",
+        buildStripeFailureLog({ status: res.status, error: session.error }),
+      );
       return json(
         {
           mode: "error",
@@ -180,7 +188,7 @@ Deno.serve(async (req: Request) => {
     }
     return json({ mode: "stripe_redirect", sessionId: session.id, url: session.url });
   } catch (err) {
-    console.error("Stripe checkout exception:", err);
+    console.error("Stripe checkout exception:", buildStripeExceptionLog(err));
     return json(
       {
         mode: "error",
