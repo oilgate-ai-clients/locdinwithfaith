@@ -77,7 +77,6 @@ const SERVICES = {
     price: '+$20 / +$35',
     meta: 'Faith comes to you · +$20 under 30 min / +$35 over 30 min',
     defaultDeposit: 20,
-    depositKey: 'deposit_mobile',
     slugKey: 'cal_slug_mobile'
   }
 };
@@ -3177,7 +3176,6 @@ function hydrateAdminSettingsForm() {
   if ($('#set-dep-retwist')) $('#set-dep-retwist').value = settings.deposit_retwist || '20';
   if ($('#set-dep-all3')) $('#set-dep-all3').value = settings.deposit_all3 || '20';
   if ($('#set-dep-reattach')) $('#set-dep-reattach').value = settings.deposit_reattach || '50';
-  if ($('#set-dep-mobile')) $('#set-dep-mobile').value = settings.deposit_mobile || '20';
 
   const nSet = getNotificationSettings();
   if ($('#set-notif-email')) $('#set-notif-email').value = nSet.ownerEmail || '';
@@ -3460,8 +3458,7 @@ async function saveServices() {
     { key: 'services_json', value: JSON.stringify(clean) },
     { key: 'deposit_retwist', value: dep('retwist') },
     { key: 'deposit_all3', value: dep('all3') },
-    { key: 'deposit_reattach', value: dep('reattach') },
-    { key: 'deposit_mobile', value: dep('mobile') }
+    { key: 'deposit_reattach', value: dep('reattach') }
   ].filter(r => r.value !== '');
   st.textContent = 'Saving…';
   const editor = $('#services-editor');
@@ -4090,13 +4087,12 @@ async function ensureAdminBooted() {
         { key: 'universal_payments_wallets_json', value: JSON.stringify(wallets) },
         { key: 'deposit_retwist', value: String(Math.max(0, Number($('#set-dep-retwist')?.value) || 20)) },
         { key: 'deposit_all3', value: String(Math.max(0, Number($('#set-dep-all3')?.value) || 20)) },
-        { key: 'deposit_reattach', value: String(Math.max(0, Number($('#set-dep-reattach')?.value) || 50)) },
-        { key: 'deposit_mobile', value: String(Math.max(0, Number($('#set-dep-mobile')?.value) || 20)) }
+        { key: 'deposit_reattach', value: String(Math.max(0, Number($('#set-dep-reattach')?.value) || 50)) }
       ];
       // Keep the Services editor deposits in step with these amounts.
       const saved = parseServicesJson();
       if (saved) {
-        const map = { retwist: 'deposit_retwist', all3: 'deposit_all3', reattach: 'deposit_reattach', mobile: 'deposit_mobile' };
+        const map = { retwist: 'deposit_retwist', all3: 'deposit_all3', reattach: 'deposit_reattach' };
         saved.forEach(s => { if (map[s.key]) s.deposit = Number(rows.find(r => r.key === map[s.key]).value); });
         rows.push({ key: 'services_json', value: JSON.stringify(saved) });
       }
