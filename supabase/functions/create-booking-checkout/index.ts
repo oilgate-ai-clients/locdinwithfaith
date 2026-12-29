@@ -136,7 +136,7 @@ Deno.serve(async (req: Request) => {
   const siteUrl = (Deno.env.get("SITE_URL") ?? "https://locdinwithfaith.oilgateai.com").replace(/\/+$/, "");
   const returnUrl = `${siteUrl}/book`;
   const saveCard = !isFull && Boolean(payload.saveCardOnFile);
-  const label = isFull ? `Full payment â€” ${booking.service_name || "Appointment"}` : `Chair deposit â€” ${booking.service_name || "Appointment"}`;
+  const label = isFull ? `Full payment - ${booking.service_name || "Appointment"}` : `Chair deposit - ${booking.service_name || "Appointment"}`;
 
   const params = new URLSearchParams();
   params.set("mode", "payment");
@@ -171,7 +171,7 @@ Deno.serve(async (req: Request) => {
       return json(
         {
           mode: "error",
-          message: "Unable to open card checkout right now. Your booking request is saved with Faith â€” no card was charged.",
+          message: "Unable to open card checkout right now. Your booking request is saved with Faith - no card was charged.",
         },
         502,
       );
@@ -182,7 +182,7 @@ Deno.serve(async (req: Request) => {
     return json(
       {
         mode: "error",
-        message: "Unable to reach card checkout right now. Your booking request is saved with Faith â€” no card was charged.",
+        message: "Unable to reach card checkout right now. Your booking request is saved with Faith - no card was charged.",
       },
       502,
     );

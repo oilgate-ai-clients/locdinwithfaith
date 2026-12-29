@@ -1,5 +1,6 @@
 import { randomUUID } from "expo-crypto";
 import { router, useLocalSearchParams } from "expo-router";
+import * as WebBrowser from "expo-web-browser";
 import { SymbolIcon as SymbolView } from "@/components/symbol-icon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -7,6 +8,7 @@ import {
   FlatList,
   KeyboardAvoidingView,
   type LayoutChangeEvent,
+  Linking,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   Platform,
@@ -30,7 +32,7 @@ import { bookingNote, serviceLine } from "@/lib/bookings";
 import { findService } from "@/lib/catalog";
 import { tick } from "@/lib/haptics";
 import { readable } from "@/lib/layout";
-import { addOnDetail, bundleSuggestion, checkoutRoutes, durationLabel, lineLabel, money, quote, rangeLabel, toggleAddOn, totalLabel, travelFee, type Location } from "@/lib/pricing";
+import { addOnDetail, bundleSuggestion, checkoutRoutes, durationLabel, lineLabel, money, quote, rangeLabel, reconcilePaymentChoice, toggleAddOn, totalLabel, travelFee, type Location } from "@/lib/pricing";
 import { type DriveEstimate, estimateKey, replyStillCurrent, safeTravelError, tierFromEstimate, travelPlan } from "@/lib/travel";
 import { locationForDate, useStudio } from "@/lib/studio-context";
 import { symbolProps } from "@/lib/symbols";
@@ -197,6 +199,7 @@ export default function BookScreen() {
   const [reviewing, setReviewing] = useState(false);
   const [sent, setSent] = useState<"no" | "sending" | "sent" | "previewed">("no");
   const [checkoutNote, setCheckoutNote] = useState<string | undefined>();
+  const [checkoutFailed, setCheckoutFailed] = useState(false);
   const [sendProblem, setSendProblem] = useState<string | undefined>();
   const [turnstileToken, setTurnstileToken] = useState<string | undefined>();
   const turnstileRef = useRef<unknown>(null);
@@ -337,7 +340,8 @@ export default function BookScreen() {
   // Paying in full is only offered for an exact, fixed price. Anything Faith still has to confirm is deposit-only.
   // Which payment routes the checkout server accepts for this exact selection (same rule as the server guard).
   const routes = q ? checkoutRoutes(q) : { deposit: false, full: false };
-  const payFull = paymentChoice === "full" && routes.full;
+  const effectivePaymentChoice = reconcilePaymentChoice(paymentChoice, routes);
+  const payFull = effectivePaymentChoice === "full" && routes.full;
   // The chosen payment is one the server would refuse (e.g. a $50 deposit on a $10–$50 estimate): nothing is offered
   // as payable and nothing is sent. Faith confirms the price and deposit with the customer instead.
   const checkoutBlocked = Boolean(q && !q.needsChoice) && !(payFull || routes.deposit);
@@ -348,8 +352,12 @@ export default function BookScreen() {
         : `Online booking isn't open for this choice yet. The ${money(q.deposit)} deposit isn't less than the lowest price (${money(q.serviceMin)}), so Faith confirms your price and deposit with you first.`
       : undefined;
   useEffect(() => {
-    if (paymentChoice === "full" && q && !q.exact) setPaymentChoice("deposit");
-  }, [paymentChoice, q]);
+    const next = reconcilePaymentChoice(paymentChoice, routes);
+    if (next !== paymentChoice) {
+      setPaymentChoice(next);
+      if (next === "full") setSaveCardOnFile(false);
+    }
+  }, [paymentChoice, routes.deposit, routes.full]);
   const dueNow = q ? (payFull ? q.total : q.deposit) : 0;
   const balanceText = !q
     ? ""
@@ -457,6 +465,7 @@ export default function BookScreen() {
     setSent("sending");
     setSendProblem(undefined);
     setCheckoutNote(undefined);
+    setCheckoutFailed(false);
     const start = phoenixInstant(day.key, slot);
     const label = appointmentLabel(start);
     const bookingId = randomUUID();
@@ -512,11 +521,34 @@ export default function BookScreen() {
         turnstileToken,
       }).catch(() => undefined);
 
-      if (checkout.mode === "stripe_redirect" && checkout.url && Platform.OS === "web" && typeof window !== "undefined" && window) {
-        window.location.assign(checkout.url);
-        return;
+      if (checkout.mode === "stripe_redirect" && checkout.url) {
+        if (Platform.OS === "web" && typeof window !== "undefined" && window) {
+          window.location.assign(checkout.url);
+          return;
+        }
+        try {
+          await WebBrowser.openBrowserAsync(checkout.url);
+          setCheckoutFailed(false);
+          setCheckoutNote("Your booking request is saved with Faith. If you closed checkout before finishing, no card was charged.");
+          setSent("sent");
+          return;
+        } catch {
+          try {
+            await Linking.openURL(checkout.url);
+            setCheckoutFailed(false);
+            setCheckoutNote("Your booking request is saved with Faith. If you closed checkout before finishing, no card was charged.");
+            setSent("sent");
+            return;
+          } catch {
+            setCheckoutFailed(true);
+            setCheckoutNote("Your booking request is saved with Faith, but card checkout could not be opened on this device. No card was charged.");
+            setSent("sent");
+            return;
+          }
+        }
       }
 
+      setCheckoutFailed(checkout.mode === "error");
       setCheckoutNote(checkout.message);
       setSent("sent");
     } catch (error) {
@@ -550,7 +582,7 @@ export default function BookScreen() {
             <View className="mt-stack rounded-card border-hairline border-primary/40 bg-card p-inset">
               <Text className="font-body-semibold text-[15px] text-primary">Payment received — thank you!</Text>
               <Text className="text-[14px] leading-[20px] text-card-foreground">
-                Your booking is locked in with Faith. After your appointment, you&apos;ll receive a quick tip &amp; review prompt.
+                Your booking is locked in with Faith. After Faith marks your visit completed, tip &amp; review options appear in your account.
               </Text>
             </View>
           ) : params.checkout === "cancelled" ? (
@@ -822,7 +854,7 @@ export default function BookScreen() {
             <View style={{ minHeight: formHeight }} className="gap-item">
               <View className="flex-row items-center justify-between">
                 <Text accessibilityRole="header" className="font-body-semibold text-[17px] text-foreground">
-                  {sent === "sent" ? "Request sent!" : previewed ? "Request preview" : "Review your booking"}
+                  {sent === "sent" ? (checkoutFailed ? "Request saved — checkout failed" : "Request sent!") : previewed ? "Request preview" : "Review your booking"}
                 </Text>
                 {previewed ? null : (
                   <Pressable accessibilityRole="button" accessibilityLabel="Edit your request" onPress={() => setReviewing(false)} className="min-h-[44px] min-w-[44px] items-end justify-center active:opacity-60">
@@ -859,13 +891,13 @@ export default function BookScreen() {
               ) : null}
               {previewed ? (
                 <View accessibilityLiveRegion="polite" className="gap-item">
-                  <Text className="font-body-semibold text-base leading-[23px] text-foreground">
+                  <Text className={cn("font-body-semibold text-base leading-[23px]", checkoutFailed ? "text-primary" : "text-foreground")}>
                     {sent === "sent"
                       ? checkoutNote || `Faith has your request! It stays pending until your ${money(dueNow)} ${payFull ? "payment" : "deposit"} is confirmed. No money has been taken yet.`
                       : "This is a preview. Nothing was sent to Faith, no appointment was created and no money was taken."}
                   </Text>
                   <Text className="text-[13px] leading-[18px] text-muted-foreground">
-                    After your appointment, you&apos;ll automatically get a quick prompt to leave a tip or review for Faith.
+                    After Faith marks your visit completed, tip &amp; review options appear in your account.
                   </Text>
                   <PillButton quiet label={`Text Faith at ${business.phone}`} onPress={contact.text} />
                   <PillButton
@@ -873,6 +905,8 @@ export default function BookScreen() {
                     label="Book another appointment"
                     onPress={() => {
                       setSent("no");
+                      setCheckoutFailed(false);
+                      setCheckoutNote(undefined);
                       setReviewing(false);
                       setSlot(undefined);
                       goTo(0);
@@ -898,7 +932,7 @@ export default function BookScreen() {
                     {payFull
                       ? `Paying ${money(q.total)} upfront locks in your chair with $0 remaining at your visit. Cancel or reschedule 24+ hours ahead for refund eligibility.`
                       : `A ${money(q.deposit)} deposit locks in your chair (credited toward your total). Cancel or reschedule at least 24 hours ahead for refund eligibility.`}{" "}
-                    A post-appointment tip &amp; review prompt follows every visit.
+                    Tip &amp; review options appear in your account after Faith marks your visit completed.
                   </Text>
                   <PaymentMarks />
                   {Platform.OS === "web" && TURNSTILE_SITE_KEY ? <View ref={turnstileRef as never} nativeID="book-turnstile" /> : null}
@@ -970,7 +1004,7 @@ export default function BookScreen() {
                     />
                   ) : null}
                   <Text className="text-[12px] leading-[17px] text-muted-foreground">
-                    Tip &amp; review prompts are sent automatically after your appointment whether you pay a deposit or pay in full.
+                    Tip &amp; review options appear in your account after Faith marks your visit completed, whether you pay a deposit or pay in full.
                   </Text>
                 </View>
               ) : null}

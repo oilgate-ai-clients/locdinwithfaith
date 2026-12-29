@@ -1,6 +1,6 @@
 import { createContext, type ReactNode, useCallback, useContext, useMemo } from "react";
 
-import { deleteBooking, readAllBookings, readProfiles, readSettings, saveClientProfileAdmin, saveSettings, updateBooking } from "./api";
+import { BOOKING_STATUS_MIRROR_WARNING, deleteBooking, readAllBookings, readProfiles, readSettings, saveClientProfileAdmin, saveSettings, updateBooking } from "./api";
 import type { ClientPrefsMap, ClientRecord, Outcome, Outcomes } from "./bookings";
 import type { BookingRow, ProfileRow } from "./db";
 import { parseJson } from "./studio";
@@ -93,9 +93,6 @@ export function AdminProvider({ children }: { children: ReactNode }) {
 
         try {
           await saveSettings({ [SETTING.outcomes]: serialized });
-          // Mirror directly onto bookings.status when the DB check constraint allows it.
-          await updateBooking(id, { status: nextStatus }).catch(() => undefined);
-          studio.reload();
         } catch (err) {
           // Roll back optimistic state on real write failure.
           setData((prev) => {
@@ -113,6 +110,25 @@ export function AdminProvider({ children }: { children: ReactNode }) {
           });
           throw err;
         }
+
+        // Mirror onto bookings.status so signed-in clients see completion state in My Account.
+        // If the mirror fails (e.g. DB check constraint), keep app_booking_outcomes_json intact and warn Admin.
+        try {
+          await updateBooking(id, { status: nextStatus });
+        } catch {
+          setData((prev) => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              bookings: previousBooking
+                ? prev.bookings.map((b) => (b.id === id ? previousBooking : b))
+                : prev.bookings,
+            };
+          });
+          studio.reload();
+          throw new Error(BOOKING_STATUS_MIRROR_WARNING);
+        }
+        studio.reload();
       },
       async saveClientPrefs(client, prefs) {
         const now = new Date().toISOString();

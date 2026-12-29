@@ -176,6 +176,13 @@ export function checkoutRoutes(q: Pick<Quote, "needsChoice" | "exact" | "total" 
   };
 }
 
+/** Keeps the chosen payment route aligned with what the server accepts (auto-switches to full when deposit is closed). */
+export function reconcilePaymentChoice(current: "deposit" | "full", routes: CheckoutRoutes): "deposit" | "full" {
+  if (!routes.deposit && routes.full) return "full";
+  if (current === "full" && !routes.full) return "deposit";
+  return current;
+}
+
 export function money(amount: number): string {
   return `$${amount}`;
 }

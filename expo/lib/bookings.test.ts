@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { phoenixInstant } from "./availability";
-import { analytics, balanceOf, bookingNote, type Booking, mobileAddress, overview, roster, serviceLine, serviceParts, stateOf, travelFeeOf, visitKind } from "./bookings";
+import { analytics, balanceOf, bookingNote, type Booking, clientNote, mobileAddress, overview, roster, serviceLine, serviceParts, stateOf, travelFeeOf, visitKind } from "./bookings";
 
 // Wednesday 16 Dec 2026, noon in Phoenix.
 const now = phoenixInstant("2026-12-16", 720);
@@ -84,8 +84,27 @@ test("A mobile visit carries its address and quoted travel fee in the booking no
   expect(visitKind({ notes })).toBe("mobile");
   expect(mobileAddress({ notes })).toBe("123 E Main St, Mesa");
   expect(travelFeeOf({ notes })).toBe(35);
+  expect(clientNote({ notes })).toBe("Side door please");
   expect(visitKind({ notes: bookingNote("Just a note") })).toBe("studio");
   expect(bookingNote("x".repeat(600), { address: "1 A St", fee: 20 }).length).toBeLessThanOrEqual(500);
+});
+
+test("Studio notes mentioning 'Mobile address:' stay studio and are not truncated in Admin, while legacy mobile rows still parse", () => {
+  const studioWithMention = bookingNote("Ignore my old Mobile address: 123 Main St. Coming to the studio.", undefined, "Pay in full upfront ($70)");
+  expect(visitKind({ notes: studioWithMention })).toBe("studio");
+  expect(mobileAddress({ notes: studioWithMention })).toBeUndefined();
+  expect(travelFeeOf({ notes: studioWithMention })).toBeUndefined();
+  expect(clientNote({ notes: studioWithMention })).toBe("Ignore my old Mobile address: 123 Main St. Coming to the studio.");
+
+  const studioWithBrackets = bookingNote("[Mobile address: 99 Fake Rd. +$20]", undefined, "Pay in full upfront ($70)");
+  expect(visitKind({ notes: studioWithBrackets })).toBe("studio");
+  expect(clientNote({ notes: studioWithBrackets })).toBe("Mobile address: 99 Fake Rd. +$20]");
+
+  const legacyMobile = "Gate code 1234\n[Payment preference: Deposit now ($20)]\nMobile address: 456 Oak Ave, Mesa. About 22 min drive (estimate) · +$20; Faith will verify.";
+  expect(visitKind({ notes: legacyMobile })).toBe("mobile");
+  expect(mobileAddress({ notes: legacyMobile })).toBe("456 Oak Ave, Mesa");
+  expect(travelFeeOf({ notes: legacyMobile })).toBe(20);
+  expect(clientNote({ notes: legacyMobile })).toBe("Gate code 1234");
 });
 
 test("Add-ons are saved after the service and read back apart from it", () => {

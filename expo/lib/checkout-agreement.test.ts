@@ -1,13 +1,16 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 // Synthetic fixtures only: no network, no Supabase, no Stripe. Nothing here books, charges, sends or uploads.
 // The booking form's payment routes (checkoutRoutes) must agree with the checkout server's own guard
 // (evaluateCheckout), so the form never shows a payment the server refuses and never saves a request it would refuse.
 import { evaluateCheckout } from "../../supabase/functions/_shared/checkout-guard";
 import { SERVER_MENU } from "../../supabase/functions/_shared/server-menu";
+import { BOOKING_STATUS_MIRROR_WARNING, resolveCheckoutInvokeResult } from "./checkout";
 import { bookingNote, serviceLine } from "./bookings";
 import { type Service, services } from "./catalog";
-import { checkoutRoutes, quote, type TravelTier } from "./pricing";
+import { checkoutRoutes, quote, reconcilePaymentChoice, type TravelTier } from "./pricing";
 
 const GATE_OPEN = { approvePricing: true, connectStripe: true };
 const DEPOSIT_SETTING: Record<string, string> = { retwist: "deposit_retwist", all3: "deposit_all3", reattach: "deposit_reattach", fullhead: "deposit_reattach", treatment: "deposit_retwist" };
@@ -94,4 +97,99 @@ test("An unpicked option offers no payment at all", () => {
   const q = quote({ serviceKey: "reattach", location: "studio" })!;
   expect(q.needsChoice).toBe(true);
   expect(checkoutRoutes(q)).toEqual({ deposit: false, full: false });
+});
+
+test("Studio booking with 'Mobile address:' in free-text note still allows full checkout while anchored mobile notes are blocked", () => {
+  const studioNotes = bookingNote("Mobile address: none, coming to studio", undefined, "Pay in full upfront ($70)");
+  const studioVerdict = evaluateCheckout({
+    booking: {
+      service_name: "Retwist + Style",
+      deposit_amount: 20,
+      estimated_total: 70,
+      status: "pending_deposit",
+      notes: studioNotes,
+    },
+    paymentChoice: "full",
+    gate: GATE_OPEN,
+    menu: SERVER_MENU,
+  });
+  expect(studioVerdict).toEqual({ ok: true, choice: "full", amountDollars: 70 });
+
+  const mobileNotes = bookingNote("Side gate", { address: "1 Synthetic Test Rd, Mesa AZ", fee: 20, driveMinutes: 18 }, "Deposit now ($20)");
+  const mobileVerdict = evaluateCheckout({
+    booking: {
+      service_name: "Retwist + Style",
+      deposit_amount: 20,
+      estimated_total: 90,
+      status: "pending_deposit",
+      notes: mobileNotes,
+    },
+    paymentChoice: "full",
+    gate: GATE_OPEN,
+    menu: SERVER_MENU,
+  });
+  expect(mobileVerdict.ok).toBe(false);
+  if (!mobileVerdict.ok) expect(mobileVerdict.reason).toBe("mobile_travel_unverified");
+});
+
+test("Full-payment-only services auto-switch paymentChoice from deposit to full, and variable services switch back to deposit", () => {
+  const fullOnly = serverVerdicts({ serviceKey: "treatment", choiceKey: "hotoil", addOnKeys: [], location: "studio", saved: 30 });
+  expect(fullOnly.routes).toEqual({ deposit: false, full: true });
+  expect(reconcilePaymentChoice("deposit", fullOnly.routes)).toBe("full");
+  expect(reconcilePaymentChoice("full", fullOnly.routes)).toBe("full");
+
+  const depositOnly = serverVerdicts({ serviceKey: "reattach", choiceKey: "11-20", addOnKeys: [], location: "studio" });
+  expect(depositOnly.routes).toEqual({ deposit: true, full: false });
+  expect(reconcilePaymentChoice("full", depositOnly.routes)).toBe("deposit");
+  expect(reconcilePaymentChoice("deposit", depositOnly.routes)).toBe("deposit");
+
+  const bothOpen = serverVerdicts({ serviceKey: "retwist", addOnKeys: [], location: "studio" });
+  expect(bothOpen.routes).toEqual({ deposit: true, full: true });
+  expect(reconcilePaymentChoice("deposit", bothOpen.routes)).toBe("deposit");
+  expect(reconcilePaymentChoice("full", bothOpen.routes)).toBe("full");
+});
+
+test("Checkout error responses map to mode: 'error' instead of pending_setup, and status mirror warnings pass through plainError", async () => {
+  const stripe502 = await resolveCheckoutInvokeResult(null, {
+    message: "Edge Function returned a non-2xx status code",
+    context: {
+      status: 502,
+      json: async () => ({
+        mode: "error",
+        message: "Unable to open card checkout right now. Your booking request is saved with Faith - no card was charged.",
+      }),
+    },
+  });
+  expect(stripe502).toEqual({
+    mode: "error",
+    message: "Unable to open card checkout right now. Your booking request is saved with Faith - no card was charged.",
+  });
+
+  const conflict409 = await resolveCheckoutInvokeResult(null, {
+    message: "Edge Function returned a non-2xx status code",
+    context: { status: 409, json: async () => ({ error: "Booking is not awaiting payment" }) },
+  });
+  expect(conflict409.mode).toBe("error");
+  expect(conflict409.message).toContain("no longer awaiting payment");
+
+  const auth403 = await resolveCheckoutInvokeResult(null, {
+    message: "Edge Function returned a non-2xx status code",
+    context: { status: 403, json: async () => ({ error: "Forbidden" }) },
+  });
+  expect(auth403.mode).toBe("error");
+  expect(auth403.message).toContain("could not verify");
+
+  const setup = await resolveCheckoutInvokeResult({ mode: "pending_setup", message: "Not live yet" }, null);
+  expect(setup).toEqual({ mode: "pending_setup", message: "Not live yet" });
+
+  const redirect = await resolveCheckoutInvokeResult({ mode: "stripe_redirect", url: "https://checkout.stripe.com/c/pay/cs_test_123", sessionId: "cs_test_123" }, null);
+  expect(redirect).toEqual({ mode: "stripe_redirect", url: "https://checkout.stripe.com/c/pay/cs_test_123", sessionId: "cs_test_123" });
+
+  expect(BOOKING_STATUS_MIRROR_WARNING).toContain("booking status");
+});
+
+test("create-booking-checkout/index.ts has no mojibake and keeps pinned npm:@supabase/supabase-js@2.120.1 import", () => {
+  const src = readFileSync(resolve(import.meta.dir, "../../supabase/functions/create-booking-checkout/index.ts"), "utf8");
+  expect(src).not.toContain("â€”");
+  expect(src).toContain('import { createClient } from "npm:@supabase/supabase-js@2.120.1";');
 });

@@ -55,26 +55,44 @@ export function startOf(b: Booking): number | undefined {
   return Number.isFinite(t) ? t : undefined;
 }
 
+// Anchored structured mobile metadata written by bookingNote():
+//   [Mobile address: <address>. <travel>]
+// Plus legacy trailing-line fallback for rows saved before the anchored format.
+const ANCHORED_MOBILE_RE = /(?:^|\n)\[Mobile address:\s*([^\n\]]+)\]\s*$/i;
+const LEGACY_MOBILE_RE = /(?:^|\n)(Mobile address:\s*[^\n]+\.\s*(?:About \d+ min drive \(estimate\)|Drive estimate|Travel fee\b|\+\$\d+)[^\n]*)\s*$/i;
+
+function extractMobileLine(notes: string): string | undefined {
+  const anchored = ANCHORED_MOBILE_RE.exec(notes);
+  if (anchored) return anchored[1].trim();
+  const legacy = LEGACY_MOBILE_RE.exec(notes);
+  if (legacy) return legacy[1].replace(/^mobile address:\s*/i, "").trim();
+  return undefined;
+}
+
 export function visitKind(b: Pick<Booking, "notes">): "studio" | "mobile" {
-  return /mobile address:/i.test(b.notes) ? "mobile" : "studio";
+  return extractMobileLine(b.notes ?? "") !== undefined ? "mobile" : "studio";
 }
 
 export function mobileAddress(b: Pick<Booking, "notes">): string | undefined {
-  return /mobile address:\s*(.+?)(?:\.\s|$)/im.exec(b.notes)?.[1]?.trim();
+  const line = extractMobileLine(b.notes ?? "");
+  if (!line) return undefined;
+  return /^(.+?)(?:\.\s|$)/.exec(line)?.[1]?.trim() || undefined;
 }
 
 /** The travel fee quoted on a mobile visit, read from the note the booking carries. */
 export function travelFeeOf(b: Pick<Booking, "notes">): number | undefined {
-  if (visitKind(b) !== "mobile") return undefined;
-  const m = /\+\$(\d+)/.exec(b.notes.slice(b.notes.toLowerCase().indexOf("mobile address:")));
+  const line = extractMobileLine(b.notes ?? "");
+  if (!line) return undefined;
+  const m = /\+\$(\d+)/.exec(line);
   return m ? Number(m[1]) : undefined;
 }
 
 /** The client's own note, without the mobile-visit line. */
 export function clientNote(b: Pick<Booking, "notes">): string {
-  return b.notes
-    .replace(/mobile address:.*$/ims, "")
-    .replace(/\[Payment preference:[^\]]*\]/gi, "")
+  return (b.notes ?? "")
+    .replace(ANCHORED_MOBILE_RE, "")
+    .replace(LEGACY_MOBILE_RE, "")
+    .replace(/(?:^|\n)\[Payment preference:[^\]]*\]/gi, "")
     .trim();
 }
 
@@ -100,13 +118,15 @@ export function bookingNote(
       : m.withheld
         ? "Travel fee withheld: Home Studio date, Faith confirms travel."
         : "Travel fee not estimated yet; Faith confirms travel.";
+  const cleanNote = note.trim().replace(/\[Mobile address:/gi, "Mobile address:");
+  const cleanAddress = mobile ? mobile.address.trim().replace(/[\r\n\]]+/g, " ").trim() : "";
   const parts = [
     paymentTag ? `[Payment preference: ${paymentTag}]` : "",
-    mobile ? `Mobile address: ${mobile.address.trim()}. ${travel(mobile)}` : "",
+    mobile ? `[Mobile address: ${cleanAddress}. ${travel(mobile)}]` : "",
   ].filter(Boolean);
   const suffix = parts.join("\n");
   const room = 500 - (suffix ? suffix.length + 1 : 0);
-  return [note.trim().slice(0, Math.max(0, room)), suffix].filter(Boolean).join("\n").slice(0, 500);
+  return [cleanNote.slice(0, Math.max(0, room)), suffix].filter(Boolean).join("\n").slice(0, 500);
 }
 
 export function totalOf(b: Booking): number {

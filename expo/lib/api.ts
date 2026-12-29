@@ -2,7 +2,10 @@ import type { Json } from "@/integrations/supabase/types";
 import type { Busy } from "./availability";
 import { phoenixDayKey } from "./availability";
 import { BLOCK_NAME } from "./bookings";
+import { BOOKING_STATUS_MIRROR_WARNING, type CheckoutSessionResult, resolveCheckoutInvokeResult } from "./checkout";
 import { db, type BookingRow, type ClientPhotoRow, type ProfileRow, type ReviewRow, type SiteImageRow } from "./db";
+
+export { BOOKING_STATUS_MIRROR_WARNING, type CheckoutSessionResult, resolveCheckoutInvokeResult };
 
 // Every read and write the app makes against Faith's studio database, in one place.
 
@@ -18,7 +21,13 @@ function check(res: { error: { message: string } | null }) {
 /** The schedule guard's own refusals are already in plain words; anything else gets a plain line. */
 export function plainError(error: unknown, fallback = "That could not be saved. Check your connection and try again."): string {
   const message = error instanceof Error ? error.message : "";
-  const known = ["Choose a future appointment time.", "Studio closed on this date.", "The full service must fit within studio hours at an available start time.", "This time is already confirmed. Choose another slot."];
+  const known = [
+    "Choose a future appointment time.",
+    "Studio closed on this date.",
+    "The full service must fit within studio hours at an available start time.",
+    "This time is already confirmed. Choose another slot.",
+    BOOKING_STATUS_MIRROR_WARNING,
+  ];
   return known.find((k) => message.includes(k)) ?? fallback;
 }
 
@@ -119,13 +128,6 @@ export async function createBooking(booking: NewBooking): Promise<void> {
   check(res);
 }
 
-export interface CheckoutSessionResult {
-  mode: "stripe_redirect" | "pending_setup";
-  url?: string;
-  sessionId?: string;
-  message?: string;
-}
-
 /** Starts a real Stripe Checkout Session via Edge Function; degrades gracefully if live Stripe secret isn't set yet. */
 export async function startBookingCheckout(input: {
   bookingId: string;
@@ -135,19 +137,9 @@ export async function startBookingCheckout(input: {
 }): Promise<CheckoutSessionResult> {
   try {
     const { data, error } = await db().functions.invoke("create-booking-checkout", { body: input });
-    if (error) {
-      return { mode: "pending_setup", message: "Online card checkout is finalizing setup. Your request is saved with Faith." };
-    }
-    const res = data as Partial<CheckoutSessionResult> | null;
-    if (res?.url && typeof res.url === "string") {
-      return { mode: "stripe_redirect", url: res.url, sessionId: res.sessionId };
-    }
-    return {
-      mode: "pending_setup",
-      message: res?.message || "Online card checkout is not live yet. Your booking request is saved — no card was charged.",
-    };
+    return await resolveCheckoutInvokeResult(data, error);
   } catch {
-    return { mode: "pending_setup", message: "Online card checkout is not live yet. Your booking request is saved — no card was charged." };
+    return { mode: "error", message: "Unable to reach online card checkout right now. Your booking request is saved with Faith - no card was charged." };
   }
 }
 
