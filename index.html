@@ -676,11 +676,11 @@
     <p class="lead">Tap any service card to book right here, preview Behind the Chair clips, or follow Faith off the clock.</p>
   </div>
   <div class="wrap" style="padding-bottom:48px">
-    <div class="filters" id="filters">
-      <button class="on" data-f="all">All (12)</button>
-      <button data-f="bookable">Book a Look (4)</button>
-      <button data-f="chair">Behind the Chair (4)</button>
-      <button data-f="faith">Faith (4)</button>
+    <div class="filters" id="filters" role="group" aria-label="Filter gallery">
+      <button type="button" class="on" data-f="all" aria-pressed="true">All (12)</button>
+      <button type="button" data-f="bookable" aria-pressed="false">Book a Look (4)</button>
+      <button type="button" data-f="chair" aria-pressed="false">Behind the Chair (4)</button>
+      <button type="button" data-f="faith" aria-pressed="false">Faith (4)</button>
     </div>
     <div class="gal-grid" id="masonry">
       <!-- 4 Bookable Service Tiles -->
