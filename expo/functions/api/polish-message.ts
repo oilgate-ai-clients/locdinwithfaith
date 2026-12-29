@@ -8,12 +8,136 @@ interface Env {
   };
   SUPABASE_URL?: string;
   SUPABASE_ANON_KEY?: string;
+  SUPABASE_SERVICE_ROLE_KEY?: string;
   AI_MODEL?: string;
 }
 
 const DEFAULT_SUPABASE_URL = "https://ibialnlmhcdinleajkud.supabase.co";
 const DEFAULT_SUPABASE_ANON_KEY = "sb_publishable_Uu6KTW2t7ptj-xUihW2YnQ_PpdlOSzF";
 const DEFAULT_MODEL = "@cf/meta/llama-3.1-8b-instruct";
+
+export const POLISH_MESSAGE_RATE_LIMIT = {
+  scope: "cf_polish_message",
+  maxRequests: 20,
+  windowSeconds: 15 * 60,
+} as const;
+
+const localRateLimitBuckets = new Map<string, number[]>();
+
+export function resetPolishMessageRateLimitStore(): void {
+  localRateLimitBuckets.clear();
+}
+
+function extractClientIp(req: Request): string {
+  const cfIp = req.headers.get("cf-connecting-ip")?.trim();
+  if (cfIp) return cfIp;
+  const xff = req.headers.get("x-forwarded-for");
+  if (xff) {
+    const hops = xff
+      .split(",")
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (hops.length > 0) return hops[hops.length - 1];
+  }
+  return "unknown";
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function consumeLocalSlidingWindow(
+  scope: string,
+  keyHash: string,
+  maxRequests: number,
+  windowSeconds: number,
+  nowMs = Date.now(),
+): { allowed: boolean; retryAfterSeconds: number } {
+  const windowMs = windowSeconds * 1000;
+  const cutoff = nowMs - windowMs;
+  const mapKey = `${scope}:${keyHash}`;
+  const active = (localRateLimitBuckets.get(mapKey) ?? []).filter((ts) => ts > cutoff);
+
+  if (active.length >= maxRequests) {
+    localRateLimitBuckets.set(mapKey, active);
+    const oldest = active[0] ?? nowMs;
+    const retryAfterSeconds = Math.max(1, Math.ceil((oldest + windowMs - nowMs) / 1000));
+    return { allowed: false, retryAfterSeconds };
+  }
+
+  active.push(nowMs);
+  localRateLimitBuckets.set(mapKey, active);
+
+  if (localRateLimitBuckets.size > 5000) {
+    for (const [k, timestamps] of localRateLimitBuckets.entries()) {
+      const fresh = timestamps.filter((ts) => ts > cutoff);
+      if (fresh.length === 0) localRateLimitBuckets.delete(k);
+      else localRateLimitBuckets.set(k, fresh);
+    }
+  }
+
+  return { allowed: true, retryAfterSeconds: 0 };
+}
+
+async function enforcePolishMessageRateLimit(
+  request: Request,
+  env: Env,
+  nowMs = Date.now(),
+): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
+  const ipHash = await sha256Hex(extractClientIp(request));
+  const { scope, maxRequests, windowSeconds } = POLISH_MESSAGE_RATE_LIMIT;
+  const supabaseUrl = (env.SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/+$/, "");
+  const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY?.trim() ?? "";
+
+  if (serviceKey) {
+    try {
+      const rpcRes = await fetch(`${supabaseUrl}/rest/v1/rpc/consume_sliding_window_rate_limit`, {
+        method: "POST",
+        headers: {
+          apikey: serviceKey,
+          Authorization: `Bearer ${serviceKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          p_scope: scope,
+          p_key_hash: ipHash,
+          p_max_requests: maxRequests,
+          p_window_seconds: windowSeconds,
+        }),
+      });
+      if (rpcRes.ok) {
+        const data = (await rpcRes.json().catch(() => null)) as
+          | boolean
+          | { allowed?: boolean; retry_after_seconds?: number }
+          | Array<{ allowed?: boolean; retry_after_seconds?: number }>
+          | null;
+        const row = Array.isArray(data) ? data[0] : data;
+        if (typeof row === "boolean") {
+          return { allowed: row, retryAfterSeconds: row ? 0 : windowSeconds };
+        }
+        if (row && typeof row === "object" && typeof row.allowed === "boolean") {
+          const retry = typeof row.retry_after_seconds === "number" && Number.isFinite(row.retry_after_seconds)
+            ? Math.max(1, Math.ceil(row.retry_after_seconds))
+            : windowSeconds;
+          return { allowed: row.allowed, retryAfterSeconds: row.allowed ? 0 : retry };
+        }
+        return { allowed: false, retryAfterSeconds: windowSeconds };
+      }
+      // Site-first deploy fallback if the new RPC does not exist yet (404 / PGRST202).
+      if (rpcRes.status !== 404) {
+        return { allowed: false, retryAfterSeconds: windowSeconds };
+      }
+    } catch {
+      return { allowed: false, retryAfterSeconds: windowSeconds };
+    }
+  }
+
+  return consumeLocalSlidingWindow(scope, ipHash, maxRequests, windowSeconds, nowMs);
+}
 
 const VOICE_GUIDE: Record<string, string> = {
   bubbly_warm: "Bubbly, warm, celebratory, fun, and welcoming like a favorite neighborhood loc stylist.",
@@ -34,10 +158,15 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-function json(body: unknown, status = 200): Response {
+function json(body: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...CORS_HEADERS, "Content-Type": "application/json", "Cache-Control": "no-store" },
+    headers: {
+      ...CORS_HEADERS,
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+      ...(extraHeaders ?? {}),
+    },
   });
 }
 
@@ -52,6 +181,20 @@ export async function onRequestOptions(): Promise<Response> {
 
 export async function onRequestPost(context: { request: Request; env: Env }): Promise<Response> {
   const { request, env } = context;
+
+  const rateCheck = await enforcePolishMessageRateLimit(request, env);
+  if (!rateCheck.allowed) {
+    const retry = Math.max(1, Math.ceil(rateCheck.retryAfterSeconds));
+    return json(
+      {
+        error: "Too many AI polish requests. Please try again later.",
+        code: "rate_limited",
+        retryAfterSeconds: retry,
+      },
+      429,
+      { "Retry-After": String(retry) },
+    );
+  }
 
   const authHeader = request.headers.get("Authorization") ?? "";
   if (!authHeader.startsWith("Bearer ")) {

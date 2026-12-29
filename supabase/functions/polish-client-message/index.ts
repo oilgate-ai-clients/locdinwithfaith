@@ -7,12 +7,16 @@
 //   LITELLM_FREE_MODEL     (optional — defaults to gemini-3.8-flash-free; MUST match *-free allowlist)
 
 import { createClient } from "npm:@supabase/supabase-js@2.120.1";
+import { checkSlidingWindowRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
+
+const POLISH_RATE_LIMIT_MAX_REQUESTS = 20;
+const POLISH_RATE_LIMIT_WINDOW_SECONDS = 15 * 60;
 
 const DEFAULT_FREE_MODEL = "gemini-3.8-flash-free";
 const ALLOWED_FREE_MODELS = new Set([
@@ -54,13 +58,35 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+  const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  const rateLimitClient = supabaseUrl && serviceKey
+    ? createClient(supabaseUrl, serviceKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      })
+    : null;
+
+  const rateCheck = await checkSlidingWindowRateLimit({
+    req,
+    scope: "polish_client_message",
+    maxRequests: POLISH_RATE_LIMIT_MAX_REQUESTS,
+    windowSeconds: POLISH_RATE_LIMIT_WINDOW_SECONDS,
+    rpcClient: rateLimitClient,
+  });
+  if (!rateCheck.allowed) {
+    return rateLimitResponse(
+      corsHeaders,
+      rateCheck.retryAfterSeconds,
+      "Too many AI polish requests. Please try again later.",
+    );
+  }
+
   const authHeader = req.headers.get("Authorization") ?? "";
   if (!authHeader.startsWith("Bearer ")) {
     return json({ error: "Authentication required" }, 401);
   }
 
-  const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-  const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
   if (!supabaseUrl || !supabaseAnonKey) {
     return json({ error: "Supabase environment not configured" }, 500);
   }

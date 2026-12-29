@@ -6,6 +6,7 @@
 // - Restricts SMS to valid US/Canada NANP (+1) numbers unless sms_notifications_live is explicitly set to "false"
 
 import { deriveNotificationQuote, deriveSavedBookingQuote, normalizeNanpPhone } from "../_shared/notification-guard.ts";
+import { checkSlidingWindowRateLimit, extractClientIp, rateLimitResponse } from "../_shared/rate-limit.ts";
 import { SERVER_MENU } from "../_shared/server-menu.ts";
 import { completedVisit } from "../_shared/visit-status.ts";
 
@@ -84,25 +85,6 @@ function renderEmailHtml(params: {
 </html>`;
 }
 
-function extractClientIp(req: Request): string {
-  const cfIp = req.headers.get("cf-connecting-ip")?.trim();
-  if (cfIp) return cfIp;
-  const xff = req.headers.get("x-forwarded-for");
-  if (xff) {
-    const first = xff.split(",")[0]?.trim();
-    if (first) return first;
-  }
-  return "unknown";
-}
-
-async function sha256Hex(value: string): Promise<string> {
-  const bytes = new TextEncoder().encode(value);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
 export async function handleRequest(req: Request, deps: NotificationDeps): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -165,14 +147,21 @@ export async function handleRequest(req: Request, deps: NotificationDeps): Promi
       }
     }
 
-    const ipHash = await sha256Hex(clientIp);
-    const { data: allowed, error: rateErr } = await adminClient.rpc("consume_notification_rate_limit", {
-      p_ip_hash: ipHash,
-      p_max_requests: 5,
-      p_window_minutes: 15,
+    const rateCheck = await checkSlidingWindowRateLimit({
+      req,
+      scope: "send_booking_notification",
+      maxRequests: 5,
+      windowSeconds: 15 * 60,
+      rpcClient: adminClient,
+      legacyNotificationFallback: true,
+      nowMs,
     });
-    if (rateErr || allowed !== true) {
-      return json({ error: "Too many notification requests. Please try again later." }, 429);
+    if (!rateCheck.allowed) {
+      return rateLimitResponse(
+        corsHeaders,
+        rateCheck.retryAfterSeconds,
+        "Too many notification requests. Please try again later.",
+      );
     }
   }
 

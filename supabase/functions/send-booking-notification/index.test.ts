@@ -670,3 +670,86 @@ registerTest("9. All existing guest email types still send without regression", 
     assertEquals(sentEmailCount, 1, `${type} should invoke Resend once`);
   }
 });
+
+registerTest("10. Sliding-window rate limit returns HTTP 429 with Retry-After across 12:14:59 / 12:15:01 boundary", async () => {
+  const eventsByKey = new Map<string, number[]>();
+  let currentNow = Date.parse("2026-12-29T12:14:59.000Z");
+  let resendCalls = 0;
+
+  const client: SupabaseClientLike = {
+    async rpc(fn: string, params?: Record<string, unknown>) {
+      if (fn === "consume_sliding_window_rate_limit") {
+        const key = `${String(params?.p_scope ?? "")}:${String(params?.p_key_hash ?? "")}`;
+        const maxReqs = Number(params?.p_max_requests ?? 5);
+        const windowMs = Number(params?.p_window_seconds ?? 900) * 1000;
+        const cutoff = currentNow - windowMs;
+        const active = (eventsByKey.get(key) ?? []).filter((ts) => ts > cutoff);
+        if (active.length >= maxReqs) {
+          eventsByKey.set(key, active);
+          const retry = Math.max(1, Math.ceil((active[0] + windowMs - currentNow) / 1000));
+          return { data: [{ allowed: false, remaining: 0, retry_after_seconds: retry }], error: null };
+        }
+        active.push(currentNow);
+        eventsByKey.set(key, active);
+        return { data: [{ allowed: true, remaining: maxReqs - active.length, retry_after_seconds: 0 }], error: null };
+      }
+      return { data: null, error: { message: `Unknown rpc: ${fn}` } };
+    },
+    from(table: string) {
+      if (table === "site_settings") {
+        return { select: () => ({ in: async () => ({ data: [], error: null }) }) };
+      }
+      return {
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({
+              data: makeBooking({ created_at: new Date(currentNow - 30_000).toISOString() }),
+              error: null,
+            }),
+          }),
+        }),
+        update: () => ({
+          eq: () => ({
+            eq: () => ({
+              is: () => ({
+                gte: () => ({
+                  select: () => ({
+                    maybeSingle: async () => ({ data: { id: BOOKING_ID }, error: null }),
+                  }),
+                }),
+              }),
+            }),
+          }),
+        }),
+      };
+    },
+  };
+
+  const fetchFn: typeof fetch = async (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.includes("api.resend.com")) {
+      resendCalls += 1;
+      return new Response(JSON.stringify({ id: "email_sw" }), { status: 200 });
+    }
+    throw new Error(`Unexpected fetch to ${url}`);
+  };
+
+  const makeReq = () =>
+    new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-forwarded-for": "198.51.100.1, 203.0.113.88" },
+      body: JSON.stringify({ bookingId: BOOKING_ID, type: "booking_received" }),
+    });
+
+  for (let i = 0; i < 5; i += 1) {
+    const res = await handleRequest(makeReq(), { createClient: () => client, getEnv: baseEnv(), fetchFn, now: () => currentNow });
+    assertEquals(res.status, 200, `request ${i + 1} at 12:14:59 should succeed`);
+  }
+  assertEquals(resendCalls, 5, "Resend should be called 5 times");
+
+  currentNow = Date.parse("2026-12-29T12:15:01.000Z");
+  const sixth = await handleRequest(makeReq(), { createClient: () => client, getEnv: baseEnv(), fetchFn, now: () => currentNow });
+  assertEquals(sixth.status, 429, "6th request at 12:15:01 must return 429");
+  assertEquals(sixth.headers.get("Retry-After"), "898", "Retry-After should reflect remaining sliding window");
+  assertEquals(resendCalls, 5, "Resend must not be called when rate limited");
+});

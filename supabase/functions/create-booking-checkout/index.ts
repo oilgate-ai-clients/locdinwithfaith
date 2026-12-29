@@ -13,6 +13,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.120.1";
 import { authorizeBookingCaller, extractBearerToken, isMissingTokenColumnError } from "../_shared/booking-auth.ts";
 import { evaluateCheckout, launchGateFrom } from "../_shared/checkout-guard.ts";
+import { checkSlidingWindowRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts";
 import { SERVER_MENU } from "../_shared/server-menu.ts";
 
 const corsHeaders = {
@@ -20,6 +21,9 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
+
+const CHECKOUT_RATE_LIMIT_MAX_REQUESTS = 10;
+const CHECKOUT_RATE_LIMIT_WINDOW_SECONDS = 15 * 60;
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -33,6 +37,25 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  const adminClient = supabaseUrl && serviceKey ? createClient(supabaseUrl, serviceKey) : null;
+
+  const rateCheck = await checkSlidingWindowRateLimit({
+    req,
+    scope: "create_booking_checkout",
+    maxRequests: CHECKOUT_RATE_LIMIT_MAX_REQUESTS,
+    windowSeconds: CHECKOUT_RATE_LIMIT_WINDOW_SECONDS,
+    rpcClient: adminClient,
+  });
+  if (!rateCheck.allowed) {
+    return rateLimitResponse(
+      corsHeaders,
+      rateCheck.retryAfterSeconds,
+      "Too many checkout requests. Please try again later.",
+    );
+  }
 
   let payload: {
     bookingId?: string;
@@ -59,13 +82,9 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-  if (!supabaseUrl || !serviceKey) {
+  if (!adminClient) {
     return json({ error: "Server configuration incomplete" }, 500);
   }
-
-  const adminClient = createClient(supabaseUrl, serviceKey);
   const baseColumns = "id, user_id, service_name, client_email, deposit_amount, estimated_total, status, notes";
   const fullColumns = `${baseColumns}, booking_access_token_hash, booking_access_token_expires_at`;
 
