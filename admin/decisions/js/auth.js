@@ -29,20 +29,157 @@
     { id: "d05", title: "Minimal Monogram", palette: "Deep Charcoal & Sand", orient: "landscape", qr: false, boards: 1, note: "Minimal clean monogram card." },
     { id: "d06", title: "Framed Studio", palette: "Linen & Espresso", orient: "landscape", qr: true, boards: 1, note: "Classic framed layout with booking QR." }
   ];
-  const PROFILE = { name: "Faith Cordero", email: "@locd.inwithfaith" };
-  function jsonResp(obj) { return new Response(JSON.stringify(obj), { status: 200, headers: { 'Content-Type': 'application/json' } }); }
+  const SUPABASE_URL = String(
+    (window.FAITH_BACKEND && window.FAITH_BACKEND.url) || 'https://ibialnlmhcdinleajkud.supabase.co'
+  ).replace(/\/+$/, '');
+  const SUPABASE_KEY = String(
+    (window.FAITH_BACKEND && window.FAITH_BACKEND.key) || 'sb_publishable_Uu6KTW2t7ptj-xUihW2YnQ_PpdlOSzF'
+  );
+  const AUTH_STORAGE_KEYS = [
+    'faith-studio-auth',
+    'sb-ibialnlmhcdinleajkud-auth-token'
+  ];
+
+  let verifiedCache = null;
+
+  function readStoredSession() {
+    for (const storageKey of AUTH_STORAGE_KEYS) {
+      let raw = null;
+      try {
+        raw = localStorage.getItem(storageKey);
+      } catch {
+        continue;
+      }
+      if (!raw) continue;
+      let parsed = null;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        continue;
+      }
+      const sess = (parsed && (parsed.currentSession || parsed.session || parsed)) || null;
+      const accessToken = sess && typeof sess.access_token === 'string' ? sess.access_token.trim() : '';
+      if (!accessToken) continue;
+      if (typeof sess.expires_at === 'number' && sess.expires_at * 1000 <= Date.now()) {
+        continue;
+      }
+      return {
+        storageKey,
+        accessToken,
+        user: sess.user && typeof sess.user === 'object' ? sess.user : null
+      };
+    }
+    return null;
+  }
+
+  function buildProfile(user) {
+    const meta = user && typeof user.user_metadata === 'object' && user.user_metadata ? user.user_metadata : {};
+    const name = String(meta.full_name || meta.name || 'Studio Admin').trim() || 'Studio Admin';
+    const email = user && typeof user.email === 'string' ? user.email.trim() : '';
+    return { name, email };
+  }
+
+  async function verifyStudioAdmin() {
+    const sess = readStoredSession();
+    if (!sess) {
+      verifiedCache = null;
+      return { state: 'signed-out', profile: null };
+    }
+    if (verifiedCache && verifiedCache.accessToken === sess.accessToken) {
+      return verifiedCache.result;
+    }
+    try {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/is_studio_admin`, {
+        method: 'POST',
+        headers: {
+          apikey: SUPABASE_KEY,
+          Authorization: `Bearer ${sess.accessToken}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json'
+        },
+        body: '{}'
+      });
+      if (res.status === 401) {
+        verifiedCache = null;
+        return { state: 'signed-out', profile: null };
+      }
+      if (!res.ok) {
+        verifiedCache = null;
+        return { state: 'denied', profile: null };
+      }
+      const allowed = (await res.json()) === true;
+      if (!allowed) {
+        verifiedCache = null;
+        return { state: 'denied', profile: null };
+      }
+      const result = { state: 'open', profile: buildProfile(sess.user) };
+      verifiedCache = { accessToken: sess.accessToken, result };
+      return result;
+    } catch {
+      verifiedCache = null;
+      return { state: 'denied', profile: null };
+    }
+  }
+
+  function jsonResp(obj, status = 200) {
+    return new Response(JSON.stringify(obj), {
+      status,
+      headers: { 'Content-Type': 'application/json' }
+    });
+  }
+
   window.MT_AUTH = {
-    configured: () => true,
-    hasSession: () => true,
-    token: () => 'local-preview',
+    configured: () => Boolean(SUPABASE_URL && SUPABASE_KEY),
+    hasSession: () => Boolean(readStoredSession()),
+    token: () => {
+      const sess = readStoredSession();
+      return sess ? sess.accessToken : null;
+    },
     consumeCallback: () => null,
-    checkAccess: async () => ({ state: 'open', profile: PROFILE }),
-    startSignIn: () => ({ ok: true }),
-    handleRedirect: async () => ({ ok: true }),
-    signOut: async () => {},
-    getToken: async () => 'local-preview',
-    getProfile: () => PROFILE,
+    checkAccess: async () => verifyStudioAdmin(),
+    startSignIn: () => ({ ok: false, error: 'admin_sign_in_required', url: '/admin/' }),
+    handleRedirect: async () => ({ ok: false, error: 'admin_sign_in_required' }),
+    signOut: async () => {
+      const sess = readStoredSession();
+      verifiedCache = null;
+      for (const storageKey of AUTH_STORAGE_KEYS) {
+        try {
+          localStorage.removeItem(storageKey);
+        } catch {
+          // ignore storage errors
+        }
+      }
+      if (sess && sess.accessToken) {
+        try {
+          await fetch(`${SUPABASE_URL}/auth/v1/logout`, {
+            method: 'POST',
+            headers: {
+              apikey: SUPABASE_KEY,
+              Authorization: `Bearer ${sess.accessToken}`
+            }
+          });
+        } catch {
+          // ignore network errors on sign-out
+        }
+      }
+    },
+    getToken: async () => {
+      const sess = readStoredSession();
+      return sess ? sess.accessToken : null;
+    },
+    getProfile: () => {
+      const sess = readStoredSession();
+      if (!sess || !verifiedCache || verifiedCache.accessToken !== sess.accessToken) {
+        return null;
+      }
+      return verifiedCache.result.state === 'open' ? verifiedCache.result.profile : null;
+    },
     api: async (path, opts) => {
+      const access = await verifyStudioAdmin();
+      if (access.state !== 'open') {
+        return jsonResp({ ok: false, allowed: false, error: 'access_denied' }, 403);
+      }
+      const method = String(opts?.method || 'GET').toUpperCase();
       if (path === '/content/copy.json') return jsonResp(COPY);
       if (path === '/content/designs.json') return jsonResp(DESIGNS);
       if (path === '/content/portrait.jpg') return fetch('/assets/hero-locs.webp');
@@ -51,13 +188,13 @@
         return new Response(svg, { status: 200, headers: { 'Content-Type': 'image/svg+xml' } });
       }
       if (path === '/decisions') {
-        if (opts && opts.method === 'PUT' && opts.body) {
+        if (method === 'PUT' && opts && opts.body) {
           localStorage.setItem(STORE, opts.body);
           return jsonResp({ ok: true, updated_at: new Date().toISOString() });
         }
         try { return jsonResp(JSON.parse(localStorage.getItem(STORE) || '{}')); } catch { return jsonResp({}); }
       }
-      return jsonResp({ ok: true, name: PROFILE.name, email: PROFILE.email, allowed: true });
+      return jsonResp({ ok: false, allowed: false, error: 'access_denied' }, 403);
     }
   };
 })();
