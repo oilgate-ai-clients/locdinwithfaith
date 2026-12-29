@@ -75,7 +75,7 @@ const SERVICES = {
     key: 'mobile',
     name: 'Mobile Visit',
     price: '+$20 / +$35',
-    meta: 'Faith comes to you · +$20 under 30 min / +$35 over 30 min',
+    meta: 'Faith comes to you · +$20 under 30 min / +$35 for 30 min or more',
     defaultDeposit: 20,
     depositKey: 'deposit_mobile',
     slugKey: 'cal_slug_mobile'
@@ -89,7 +89,7 @@ const SERVICE_EDIT_DEFAULTS = {
   reattach: { duration: 'Up to 4 hr', desc: '1–5 locs $10/loc · 6–10 $8/loc · 11–20 $100+ · 21+ $150+' },
   fullhead: { duration: 'Up to 4 hr', desc: 'Wash included · consultation photos required.' },
   treatment: { duration: '15–45 min', desc: 'Hot oil $30 · Facial/scalp massage $55 · Deep conditioning $70' },
-  mobile: { duration: 'Varies', desc: 'Faith comes to you · +$20 under 30 min / +$35 over 30 min' }
+  mobile: { duration: 'Varies', desc: 'Faith comes to you · +$20 under 30 min / +$35 for 30 min or more' }
 };
 const BASE_SERVICE_KEYS = Object.keys(SERVICES);
 const SERVICES_ORIGINAL = JSON.parse(JSON.stringify(SERVICES));
@@ -1119,9 +1119,9 @@ function renderBookingServiceOptions() {
   if (selectedService === 'retwist') {
     html += `
       <div class="fp-addons-grid">
-        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Wash (+$15, +15 min)" data-price="15"> <span><b>Wash</b> · +$15 (+15 min)</span></label>
-        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Detox (+$20, +30 min)" data-price="20"> <span><b>Detox</b> · +$20 (+30 min)</span></label>
-        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Attachment (+$10)" data-price="10"> <span><b>Attachment</b> · +$10</span></label>
+        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Wash (+$15, +15 min)" data-addon-key="wash" data-price="15" data-minutes="15"> <span><b>Wash</b> · +$15 (+15 min)</span></label>
+        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Detox (+$20, +30 min)" data-addon-key="detox" data-price="20" data-minutes="30"> <span><b>Detox</b> · +$20 (+30 min)</span></label>
+        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Attachment (+$10, +15 min)" data-addon-key="attachment" data-price="10" data-minutes="15"> <span><b>Attachment</b> · +$10 (+15 min)</span></label>
       </div>
     `;
   } else if (selectedService === 'all3') {
@@ -1136,7 +1136,6 @@ function renderBookingServiceOptions() {
             <option value="6–10 Locs ($8/loc)">6–10 Locs ($8/loc)</option>
             <option value="11–20 Locs (Starting at $100)">11–20 Locs (Starting at $100)</option>
             <option value="21+ Locs (Starting at $150)">21+ Locs (Starting at $150)</option>
-            <option value="Full-Head Reattachment (From $250, Wash Included)">Full-Head Reattachment (From $250, Wash Included)</option>
           </select>
         </label>
         <div class="m-field">
@@ -1145,18 +1144,18 @@ function renderBookingServiceOptions() {
         </div>
       </div>
       <div class="fp-addons-grid">
-        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Wash (+$15)" data-price="15"> <span><b>Wash</b> · +$15</span></label>
-        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Style (+$25)" data-price="25"> <span><b>Style</b> · +$25</span></label>
-        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Wash + Style (+$35)" data-price="35"> <span><b>Wash + Style</b> · +$35</span></label>
-        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Preparation (+$100, +2 hr)" data-price="100"> <span><b>Preparation (+2 hr, if unprepped)</b> · +$100</span></label>
+        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Wash (+$15)" data-addon-key="wash" data-price="15" data-minutes="0"> <span><b>Wash</b> · +$15</span></label>
+        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Style (+$25)" data-addon-key="style" data-price="25" data-minutes="0"> <span><b>Style</b> · +$25</span></label>
+        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Wash + Style (+$35)" data-addon-key="washstyle" data-price="35" data-minutes="0"> <span><b>Wash + Style</b> · +$35</span></label>
+        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Preparation (+$100, +2 hr)" data-addon-key="prep" data-price="100" data-minutes="120"> <span><b>Preparation (+2 hr, if unprepped)</b> · +$100</span></label>
       </div>
     `;
   } else if (selectedService === 'fullhead') {
     html += `
       <p class="fp-sms-note">Full-Head Reattachment starts at $250 and includes a Wash. Please upload current hair &amp; loc photos in <a href="#account" class="book-inline-link">My Account</a> after requesting your date.</p>
       <div class="fp-addons-grid">
-        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Style (+$25)" data-price="25"> <span><b>Add Style</b> · +$25</span></label>
-        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Preparation (+$100, +2 hr)" data-price="100"> <span><b>Preparation (+2 hr, if unprepped)</b> · +$100</span></label>
+        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Style (+$25)" data-addon-key="style" data-price="25" data-minutes="0"> <span><b>Add Style</b> · +$25</span></label>
+        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Preparation (+$100, +2 hr)" data-addon-key="prep" data-price="100" data-minutes="120"> <span><b>Preparation (+2 hr, if unprepped)</b> · +$100</span></label>
       </div>
     `;
   } else if (selectedService === 'treatment') {
@@ -1176,7 +1175,19 @@ function renderBookingServiceOptions() {
 
   box.innerHTML = html;
   box.querySelectorAll('input, select').forEach(el => {
-    el.addEventListener('change', () => { updateBookingSummaryStrip(); renderClientCalendar(); });
+    el.addEventListener('change', () => {
+      if (el.type === 'checkbox' && el.checked) {
+        const key = el.dataset.addonKey;
+        if (key === 'washstyle') {
+          box.querySelectorAll('input[data-addon-key="wash"], input[data-addon-key="style"]').forEach(other => { other.checked = false; });
+        } else if (key === 'wash' || key === 'style') {
+          const bundle = box.querySelector('input[data-addon-key="washstyle"]');
+          if (bundle) bundle.checked = false;
+        }
+      }
+      updateBookingSummaryStrip();
+      renderClientCalendar();
+    });
   });
   updateBookingSummaryStrip();
 }
@@ -1247,11 +1258,17 @@ function buildBookingSelectionDetails() {
   };
 }
 
+function formatPriceRange(min, max) {
+  if (max === undefined) return `From ${formatMoney(min)}`;
+  return max === min ? formatMoney(min) : `${formatMoney(min)}–${formatMoney(max)}`;
+}
+
 function updateBookingSummaryStrip() {
   const summaryTitle = $('#fp-summary-title');
   const summarySub = $('#fp-summary-sub');
   const summaryDep = $('#fp-summary-deposit');
   const info = buildBookingSelectionDetails();
+  const quote = bookingQuote();
   const dateVal = $('#book-date')?.value || '';
   const timeVal = $('#book-time')?.value || '';
   let whenPart = 'Pick your preferred date & time';
@@ -1262,16 +1279,26 @@ function updateBookingSummaryStrip() {
     whenPart = dateVal;
   }
   if (summaryTitle) summaryTitle.textContent = info.serviceDisplay;
-  if (summarySub) summarySub.textContent = `${whenPart} · Status on submit: Pending Faith’s confirmation & deposit`;
-  if (summaryDep) summaryDep.textContent = `${formatMoney(info.depositAmount)} deposit`;
-  const quote = bookingQuote();
+  if (summarySub) summarySub.textContent = `${whenPart} · Status on submit: Pending Faith’s confirmation${quote.depositCoversEstimate ? '' : ' & deposit'}`;
+  if (summaryDep) summaryDep.textContent = quote.depositCoversEstimate ? 'Faith confirms deposit' : `${formatMoney(info.depositAmount)} deposit`;
   const running = $('#booking-running-total');
-  if (running) running.innerHTML = `<h3>Booking Summary &amp; Running Total</h3><dl><div><dt>${escapeHtml(SERVICES[selectedService]?.name)} · ${quote.baseDuration} min</dt><dd>${quote.from ? 'From ' : ''}${formatMoney(quote.base)}</dd></div>${quote.addons.map(a => `<div><dt>${escapeHtml(a.value)}</dt><dd>+${formatMoney(Number(a.dataset.price))}</dd></div>`).join('')}${mobileVisit ? `<div><dt>Mobile Travel Fee</dt><dd>+${formatMoney(mobileFee)}</dd></div>` : ''}<div class="total"><dt>Estimated Total · ${quote.duration} min</dt><dd id="booking-total">${quote.from ? 'From ' : ''}${formatMoney(quote.total)}</dd></div><div><dt>Deposit Due to Lock Appointment</dt><dd id="booking-deposit">${formatMoney(info.depositAmount)}</dd></div><div><dt>Remaining Balance Due at Appointment</dt><dd id="booking-balance">${quote.from ? 'From ' : ''}${formatMoney(Math.max(0, quote.total - info.depositAmount))}</dd></div></dl>`;
+  if (running) {
+    const baseLabel = formatPriceRange(quote.base, quote.baseMax);
+    const totalLabel = formatPriceRange(quote.total, quote.totalMax);
+    const depositRow = quote.depositCoversEstimate
+      ? `<div><dt>Deposit (Faith confirms price first)</dt><dd id="booking-deposit">Faith confirms</dd></div>`
+      : `<div><dt>Deposit Due to Lock Appointment</dt><dd id="booking-deposit">${formatMoney(info.depositAmount)}</dd></div>`;
+    const balanceRow = quote.depositCoversEstimate
+      ? ''
+      : `<div><dt>Remaining Balance Due at Appointment</dt><dd id="booking-balance">${formatPriceRange(Math.max(0, quote.total - info.depositAmount), quote.totalMax === undefined ? undefined : Math.max(0, quote.totalMax - info.depositAmount))}</dd></div>`;
+    running.innerHTML = `<h3>Booking Summary &amp; Running Total</h3><dl><div><dt>${escapeHtml(SERVICES[selectedService]?.name)} · ${quote.baseDuration} min</dt><dd>${baseLabel}</dd></div>${quote.addons.map(a => `<div><dt>${escapeHtml(a.value)}</dt><dd>+${formatMoney(Number(a.dataset.price))}</dd></div>`).join('')}${mobileVisit ? `<div><dt>Mobile Travel Fee</dt><dd>+${formatMoney(mobileFee)}</dd></div>` : ''}<div class="total"><dt>Estimated Total · ${quote.duration} min</dt><dd id="booking-total">${totalLabel}</dd></div>${depositRow}${balanceRow}</dl>`;
+  }
 }
 
 function bookingQuote() {
   const addons = [...document.querySelectorAll('#booking-service-options input[name="fp_addon"]:checked')];
   let base = Number(String(SERVICES[selectedService]?.price).match(/\d+(?:\.\d+)?/)?.[0]) || 0;
+  let baseMax = base;
   let baseDuration = {retwist:120,all3:135,reattach:240,fullhead:240,treatment:15}[selectedService] || 240;
   const override = getServiceOverride(selectedService);
   if (override?.duration && /^\d+(?:\.\d+)?\s*(?:hr|hours?|min)/i.test(override.duration)) {
@@ -1281,13 +1308,56 @@ function bookingQuote() {
     const t = $('#fp-treatment-type')?.value || '';
     if (/35 min/.test(t)) { base = 55; baseDuration = 35; }
     if (/45 min/.test(t)) { base = 70; baseDuration = 45; }
+    baseMax = base;
   }
   if (selectedService === 'reattach') {
     const tier = $('#fp-loc-tier')?.selectedIndex || 0;
-    base = [10,48,100,150,250][tier];
+    const tiers = [
+      { min: 10, max: 50 },
+      { min: 48, max: 80 },
+      { min: 100, max: undefined },
+      { min: 150, max: undefined }
+    ];
+    const picked = tiers[tier] || tiers[0];
+    base = picked.min;
+    baseMax = picked.max;
+  } else if (selectedService === 'fullhead' || SERVICES[selectedService]?.custom) {
+    baseMax = undefined;
   }
-  const extraMinutes = a => /2 hr/.test(a.value) ? 120 : /30 min/.test(a.value) ? 30 : /15 min/.test(a.value) ? 15 : /Wash \+ Style/.test(a.value) ? 45 : /Style/.test(a.value) ? 30 : 15;
-  return {base,baseDuration,addons,from:['reattach','fullhead'].includes(selectedService), duration:baseDuration + addons.reduce((n,a) => n + extraMinutes(a),0), total:base + addons.reduce((n,a) => n + Number(a.dataset.price),0) + (mobileVisit ? mobileFee : 0)};
+  const extraMinutes = a => {
+    if (a.dataset?.minutes !== undefined && a.dataset.minutes !== '') {
+      const m = Number(a.dataset.minutes);
+      if (Number.isFinite(m) && m >= 0) return m;
+    }
+    if (/2 hr/i.test(a.value)) return 120;
+    if (/30 min/i.test(a.value)) return 30;
+    if (/15 min/i.test(a.value)) return 15;
+    return 0;
+  };
+  const addOnTotal = addons.reduce((n, a) => n + Number(a.dataset.price), 0);
+  const travel = mobileVisit ? mobileFee : 0;
+  const serviceMin = base + addOnTotal;
+  const total = serviceMin + travel;
+  const totalMax = baseMax === undefined ? undefined : baseMax + addOnTotal + travel;
+  const from = ['reattach', 'fullhead'].includes(selectedService) || Boolean(SERVICES[selectedService]?.custom);
+  const exact = !from && !mobileVisit && totalMax === total;
+  const deposit = getDepositAmount(selectedService);
+  const depositCoversEstimate = deposit >= serviceMin;
+  return {
+    base,
+    baseMax,
+    baseDuration,
+    addons,
+    from,
+    exact,
+    duration: baseDuration + addons.reduce((n, a) => n + extraMinutes(a), 0),
+    serviceMin,
+    total,
+    totalMax,
+    deposit,
+    depositCoversEstimate,
+    balance: exact ? Math.max(0, total - deposit) : undefined
+  };
 }
 
 async function refreshAvailability() {
@@ -1593,7 +1663,9 @@ function showDepositProofStep(info, record) {
   updateBookingStepPills(4);
 
   heading.textContent = 'Review your request';
-  status.textContent = 'Your deposit goes toward your service total.';
+  status.textContent = info.depositCoversEstimate
+    ? 'Faith confirms your final price and deposit before anything is charged. No payment is taken now.'
+    : 'Your deposit goes toward your service total.';
   edit.hidden = false;
   edit.disabled = false;
   $('#hair-photo-step').hidden = true;
@@ -1603,7 +1675,7 @@ function showDepositProofStep(info, record) {
     <div>${escapeHtml(info.timeLabel)}</div>
     <div>${escapeHtml(info.name)} · ${escapeHtml(info.email)} · ${escapeHtml(info.phone)}</div>
   `;
-  $('#proof-deposit-amt').textContent = formatMoney(info.depositAmount);
+  $('#proof-deposit-amt').textContent = info.depositCoversEstimate ? 'Faith confirms' : formatMoney(info.depositAmount);
   root.textContent = 'Loading checkout…';
 
   edit.onclick = () => {
@@ -1629,7 +1701,9 @@ function showDepositProofStep(info, record) {
     if (!isCurrent()) return;
     edit.hidden = true;
     heading.textContent = 'Request sent';
-    status.textContent = 'Faith will confirm your appointment after payment.';
+    status.textContent = info.depositCoversEstimate
+      ? 'No payment was taken. Faith will confirm your final price and deposit.'
+      : 'Faith will confirm your appointment after payment.';
     proof.querySelector('.proof-actions-row').hidden = false;
     renderHairStep(info);
     heading.focus({ preventScroll: true });
@@ -1639,6 +1713,28 @@ function showDepositProofStep(info, record) {
   // Keep the form in flow so the browser cannot clamp scrollY back to the top.
   heading.focus({ preventScroll: true });
   proof.scrollIntoView({ behavior: 'instant', block: 'start' });
+  if (info.depositCoversEstimate) {
+    root.innerHTML = `<div class="up-faith-shell"><div data-up-action-area><button type="button" class="btn btn-primary up-submit-btn" data-up-request>Submit appointment request</button></div><p class="up-form-msg" data-up-msg role="status"></p></div>`;
+    const btn = root.querySelector('[data-up-request]');
+    const msg = root.querySelector('[data-up-msg]');
+    btn.onclick = async () => {
+      if (btn.disabled || !isCurrent()) return;
+      btn.disabled = true;
+      btn.textContent = 'Sending request…';
+      msg.textContent = '';
+      try {
+        await submitRequest();
+        if (!isCurrent()) return;
+        root.innerHTML = '<a class="btn btn-primary up-submit-btn" href="sms:+14808067675">Text Faith about my appointment</a>';
+      } catch {
+        if (!isCurrent()) return;
+        btn.disabled = false;
+        btn.textContent = 'Submit appointment request';
+        msg.textContent = 'We couldn’t save your request. Check your time and try again.';
+      }
+    };
+    return;
+  }
   mountFaithUniversalPayments({
     root, booking: info, settings, submitRequest, isCurrent,
     setStatus: message => { if (isCurrent()) status.textContent = message; }
@@ -1663,9 +1759,10 @@ function serviceKeyFromName(name) {
   const n = String(name || '').toLowerCase();
   if (n.includes('full-head') || n.includes('full head')) return 'fullhead';
   if (n.includes('reattach')) return 'reattach';
-  if (n.includes('mobile')) return 'mobile';
   if (n.includes('all 3')) return 'all3';
   if (n.includes('treatment')) return 'treatment';
+  if (n.includes('retwist')) return 'retwist';
+  if (n.includes('mobile')) return 'mobile';
   return 'retwist';
 }
 function hairRequiredFor(serviceKey) {
@@ -1851,10 +1948,12 @@ function wireBookingInteractions() {
       const bookingId = (crypto?.randomUUID) ? crypto.randomUUID() : ('r-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10));
 
       const quote = bookingQuote();
+      const persistedDeposit = quote.depositCoversEstimate ? 0 : sel.depositAmount;
       const accessToken = session?.user?.id ? null : generateBookingAccessToken();
       activeBooking = {
         id: bookingId, name, email, phone, service: sel.serviceDisplay,
-        timeIso: localIso, timeLabel, depositAmount: sel.depositAmount,
+        timeIso: localIso, timeLabel, depositAmount: persistedDeposit,
+        depositCoversEstimate: quote.depositCoversEstimate,
         estimatedTotal: quote.total, savedToDb: false, accessToken
       };
       st.textContent = '';
@@ -1862,7 +1961,7 @@ function wireBookingInteractions() {
         id: bookingId, client_name: name, client_email: email, client_phone: phone,
         service_name: sel.serviceDisplay, duration_minutes: quote.duration,
         estimated_total: quote.total, appointment_time: localIso,
-        appointment_label: timeLabel, deposit_amount: sel.depositAmount,
+        appointment_label: timeLabel, deposit_amount: persistedDeposit,
         source: 'site_request', notes, email_updates_opt_in: emailOptIn,
         booking_access_token: accessToken
       });
@@ -4578,10 +4677,37 @@ dashboard = mountStudioDashboard({ setTab: setAdminTab,
     return data?.signedUrl || '';
   },
   servicePrice: name => {
-    const key = serviceKeyFromName(name);
-    if (key === 'reattach' || key === 'fullhead' || key === 'treatment') return null;
-    const base = Number(String(SERVICES[key === 'mobile' ? 'retwist' : key]?.price || '').match(/\d+(?:\.\d+)?/)?.[0]) || 0;
-    return base + (name.includes('Wash (+$15') ? 15 : 0) + (key === 'mobile' ? (/over 30/i.test(name) ? 35 : 20) : 0);
+    const s = String(name || '');
+    const key = serviceKeyFromName(s);
+    if (key === 'reattach' || key === 'fullhead') return null;
+    let base = 0;
+    if (key === 'treatment') {
+      if (/deep conditioning|\$70/i.test(s)) base = 70;
+      else if (/massage|\$55/i.test(s)) base = 55;
+      else if (/hot oil|\$30/i.test(s)) base = 30;
+      else return null;
+    } else {
+      base = Number(String(SERVICES[key === 'mobile' ? 'retwist' : key]?.price || '').match(/\d+(?:\.\d+)?/)?.[0]) || 0;
+    }
+    let extras = 0;
+    const hasWashStyle = /wash\s*\+\s*style/i.test(s);
+    if (hasWashStyle) {
+      extras += 35;
+    } else {
+      if (/wash\s*\(\+\$15|\bwith\b[^·]*\bwash\b/i.test(s)) extras += 15;
+      if (/style\s*\(\+\$25|\bwith\b[^·]*\bstyle\b/i.test(s)) extras += 25;
+    }
+    if (/detox\s*\(\+\$20|\bwith\b[^·]*\bdetox\b/i.test(s)) extras += 20;
+    if (/attachment\s*\(\+\$10|\bwith\b[^·]*\battachment\b/i.test(s)) extras += 10;
+    if (/preparation\s*\(\+\$100|\bwith\b[^·]*\bpreparation\b/i.test(s)) extras += 100;
+    let travel = 0;
+    const travelMatch = s.match(/travel\s*\(\+\$(\d+(?:\.\d+)?)\)/i);
+    if (travelMatch) {
+      travel = Number(travelMatch[1]) || 0;
+    } else if (/\bmobile\b/i.test(s)) {
+      travel = /over 30|30\s*min(?:utes?)?\s*or\s*more|\+\$35/i.test(s) ? 35 : 20;
+    }
+    return base + extras + travel;
   }
 });
 $$('.admin-tab').forEach(btn => {
