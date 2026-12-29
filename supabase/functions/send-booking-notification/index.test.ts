@@ -670,3 +670,57 @@ registerTest("9. All existing guest email types still send without regression", 
     assertEquals(sentEmailCount, 1, `${type} should invoke Resend once`);
   }
 });
+
+registerTest("10. booking_received merges site_settings.services_json for edited prices, deposits, and custom services", async () => {
+  const servicesJson = JSON.stringify([
+    { key: "retwist", name: "Signature Retwist", price: "$95", deposit: 30, active: true },
+    { key: "custom-abc1", name: "Loc Detox Spa", price: "$120", deposit: 35, active: true },
+  ]);
+
+  for (const scenario of [
+    {
+      serviceName: "Signature Retwist with Wash",
+      expectedLine: "Deposit: $30 toward $110 estimated total",
+      ip: "203.0.113.41",
+    },
+    {
+      serviceName: "Loc Detox Spa",
+      expectedLine: "Deposit: $35 toward $120 estimated total",
+      ip: "203.0.113.42",
+    },
+  ]) {
+    const booking = makeBooking({
+      service_name: scenario.serviceName,
+      deposit_amount: 1,
+      estimated_total: 2,
+      email_updates_opt_in: true,
+      sms_updates_opt_in: false,
+    });
+    const stub = createStubSupabase({
+      bookings: [booking],
+      settings: {
+        services_json: servicesJson,
+        deposit_retwist: "20",
+      },
+    });
+    let capturedHtml = "";
+    const fetchFn: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("api.resend.com")) {
+        const payload = JSON.parse(String(init?.body ?? "{}")) as { html?: string };
+        capturedHtml = payload.html ?? "";
+        return new Response(JSON.stringify({ id: "email_services_json" }), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch to ${url}`);
+    };
+
+    const req = new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "cf-connecting-ip": scenario.ip },
+      body: JSON.stringify({ bookingId: BOOKING_ID, type: "booking_received" }),
+    });
+    const res = await handleRequest(req, { createClient: stub.createClient, getEnv: baseEnv(), fetchFn, now: () => BASE_NOW });
+    assertEquals(res.status, 200);
+    assert(capturedHtml.includes(scenario.expectedLine), `Expected ${scenario.expectedLine} in HTML, got: ${capturedHtml}`);
+  }
+});

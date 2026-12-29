@@ -11,9 +11,9 @@
 //   - Returns `{ mode: "error" }` with generic message on Stripe API error (logs detail server-side only)
 
 import { createClient } from "npm:@supabase/supabase-js@2.120.1";
-import { authorizeBookingCaller, extractBearerToken, isMissingTokenColumnError } from "../_shared/booking-auth.ts";
+import { authorizeBookingCaller, extractBearerToken } from "../_shared/booking-auth.ts";
 import { evaluateCheckout, launchGateFrom } from "../_shared/checkout-guard.ts";
-import { SERVER_MENU } from "../_shared/server-menu.ts";
+import { buildEffectiveServerMenu, SERVER_MENU } from "../_shared/server-menu.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -66,28 +66,21 @@ Deno.serve(async (req: Request) => {
   }
 
   const adminClient = createClient(supabaseUrl, serviceKey);
-  const baseColumns = "id, user_id, service_name, client_email, deposit_amount, estimated_total, status, notes";
-  const fullColumns = `${baseColumns}, booking_access_token_hash, booking_access_token_expires_at`;
+  const fullColumns =
+    "id, user_id, service_name, client_email, deposit_amount, estimated_total, status, notes, booking_access_token_hash, booking_access_token_expires_at";
 
-  let { data: booking, error: loadErr } = await adminClient
+  const { data: booking, error: loadErr } = await adminClient
     .from("bookings")
     .select(fullColumns)
     .eq("id", bookingId)
     .maybeSingle();
 
-  if (loadErr && isMissingTokenColumnError(loadErr)) {
-    const legacy = await adminClient
-      .from("bookings")
-      .select(baseColumns)
-      .eq("id", bookingId)
-      .maybeSingle();
-    loadErr = legacy.error;
-    booking = legacy.data
-      ? { ...legacy.data, booking_access_token_hash: null, booking_access_token_expires_at: null }
-      : null;
+  if (loadErr) {
+    console.error("Failed to load booking:", loadErr.code, loadErr.message);
+    return json({ error: "Unable to load booking" }, 500);
   }
 
-  if (loadErr || !booking) {
+  if (!booking) {
     return json({ error: "Booking not found" }, 404);
   }
 
@@ -109,18 +102,26 @@ Deno.serve(async (req: Request) => {
     return json({ error: authCheck.error }, authCheck.status);
   }
 
-  // Launch gate, booking outcomes, and deposit overrides come from the studio's own saved settings, read with the service role.
+  // Launch gate, booking outcomes, services_json overrides, and legacy deposit fallbacks come from site_settings via service role.
   const { data: settingRows } = await adminClient
     .from("site_settings")
     .select("key, value")
-    .in("key", ["app_decisions_json", "app_booking_outcomes_json", "deposit_retwist", "deposit_all3", "deposit_reattach", "deposit_mobile"]);
+    .in("key", [
+      "app_decisions_json",
+      "app_booking_outcomes_json",
+      "services_json",
+      "deposit_retwist",
+      "deposit_all3",
+      "deposit_reattach",
+      "deposit_mobile",
+    ]);
   const settings = Object.fromEntries((settingRows ?? []).map((r: { key: string; value: string }) => [r.key, r.value]));
 
   const verdict = evaluateCheckout({
     booking,
     paymentChoice: payload.paymentChoice,
     gate: launchGateFrom(settings.app_decisions_json),
-    menu: SERVER_MENU,
+    menu: buildEffectiveServerMenu(SERVER_MENU, settings),
     settings,
     outcomesJson: settings.app_booking_outcomes_json,
   });

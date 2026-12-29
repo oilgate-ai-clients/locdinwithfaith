@@ -45,9 +45,11 @@ test('booking creation saves payment_choice with missing-column fallback', () =>
 
 test('admin cancellation sets status to cancelled without resetting to pending_deposit', () => {
   const adminBooking = read('expo/app/admin/booking.tsx');
+  const adminOutcomes = read('expo/lib/admin-outcomes.ts');
+  assert.match(adminBooking, /await admin\.setOutcome\(booking\.id,\s*outcome\)/);
   assert.match(
-    adminBooking,
-    /patchBooking\(booking\.id,\s*\{\s*status:\s*"cancelled",\s*confirmed_by:\s*null,\s*confirmed_at:\s*null\s*\}\)/
+    adminOutcomes,
+    /if \(outcome === "cancelled"\)\s*\{\s*return\s*\{\s*status:\s*"cancelled",\s*confirmed_by:\s*null,\s*confirmed_at:\s*null,?\s*\};/
   );
   assert.doesNotMatch(
     adminBooking,

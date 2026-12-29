@@ -118,41 +118,10 @@ export async function createBooking(booking: NewBooking): Promise<void> {
   if (
     res.error &&
     (row.payment_choice !== undefined || row.amount_paid !== undefined) &&
-    (res.error.code === "PGRST204" ||
-      res.error.code === "42703" ||
-      /payment_choice|amount_paid/i.test(res.error.message ?? ""))
+    isMissingColumnError(res.error, /payment_choice|amount_paid/i)
   ) {
     const { payment_choice: _pc, amount_paid: _ap, ...withoutPaymentLedger } = row;
     res = await db().from("bookings").insert(withoutPaymentLedger as never);
-    if (
-      res.error &&
-      withoutPaymentLedger.booking_access_token_hash !== undefined &&
-      (res.error.code === "PGRST204" ||
-        res.error.code === "42703" ||
-        /booking_access_token_hash/i.test(res.error.message ?? ""))
-    ) {
-      const { booking_access_token_hash: _omit, ...legacyRow } = withoutPaymentLedger;
-      res = await db().from("bookings").insert(legacyRow as never);
-    }
-  } else if (
-    res.error &&
-    row.booking_access_token_hash !== undefined &&
-    (res.error.code === "PGRST204" ||
-      res.error.code === "42703" ||
-      /booking_access_token_hash/i.test(res.error.message ?? ""))
-  ) {
-    const { booking_access_token_hash: _omit, ...legacyRow } = row;
-    res = await db().from("bookings").insert(legacyRow as never);
-    if (
-      res.error &&
-      (legacyRow.payment_choice !== undefined || legacyRow.amount_paid !== undefined) &&
-      (res.error.code === "PGRST204" ||
-        res.error.code === "42703" ||
-        /payment_choice|amount_paid/i.test(res.error.message ?? ""))
-    ) {
-      const { payment_choice: _pc, amount_paid: _ap, ...baseLegacyRow } = legacyRow;
-      res = await db().from("bookings").insert(baseLegacyRow as never);
-    }
   }
   check(res);
 }

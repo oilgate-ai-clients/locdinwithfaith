@@ -80,10 +80,6 @@ export default function BookingScreen() {
   const close = (outcome: Outcome) =>
     run(async () => {
       await admin.setOutcome(booking.id, outcome);
-      // A cancelled visit that is still ahead frees its calendar slot and stays cancelled.
-      if (outcome === "cancelled" && booking.status === "confirmed" && at !== undefined && at > Date.now()) {
-        await admin.patchBooking(booking.id, { status: "cancelled", confirmed_by: null, confirmed_at: null });
-      }
     }, `Marked ${stateLabel[outcome].toLowerCase()}`);
 
   const reopen = () => run(() => admin.setOutcome(booking.id, undefined), "Booking reopened");
