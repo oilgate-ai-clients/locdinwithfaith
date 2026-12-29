@@ -1,10 +1,11 @@
--- Rollback for 20261228190000_enforce_post_rollout_booking_guards.sql
--- Restores the exact definitions from 20261227190200_harden_booking_notifications.sql
--- and 20261227190500_harden_booking_ownership.sql.
--- Placed in supabase/rollbacks/ (NOT supabase/migrations/) so it is only run manually if needed.
+-- Enforce fail-closed guest access tokens after rollout (2026-12-29)
+-- Idempotent and non-destructive: preserves all existing rows, storage policies, and studio admin access.
+-- Prerequisite: 20261227190500_harden_booking_ownership.sql and tokenized web/Expo clients
+-- (assets/studio.js and expo/app/book.tsx) must already be live before applying this migration.
 -- NOTE: Requires explicit studio owner approval before applying to production.
 
--- 1. Restore exact hash_booking_access_token() from 20261227190500_harden_booking_ownership.sql.
+-- 1. Require a 64-char hex guest access token on non-admin guest inserts.
+-- Studio admins (public.is_studio_admin()) may still insert tokenless calendar blocks.
 create or replace function public.hash_booking_access_token()
 returns trigger
 language plpgsql
@@ -16,9 +17,12 @@ declare
 begin
   if new.user_id is null then
     if new.booking_access_token_hash is null or trim(new.booking_access_token_hash) = '' then
-      new.booking_access_token_hash := null;
-      new.booking_access_token_expires_at := null;
-      return new;
+      if public.is_studio_admin() then
+        new.booking_access_token_hash := null;
+        new.booking_access_token_expires_at := null;
+        return new;
+      end if;
+      raise exception 'Guest bookings require a 64-char hex access token.';
     end if;
 
     v_token := lower(trim(new.booking_access_token_hash));
@@ -41,7 +45,7 @@ $$;
 
 revoke all on function public.hash_booking_access_token() from public, anon, authenticated;
 
--- 2. Restore exact verify_booking_owner_or_token() from 20261227190500_harden_booking_ownership.sql.
+-- 2. Fail closed in verify_booking_owner_or_token when booking_access_token_hash is NULL or blank.
 create or replace function public.verify_booking_owner_or_token(
   p_booking_id uuid,
   p_access_token text default null,
@@ -79,8 +83,8 @@ begin
     return v_uid is not null and v_uid = v_booking.user_id;
   end if;
 
-  if v_booking.booking_access_token_hash is null then
-    return true;
+  if v_booking.booking_access_token_hash is null or trim(v_booking.booking_access_token_hash) = '' then
+    return false;
   end if;
 
   v_token := lower(trim(coalesce(p_access_token, '')));
@@ -97,7 +101,7 @@ $$;
 
 revoke all on function public.verify_booking_owner_or_token(uuid, text, text[]) from public, anon, authenticated;
 
--- 3. Restore exact can_upload_to_booking() from 20261227190500_harden_booking_ownership.sql.
+-- 3. Fail closed in can_upload_to_booking when booking_access_token_hash is NULL or blank.
 create or replace function public.can_upload_to_booking(
   p_object_name text,
   p_allowed_statuses text[] default array['pending_deposit']
@@ -138,8 +142,8 @@ begin
     return v_uid is not null and v_uid = v_booking.user_id;
   end if;
 
-  if v_booking.booking_access_token_hash is null then
-    return true;
+  if v_booking.booking_access_token_hash is null or trim(v_booking.booking_access_token_hash) = '' then
+    return false;
   end if;
 
   return v_booking.booking_access_token_expires_at is not null
@@ -149,15 +153,3 @@ $$;
 
 revoke all on function public.can_upload_to_booking(text, text[]) from public;
 grant execute on function public.can_upload_to_booking(text, text[]) to anon, authenticated;
-
--- 4. Restore exact "clients insert pending bookings" policy from 20261227190200_harden_booking_notifications.sql.
-drop policy if exists "clients insert pending bookings" on public.bookings;
-create policy "clients insert pending bookings" on public.bookings
-  for insert to anon, authenticated
-  with check (
-    status = 'pending_deposit'
-    and confirmed_by is null
-    and confirmed_at is null
-    and received_notification_sent_at is null
-    and (user_id is null or user_id = auth.uid())
-  );

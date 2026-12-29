@@ -1,14 +1,9 @@
--- Enforce post-rollout booking ownership, insert guards, and 7-day legacy tokenless expiry (2026-12-28)
--- Apply ONLY AFTER:
---   1. 20261227190200_harden_booking_notifications.sql and 20261227190500_harden_booking_ownership.sql are live
---   2. Tokenized web and Expo clients are live in production
---   3. Updated Edge Functions (create-booking-checkout, send-booking-notification) are deployed
--- NOTE: Requires explicit studio owner approval before applying to production.
+-- Rollback for 20261229164500_enforce_fail_closed_guest_tokens.sql
+-- Restores the exact prior definitions of hash_booking_access_token, verify_booking_owner_or_token,
+-- and can_upload_to_booking from 20261227190500_harden_booking_ownership.sql.
+-- Placed in supabase/rollbacks/ (NOT supabase/migrations/) so it is only run manually if needed.
 
--- 1. Require a 64-char hex guest access token on non-admin guest inserts and
---    server-stamp created_at := now() for non-admin client inserts.
---    Studio admins (public.is_studio_admin()) and service_role / privileged DB sessions
---    may still insert rows with NULL user_id and NULL token (e.g. calendar blocks).
+-- 1. Restore prior hash_booking_access_token() from 20261227190500_harden_booking_ownership.sql.
 create or replace function public.hash_booking_access_token()
 returns trigger
 language plpgsql
@@ -17,30 +12,12 @@ set search_path = public
 as $$
 declare
   v_token text;
-  v_role text;
-  v_is_privileged boolean;
 begin
-  v_role := coalesce(
-    nullif(auth.role(), ''),
-    nullif(current_setting('role', true), 'none'),
-    ''
-  );
-  v_is_privileged := public.is_studio_admin()
-    or v_role = 'service_role'
-    or (v_role = '' and session_user in ('postgres', 'supabase_admin', 'service_role'));
-
-  if not v_is_privileged then
-    new.created_at := now();
-  end if;
-
   if new.user_id is null then
     if new.booking_access_token_hash is null or trim(new.booking_access_token_hash) = '' then
-      if v_is_privileged then
-        new.booking_access_token_hash := null;
-        new.booking_access_token_expires_at := null;
-        return new;
-      end if;
-      raise exception 'Guest bookings require a 64-char hex access token.';
+      new.booking_access_token_hash := null;
+      new.booking_access_token_expires_at := null;
+      return new;
     end if;
 
     v_token := lower(trim(new.booking_access_token_hash));
@@ -63,7 +40,7 @@ $$;
 
 revoke all on function public.hash_booking_access_token() from public, anon, authenticated;
 
--- 2. Bound legacy NULL-token guest rows to a 7-day window in verify_booking_owner_or_token().
+-- 2. Restore prior verify_booking_owner_or_token(uuid, text, text[]) from 20261227190500_harden_booking_ownership.sql.
 create or replace function public.verify_booking_owner_or_token(
   p_booking_id uuid,
   p_access_token text default null,
@@ -84,7 +61,7 @@ begin
     return false;
   end if;
 
-  select user_id, status, created_at, booking_access_token_hash, booking_access_token_expires_at
+  select user_id, status, booking_access_token_hash, booking_access_token_expires_at
     into v_booking
     from public.bookings
    where id = p_booking_id;
@@ -102,8 +79,7 @@ begin
   end if;
 
   if v_booking.booking_access_token_hash is null then
-    return v_booking.created_at is not null
-       and v_booking.created_at > now() - interval '7 days';
+    return true;
   end if;
 
   v_token := lower(trim(coalesce(p_access_token, '')));
@@ -120,7 +96,7 @@ $$;
 
 revoke all on function public.verify_booking_owner_or_token(uuid, text, text[]) from public, anon, authenticated;
 
--- 3. Bound legacy NULL-token guest rows to a 7-day window in can_upload_to_booking().
+-- 3. Restore prior can_upload_to_booking(text, text[]) from 20261227190500_harden_booking_ownership.sql.
 create or replace function public.can_upload_to_booking(
   p_object_name text,
   p_allowed_statuses text[] default array['pending_deposit']
@@ -144,7 +120,7 @@ begin
 
   v_booking_id := split_part(p_object_name, '/', 1)::uuid;
 
-  select user_id, status, created_at, booking_access_token_hash, booking_access_token_expires_at
+  select user_id, status, booking_access_token_hash, booking_access_token_expires_at
     into v_booking
     from public.bookings
    where id = v_booking_id;
@@ -162,8 +138,7 @@ begin
   end if;
 
   if v_booking.booking_access_token_hash is null then
-    return v_booking.created_at is not null
-       and v_booking.created_at > now() - interval '7 days';
+    return true;
   end if;
 
   return v_booking.booking_access_token_expires_at is not null
@@ -173,20 +148,3 @@ $$;
 
 revoke all on function public.can_upload_to_booking(text, text[]) from public;
 grant execute on function public.can_upload_to_booking(text, text[]) to anon, authenticated;
-
--- 4. Lock down proof_path, proof_uploaded_at, hair_photo_paths, and hair_photo_received_at
---    on public pending booking inserts.
-drop policy if exists "clients insert pending bookings" on public.bookings;
-create policy "clients insert pending bookings" on public.bookings
-  for insert to anon, authenticated
-  with check (
-    status = 'pending_deposit'
-    and confirmed_by is null
-    and confirmed_at is null
-    and received_notification_sent_at is null
-    and proof_path is null
-    and proof_uploaded_at is null
-    and hair_photo_paths = '{}'
-    and hair_photo_received_at is null
-    and (user_id is null or user_id = auth.uid())
-  );

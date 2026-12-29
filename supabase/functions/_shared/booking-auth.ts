@@ -8,7 +8,6 @@ export interface BookingAuthRecord {
   user_id: string | null;
   booking_access_token_hash: string | null;
   booking_access_token_expires_at: string | null;
-  created_at?: string | null;
 }
 
 export function isMissingTokenColumnError(
@@ -58,14 +57,9 @@ export async function authorizeBookingCaller(input: {
     return { ok: true };
   }
 
-  // Legacy/tokenless guest bookings (created before site rollout or before DB migration)
-  // are bounded to the 7-day guest access window so expired or undated rows cannot be reused.
-  if (!booking.booking_access_token_hash) {
-    const createdAtMs = Date.parse(booking.created_at ?? "");
-    if (!Number.isFinite(createdAtMs) || nowMs - createdAtMs >= GUEST_ACCESS_TOKEN_TTL_MS) {
-      return { ok: false, status: 403, error: "Booking access token required or expired" };
-    }
-    return { ok: true };
+  const storedHash = (booking.booking_access_token_hash ?? "").trim();
+  if (!storedHash) {
+    return { ok: false, status: 403, error: "Valid booking access token required" };
   }
 
   const token = (accessToken ?? "").trim();
@@ -77,7 +71,7 @@ export async function authorizeBookingCaller(input: {
     return { ok: false, status: 403, error: "Booking access token expired" };
   }
   const providedHash = await sha256Hex(token.toLowerCase());
-  if (!constantTimeEqual(providedHash, booking.booking_access_token_hash.toLowerCase())) {
+  if (!constantTimeEqual(providedHash, storedHash.toLowerCase())) {
     return { ok: false, status: 403, error: "Invalid booking access token" };
   }
   return { ok: true };

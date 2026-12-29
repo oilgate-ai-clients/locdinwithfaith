@@ -1,7 +1,7 @@
 // Pure server-side guards for booking notifications. Zero network calls, zero Deno/Node APIs,
 // so Deno Edge Functions and `bun:test` suites run the exact same rules.
 
-import { splitServiceLine, type ServerService } from "./checkout-guard.ts";
+import { resolveServerAddOns, splitServiceLine, type ServerService } from "./checkout-guard.ts";
 
 export interface ServerQuoteSummary {
   knownService: boolean;
@@ -39,19 +39,16 @@ export function deriveNotificationQuote(input: {
     };
   }
 
-  let addOnTotal = 0;
-  for (const name of addOns) {
-    const match = service.addOns.find((a) => a.name === name);
-    if (!match) {
-      return {
-        knownService: false,
-        depositDollars: null,
-        totalDollars: null,
-        amountLine: isPaidInFull ? "Paid in full" : "Final price and deposit will be confirmed by Faith.",
-      };
-    }
-    addOnTotal += match.price;
+  const pickedAddOns = resolveServerAddOns(service, addOns);
+  if (!pickedAddOns) {
+    return {
+      knownService: false,
+      depositDollars: null,
+      totalDollars: null,
+      amountLine: isPaidInFull ? "Paid in full" : "Final price and deposit will be confirmed by Faith.",
+    };
   }
+  const addOnTotal = pickedAddOns.reduce((sum, a) => sum + a.price, 0);
 
   const savedDeposit = service.depositSetting ? Number(input.settings?.[service.depositSetting]) : NaN;
   const depositDollars = Number.isFinite(savedDeposit) && savedDeposit > 0 ? savedDeposit : service.deposit;
