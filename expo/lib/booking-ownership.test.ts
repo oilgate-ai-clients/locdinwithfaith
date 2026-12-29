@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -380,4 +380,335 @@ $$;`;
   expect(rollbackSql).toContain("drop function if exists public.can_upload_to_booking(text, text[]);");
   expect(rollbackSql).toContain("drop column if exists booking_access_token_hash");
   expect(rollbackSql).toContain("drop column if exists booking_access_token_expires_at");
+});
+
+// Helper that loads the real supabase/functions/create-booking-checkout/index.ts Deno.serve handler
+// with mocked Deno.env and npm:@supabase/supabase-js@2.120.1 so we verify actual runtime behavior.
+async function loadCheckoutHandler() {
+  type BookingRow = {
+    id: string;
+    user_id: string | null;
+    service_name: string;
+    client_email: string;
+    deposit_amount: number;
+    estimated_total: number;
+    status: string;
+    notes: string;
+    booking_access_token_hash: string | null;
+    booking_access_token_expires_at: string | null;
+  };
+
+  const state = {
+    env: {
+      SUPABASE_URL: "https://example.supabase.co",
+      SUPABASE_SERVICE_ROLE_KEY: "service-role-test-key",
+      STRIPE_SECRET_KEY: "",
+    } as Record<string, string>,
+    bookings: new Map<string, BookingRow>(),
+    validJwtToUserId: new Map<string, string>(),
+    simulateMissingTokenColumns: false,
+    bookingQueriesCount: 0,
+    getUserCallsCount: 0,
+  };
+
+  mock.module("npm:@supabase/supabase-js@2.120.1", () => ({
+    createClient: () => ({
+      auth: {
+        async getUser(jwt: string) {
+          state.getUserCallsCount += 1;
+          const uid = state.validJwtToUserId.get(jwt);
+          if (!uid) return { data: { user: null }, error: { message: "Invalid JWT" } };
+          return { data: { user: { id: uid } }, error: null };
+        },
+      },
+      from(table: string) {
+        if (table === "bookings") {
+          return {
+            select(columns: string) {
+              return {
+                eq(_col: string, id: string) {
+                  return {
+                    async maybeSingle() {
+                      state.bookingQueriesCount += 1;
+                      if (state.simulateMissingTokenColumns && columns.includes("booking_access_token_hash")) {
+                        return {
+                          data: null,
+                          error: { code: "42703", message: "column bookings.booking_access_token_hash does not exist" },
+                        };
+                      }
+                      const row = state.bookings.get(id) ?? null;
+                      if (!row) return { data: null, error: null };
+                      if (!columns.includes("booking_access_token_hash")) {
+                        const {
+                          booking_access_token_hash: _h,
+                          booking_access_token_expires_at: _e,
+                          ...baseRow
+                        } = row;
+                        return { data: baseRow, error: null };
+                      }
+                      return { data: row, error: null };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        }
+        return {
+          select() {
+            return {
+              async in() {
+                return { data: [], error: null };
+              },
+            };
+          },
+        };
+      },
+    }),
+  }));
+
+  let capturedHandler: ((req: Request) => Promise<Response> | Response) | null = null;
+  const g = globalThis as unknown as {
+    Deno?: {
+      serve: (fn: (req: Request) => Promise<Response> | Response) => void;
+      env: { get: (key: string) => string | undefined };
+    };
+  };
+  const prevDeno = g.Deno;
+  g.Deno = {
+    serve(fn) {
+      capturedHandler = fn;
+    },
+    env: {
+      get(key: string) {
+        return state.env[key];
+      },
+    },
+  };
+
+  try {
+    const modUrl = new URL("../../supabase/functions/create-booking-checkout/index.ts", import.meta.url);
+    modUrl.searchParams.set("t", `${Date.now()}-${Math.random()}`);
+    await import(modUrl.href);
+  } finally {
+    if (!capturedHandler) {
+      if (prevDeno === undefined) delete g.Deno;
+      else g.Deno = prevDeno;
+    }
+  }
+
+  if (!capturedHandler) {
+    throw new Error("create-booking-checkout did not register a Deno.serve handler");
+  }
+
+  return {
+    state,
+    handler: capturedHandler as (req: Request) => Promise<Response>,
+    cleanup() {
+      if (prevDeno === undefined) delete g.Deno;
+      else g.Deno = prevDeno;
+    },
+  };
+}
+
+test("create-booking-checkout fails closed with 401 when STRIPE_SECRET_KEY is unset and executes 0 DB queries without credentials", async () => {
+  const { state, handler, cleanup } = await loadCheckoutHandler();
+  try {
+    const missingId = "00000000-0000-4000-8000-000000000000";
+    const userBookingId = "11111111-1111-4000-8000-111111111111";
+    const guestBookingId = "22222222-2222-4000-8000-222222222222";
+    const guestHash = await sha256Hex(VALID_TOKEN);
+    const futureExpiry = new Date(Date.now() + GUEST_ACCESS_TOKEN_TTL_MS).toISOString();
+
+    state.bookings.set(userBookingId, {
+      id: userBookingId,
+      user_id: USER_A,
+      service_name: "Retwist + Style",
+      client_email: "test-user@example.com",
+      deposit_amount: 20,
+      estimated_total: 70,
+      status: "pending_deposit",
+      notes: "",
+      booking_access_token_hash: null,
+      booking_access_token_expires_at: null,
+    });
+    state.bookings.set(guestBookingId, {
+      id: guestBookingId,
+      user_id: null,
+      service_name: "Retwist + Style",
+      client_email: "test-guest@example.com",
+      deposit_amount: 20,
+      estimated_total: 70,
+      status: "pending_deposit",
+      notes: "",
+      booking_access_token_hash: guestHash,
+      booking_access_token_expires_at: futureExpiry,
+    });
+    state.validJwtToUserId.set("valid-user-a-jwt", USER_A);
+    state.validJwtToUserId.set("valid-user-b-jwt", USER_B);
+
+    // Case 1: STRIPE_SECRET_KEY="" -> unauthenticated POST must return 401 (never 200 pending_setup) and run 0 DB queries.
+    state.env.STRIPE_SECRET_KEY = "";
+    state.bookingQueriesCount = 0;
+    const unauthRes = await handler(
+      new Request("https://example.supabase.co/functions/v1/create-booking-checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bookingId: missingId }),
+      }),
+    );
+    expect(unauthRes.status).toBe(401);
+    expect(state.bookingQueriesCount).toBe(0);
+
+    // Malformed bookingAccessToken with no Authorization header also fails closed with 401 and 0 DB queries.
+    const malformedTokenRes = await handler(
+      new Request("https://example.supabase.co/functions/v1/create-booking-checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bookingId: guestBookingId, bookingAccessToken: "not-64-hex" }),
+      }),
+    );
+    expect(malformedTokenRes.status).toBe(401);
+    expect(state.bookingQueriesCount).toBe(0);
+
+    // Expired/invalid Bearer JWT without a 64-char hex guest token fails closed with 401 and 0 DB queries.
+    const expiredJwtRes = await handler(
+      new Request("https://example.supabase.co/functions/v1/create-booking-checkout", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer expired-or-anon-jwt",
+        },
+        body: JSON.stringify({ bookingId: userBookingId }),
+      }),
+    );
+    expect(expiredJwtRes.status).toBe(401);
+    expect(state.bookingQueriesCount).toBe(0);
+
+    // Case 2: STRIPE_SECRET_KEY set -> unauthenticated POST for missing, user-owned, and guest UUIDs
+    // must execute 0 service_role booking queries and return uniform 401 (no 404/401/403 oracle).
+    state.env.STRIPE_SECRET_KEY = "sk_test_local_dummy";
+    state.bookingQueriesCount = 0;
+    for (const id of [missingId, userBookingId, guestBookingId]) {
+      const res = await handler(
+        new Request("https://example.supabase.co/functions/v1/create-booking-checkout", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ bookingId: id }),
+        }),
+      );
+      expect(res.status).toBe(401);
+    }
+    expect(state.bookingQueriesCount).toBe(0);
+
+    // Case 3: Authenticated cross-user (User B) probing missing, User A's, and guest UUIDs
+    // must receive indistinguishable 403 { error: "Forbidden" } responses.
+    const userBStatuses: number[] = [];
+    const userBBodies: unknown[] = [];
+    for (const id of [missingId, userBookingId, guestBookingId]) {
+      const res = await handler(
+        new Request("https://example.supabase.co/functions/v1/create-booking-checkout", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer valid-user-b-jwt",
+          },
+          body: JSON.stringify({ bookingId: id }),
+        }),
+      );
+      userBStatuses.push(res.status);
+      userBBodies.push(await res.json());
+    }
+    expect(userBStatuses).toEqual([403, 403, 403]);
+    expect(userBBodies).toEqual([
+      { error: "Forbidden" },
+      { error: "Forbidden" },
+      { error: "Forbidden" },
+    ]);
+
+    // Case 4: Guest caller with a wrong 64-char hex token probing missing, User A's, and guest UUIDs
+    // must also receive indistinguishable 403 { error: "Forbidden" } responses.
+    const wrongTokenStatuses: number[] = [];
+    const wrongTokenBodies: unknown[] = [];
+    for (const id of [missingId, userBookingId, guestBookingId]) {
+      const res = await handler(
+        new Request("https://example.supabase.co/functions/v1/create-booking-checkout", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer supabase-anon-key-jwt",
+          },
+          body: JSON.stringify({ bookingId: id, bookingAccessToken: WRONG_TOKEN }),
+        }),
+      );
+      wrongTokenStatuses.push(res.status);
+      wrongTokenBodies.push(await res.json());
+    }
+    expect(wrongTokenStatuses).toEqual([403, 403, 403]);
+    expect(wrongTokenBodies).toEqual([
+      { error: "Forbidden" },
+      { error: "Forbidden" },
+      { error: "Forbidden" },
+    ]);
+
+    // Case 5: Authorized callers still receive 200 { mode: "pending_setup" } when STRIPE_SECRET_KEY is unset.
+    state.env.STRIPE_SECRET_KEY = "";
+    const ownerRes = await handler(
+      new Request("https://example.supabase.co/functions/v1/create-booking-checkout", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer valid-user-a-jwt",
+        },
+        body: JSON.stringify({ bookingId: userBookingId }),
+      }),
+    );
+    expect(ownerRes.status).toBe(200);
+    expect((await ownerRes.json()).mode).toBe("pending_setup");
+
+    // Guest checkout (including supabase.functions.invoke sending anon key in Authorization) succeeds with valid token.
+    const guestRes = await handler(
+      new Request("https://example.supabase.co/functions/v1/create-booking-checkout", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer supabase-anon-key-jwt",
+        },
+        body: JSON.stringify({ bookingId: guestBookingId, bookingAccessToken: VALID_TOKEN }),
+      }),
+    );
+    expect(guestRes.status).toBe(200);
+    expect((await guestRes.json()).mode).toBe("pending_setup");
+
+    // Site-first deploy fallback: when token columns are not yet migrated, a guest sending a 64-char hex token succeeds.
+    state.simulateMissingTokenColumns = true;
+    const legacyGuestRes = await handler(
+      new Request("https://example.supabase.co/functions/v1/create-booking-checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bookingId: guestBookingId, bookingAccessToken: VALID_TOKEN }),
+      }),
+    );
+    expect(legacyGuestRes.status).toBe(200);
+    expect((await legacyGuestRes.json()).mode).toBe("pending_setup");
+  } finally {
+    cleanup();
+  }
+});
+
+test("create-booking-checkout source checks credentials and authorizeBookingCaller before STRIPE_SECRET_KEY", () => {
+  const edgeFnPath = resolve(REPO_ROOT, "supabase/functions/create-booking-checkout/index.ts");
+  const source = readFileSync(edgeFnPath, "utf8");
+
+  const bearerIdx = source.indexOf("extractBearerToken(");
+  const getUserIdx = source.indexOf("adminClient.auth.getUser(");
+  const selectBookingIdx = source.indexOf('.from("bookings")');
+  const authIdx = source.indexOf("authorizeBookingCaller(");
+  const stripeKeyIdx = source.indexOf('Deno.env.get("STRIPE_SECRET_KEY")');
+
+  expect(bearerIdx).toBeGreaterThan(-1);
+  expect(getUserIdx).toBeGreaterThan(bearerIdx);
+  expect(selectBookingIdx).toBeGreaterThan(getUserIdx);
+  expect(authIdx).toBeGreaterThan(selectBookingIdx);
+  expect(stripeKeyIdx).toBeGreaterThan(authIdx);
 });
