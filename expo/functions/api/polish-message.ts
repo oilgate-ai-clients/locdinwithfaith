@@ -8,6 +8,7 @@ interface Env {
   };
   SUPABASE_URL?: string;
   SUPABASE_ANON_KEY?: string;
+  SUPABASE_SERVICE_ROLE_KEY?: string;
   AI_MODEL?: string;
   ALLOWED_ORIGINS?: string;
   ALLOW_LOCALHOST_CORS?: string;
@@ -17,6 +18,161 @@ interface Env {
 const DEFAULT_SUPABASE_URL = "https://ibialnlmhcdinleajkud.supabase.co";
 const DEFAULT_SUPABASE_ANON_KEY = "sb_publishable_Uu6KTW2t7ptj-xUihW2YnQ_PpdlOSzF";
 const DEFAULT_MODEL = "@cf/meta/llama-3.1-8b-instruct";
+
+export const POLISH_MESSAGE_RATE_LIMIT = {
+  scope: "cf_polish_message",
+  maxRequests: 20,
+  windowSeconds: 15 * 60,
+} as const;
+
+class SlidingWindowStore {
+  private readonly buckets = new Map<string, number[]>();
+  private readonly maxKeys: number;
+
+  constructor(maxKeys = 5000) {
+    this.maxKeys = maxKeys;
+  }
+
+  consume(
+    scope: string,
+    keyHash: string,
+    maxRequests: number,
+    windowSeconds: number,
+    nowMs = Date.now(),
+  ): { allowed: boolean; retryAfterSeconds: number } {
+    const safeMax = Math.max(1, Math.floor(maxRequests));
+    const safeWindowSec = Math.max(1, Math.floor(windowSeconds));
+    const windowMs = safeWindowSec * 1000;
+    const cutoff = nowMs - windowMs;
+    const mapKey = `${scope}:${keyHash}`;
+    const active = (this.buckets.get(mapKey) ?? []).filter((ts) => ts > cutoff);
+
+    if (active.length >= safeMax) {
+      this.buckets.set(mapKey, active);
+      const oldest = active[0] ?? nowMs;
+      const retryAfterSeconds = Math.max(1, Math.ceil((oldest + windowMs - nowMs) / 1000));
+      return { allowed: false, retryAfterSeconds };
+    }
+
+    active.push(nowMs);
+    this.buckets.set(mapKey, active);
+
+    if (this.buckets.size > this.maxKeys) {
+      for (const [k, timestamps] of this.buckets.entries()) {
+        const fresh = timestamps.filter((ts) => ts > cutoff);
+        if (fresh.length === 0) this.buckets.delete(k);
+        else this.buckets.set(k, fresh);
+      }
+    }
+
+    return { allowed: true, retryAfterSeconds: 0 };
+  }
+
+  clear(): void {
+    this.buckets.clear();
+  }
+}
+
+const localRateLimitStore = new SlidingWindowStore();
+
+export function resetPolishMessageRateLimitStore(): void {
+  localRateLimitStore.clear();
+}
+
+function extractClientIp(req: Request): string {
+  const cfIp = req.headers.get("cf-connecting-ip")?.trim();
+  if (cfIp) return cfIp;
+  const xff = req.headers.get("x-forwarded-for");
+  if (xff) {
+    const hops = xff
+      .split(",")
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (hops.length > 0) return hops[hops.length - 1];
+  }
+  return "unknown";
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function isMissingRpcErrorBody(body: unknown): boolean {
+  if (!body || typeof body !== "object") return false;
+  const rec = body as { code?: unknown; message?: unknown; details?: unknown };
+  const code = String(rec.code ?? "").toUpperCase();
+  const message = `${String(rec.message ?? "")} ${String(rec.details ?? "")}`.toLowerCase();
+  return (
+    code === "PGRST202" ||
+    code === "42883" ||
+    message.includes("could not find the function") ||
+    message.includes("does not exist")
+  );
+}
+
+async function enforcePolishMessageRateLimit(
+  request: Request,
+  env: Env,
+  nowMs = Date.now(),
+): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
+  const ipHash = await sha256Hex(extractClientIp(request));
+  const { scope, maxRequests, windowSeconds } = POLISH_MESSAGE_RATE_LIMIT;
+  const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY?.trim() ?? "";
+
+  if (serviceKey) {
+    const supabaseUrl = validateSupabaseUrl(env.SUPABASE_URL);
+    if (supabaseUrl) {
+      try {
+        const rpcRes = await fetch(`${supabaseUrl}/rest/v1/rpc/consume_sliding_window_rate_limit`, {
+          method: "POST",
+          headers: {
+            apikey: serviceKey,
+            Authorization: `Bearer ${serviceKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            p_scope: scope,
+            p_key_hash: ipHash,
+            p_max_requests: maxRequests,
+            p_window_seconds: windowSeconds,
+          }),
+        });
+        if (rpcRes.ok) {
+          const data = (await rpcRes.json().catch(() => null)) as
+            | boolean
+            | { allowed?: boolean; retry_after_seconds?: number }
+            | Array<{ allowed?: boolean; retry_after_seconds?: number }>
+            | null;
+          const row = Array.isArray(data) ? data[0] : data;
+          if (typeof row === "boolean") {
+            return { allowed: row, retryAfterSeconds: row ? 0 : windowSeconds };
+          }
+          if (row && typeof row === "object" && typeof row.allowed === "boolean") {
+            const retry =
+              typeof row.retry_after_seconds === "number" && Number.isFinite(row.retry_after_seconds)
+                ? Math.max(1, Math.ceil(row.retry_after_seconds))
+                : windowSeconds;
+            return { allowed: row.allowed, retryAfterSeconds: row.allowed ? 0 : retry };
+          }
+          return { allowed: false, retryAfterSeconds: windowSeconds };
+        }
+        // Site-first deploy fallback if the new RPC has not been applied yet (404 / PGRST202 / 42883).
+        const errBody = rpcRes.status === 404 ? null : await rpcRes.json().catch(() => null);
+        if (rpcRes.status !== 404 && !isMissingRpcErrorBody(errBody)) {
+          return { allowed: false, retryAfterSeconds: windowSeconds };
+        }
+      } catch {
+        return { allowed: false, retryAfterSeconds: windowSeconds };
+      }
+    }
+  }
+
+  return localRateLimitStore.consume(scope, ipHash, maxRequests, windowSeconds, nowMs);
+}
 
 export const ALLOWED_SUPABASE_ORIGINS = new Set<string>([
   DEFAULT_SUPABASE_URL,
@@ -137,12 +293,19 @@ function buildResponseHeaders(request?: Request, env?: Partial<Env>): Record<str
   return headers;
 }
 
-function json(request: Request, env: Partial<Env>, body: unknown, status = 200): Response {
+function json(
+  request: Request,
+  env: Partial<Env>,
+  body: unknown,
+  status = 200,
+  extraHeaders?: Record<string, string>,
+): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       ...buildResponseHeaders(request, env),
       "Content-Type": "application/json",
+      ...(extraHeaders ?? {}),
     },
   });
 }
@@ -317,7 +480,22 @@ export async function onRequestOptions(context?: { request?: Request; env?: Part
 
 export async function onRequestPost(context: { request: Request; env: Env }): Promise<Response> {
   const { request, env } = context;
-  const respond = (body: unknown, status = 200) => json(request, env, body, status);
+  const respond = (body: unknown, status = 200, extraHeaders?: Record<string, string>) =>
+    json(request, env, body, status, extraHeaders);
+
+  const rateCheck = await enforcePolishMessageRateLimit(request, env);
+  if (!rateCheck.allowed) {
+    const retry = Math.max(1, Math.ceil(rateCheck.retryAfterSeconds));
+    return respond(
+      {
+        error: "Too many AI polish requests. Please try again later.",
+        code: "rate_limited",
+        retryAfterSeconds: retry,
+      },
+      429,
+      { "Retry-After": String(retry) },
+    );
+  }
 
   const authHeader = request.headers.get("Authorization") ?? "";
   if (!authHeader.startsWith("Bearer ")) {

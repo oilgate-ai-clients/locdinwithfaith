@@ -12,10 +12,28 @@
 
 import { createClient } from "npm:@supabase/supabase-js@2.120.1";
 import { authorizeBookingCaller, extractBearerToken } from "../_shared/booking-auth.ts";
-import { evaluateCheckout, launchGateFrom } from "../_shared/checkout-guard.ts";
+import { buildCheckoutIdempotencyKey, evaluateCheckout, launchGateFrom } from "../_shared/checkout-guard.ts";
 import { buildStripeExceptionLog, buildStripeFailureLog } from "../_shared/log-redact.ts";
+import { checkSlidingWindowRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts";
 import { buildEffectiveServerMenu, SERVER_MENU } from "../_shared/server-menu.ts";
-import { handleCorsPreflight, jsonResponse } from "../_shared/security-headers.ts";
+import { buildEdgeHeaders, handleCorsPreflight, jsonResponse } from "../_shared/security-headers.ts";
+
+const PAYMENT_COLUMN_RE = /stripe_checkout_session_id|paid_at|payment_choice|amount_paid_cents|payment_slot_conflict/i;
+
+function isMissingPaymentColumnError(
+  err: { code?: string | null; message?: string | null } | null | undefined,
+): boolean {
+  if (!err) return false;
+  const msg = err.message ?? "";
+  if (PAYMENT_COLUMN_RE.test(msg)) return true;
+  if ((err.code === "42703" || err.code === "PGRST204") && !/booking_access_token/i.test(msg)) {
+    return true;
+  }
+  return false;
+}
+
+const CHECKOUT_RATE_LIMIT_MAX_REQUESTS = 10;
+const CHECKOUT_RATE_LIMIT_WINDOW_SECONDS = 15 * 60;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ACCESS_TOKEN_RE = /^[0-9a-f]{64}$/i;
@@ -57,6 +75,21 @@ Deno.serve(async (req: Request) => {
 
   const adminClient = createClient(supabaseUrl, serviceKey);
 
+  const rateCheck = await checkSlidingWindowRateLimit({
+    req,
+    scope: "create_booking_checkout",
+    maxRequests: CHECKOUT_RATE_LIMIT_MAX_REQUESTS,
+    windowSeconds: CHECKOUT_RATE_LIMIT_WINDOW_SECONDS,
+    rpcClient: typeof adminClient.rpc === "function" ? adminClient : null,
+  });
+  if (!rateCheck.allowed) {
+    return rateLimitResponse(
+      buildEdgeHeaders(req),
+      rateCheck.retryAfterSeconds,
+      "Too many checkout requests. Please try again later.",
+    );
+  }
+
   let callerUserId: string | null = null;
   if (bearerJwt) {
     const { data: authData, error: authErr } = await adminClient.auth.getUser(bearerJwt);
@@ -67,14 +100,27 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  const fullColumns =
+  const tokenColumns =
     "id, user_id, service_name, client_email, deposit_amount, estimated_total, status, notes, booking_access_token_hash, booking_access_token_expires_at";
+  const fullColumns = `${tokenColumns}, paid_at, stripe_checkout_session_id`;
 
-  const { data: booking, error: loadErr } = await adminClient
+  let { data: booking, error: loadErr } = await adminClient
     .from("bookings")
     .select(fullColumns)
     .eq("id", bookingId)
     .maybeSingle();
+
+  if (loadErr && isMissingPaymentColumnError(loadErr)) {
+    const withoutPayment = await adminClient
+      .from("bookings")
+      .select(tokenColumns)
+      .eq("id", bookingId)
+      .maybeSingle();
+    loadErr = withoutPayment.error;
+    booking = withoutPayment.data
+      ? { ...withoutPayment.data, paid_at: null, stripe_checkout_session_id: null }
+      : null;
+  }
 
   if (loadErr) {
     console.error("Failed to load booking:", loadErr.code, loadErr.message);
@@ -127,6 +173,7 @@ Deno.serve(async (req: Request) => {
   });
   if (!verdict.ok) {
     // No Stripe call, no session, no payment intent. The request stays saved for Faith to confirm.
+    if (verdict.reason === "already_paid") return json({ error: "Booking has already been paid" }, 409);
     if (verdict.reason === "not_awaiting_payment") return json({ error: "Booking is not awaiting payment" }, 409);
     return json({ mode: "pending_setup", reason: verdict.reason, message: verdict.message });
   }
@@ -158,12 +205,20 @@ Deno.serve(async (req: Request) => {
     params.set("customer_creation", "always");
   }
 
+  const idempotencyKey = buildCheckoutIdempotencyKey({
+    bookingId,
+    paymentChoice: verdict.choice,
+    amountCents,
+    saveCard,
+  });
+
   try {
     const res = await fetch("https://api.stripe.com/v1/checkout/sessions", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${stripeKey}`,
         "Content-Type": "application/x-www-form-urlencoded",
+        "Idempotency-Key": idempotencyKey,
       },
       body: params.toString(),
     });
@@ -185,6 +240,17 @@ Deno.serve(async (req: Request) => {
         502,
       );
     }
+
+    if (session.id) {
+      const { error: saveErr } = await adminClient
+        .from("bookings")
+        .update({ stripe_checkout_session_id: session.id })
+        .eq("id", bookingId);
+      if (saveErr && !isMissingPaymentColumnError(saveErr)) {
+        console.error("Failed to record stripe_checkout_session_id:", saveErr.message);
+      }
+    }
+
     return json({ mode: "stripe_redirect", sessionId: session.id, url: session.url });
   } catch (err) {
     console.error("Stripe checkout exception:", buildStripeExceptionLog(err));

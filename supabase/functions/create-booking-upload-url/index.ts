@@ -14,12 +14,39 @@ import {
   type BookingUploadRecord,
   type CreateSignedUploadUrlPayload,
 } from "../_shared/booking-upload-url.ts";
-import { handleCorsPreflight, jsonResponse } from "../_shared/security-headers.ts";
+import { checkSlidingWindowRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts";
+import { buildEdgeHeaders, handleCorsPreflight, jsonResponse } from "../_shared/security-headers.ts";
+
+const UPLOAD_URL_RATE_LIMIT_MAX_REQUESTS = 20;
+const UPLOAD_URL_RATE_LIMIT_WINDOW_SECONDS = 15 * 60;
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return handleCorsPreflight(req);
   const json = (body: unknown, status = 200) => jsonResponse(req, body, status);
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  const adminClient = supabaseUrl && serviceKey
+    ? createClient(supabaseUrl, serviceKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      })
+    : null;
+
+  const rateCheck = await checkSlidingWindowRateLimit({
+    req,
+    scope: "create_booking_upload_url",
+    maxRequests: UPLOAD_URL_RATE_LIMIT_MAX_REQUESTS,
+    windowSeconds: UPLOAD_URL_RATE_LIMIT_WINDOW_SECONDS,
+    rpcClient: adminClient,
+  });
+  if (!rateCheck.allowed) {
+    return rateLimitResponse(
+      buildEdgeHeaders(req),
+      rateCheck.retryAfterSeconds,
+      "Too many upload requests. Please try again later.",
+    );
+  }
 
   let payload: CreateSignedUploadUrlPayload;
   try {
@@ -28,15 +55,9 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Invalid JSON body" }, 400);
   }
 
-  const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-  if (!supabaseUrl || !serviceKey) {
+  if (!adminClient) {
     return json({ error: "Server configuration incomplete" }, 500);
   }
-
-  const adminClient = createClient(supabaseUrl, serviceKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
 
   let callerUserId: string | null = null;
   let callerConfirmedEmail: string | null = null;

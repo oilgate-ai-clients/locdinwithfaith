@@ -7,7 +7,16 @@ import {
   extractBearerToken,
   type BookingAuthRecord,
 } from "../_shared/booking-auth.ts";
-import { handleCorsPreflight, jsonResponse } from "../_shared/security-headers.ts";
+import {
+  checkSlidingWindowRateLimit,
+  rateLimitResponse,
+  type RateLimitRpcClient,
+  type SlidingWindowStore,
+} from "../_shared/rate-limit.ts";
+import { buildEdgeHeaders, handleCorsPreflight, jsonResponse } from "../_shared/security-headers.ts";
+
+const PAYMENT_STATUS_RATE_LIMIT_MAX_REQUESTS = 30;
+const PAYMENT_STATUS_RATE_LIMIT_WINDOW_SECONDS = 15 * 60;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -42,12 +51,14 @@ export interface PaymentStatusAdminClient {
       };
     };
   };
+  rpc?: RateLimitRpcClient["rpc"];
 }
 
 export interface BookingPaymentStatusDeps {
   createClient: (url: string, key: string) => PaymentStatusAdminClient;
   getEnv?: (key: string) => string | undefined;
   nowMs?: () => number;
+  rateLimitStore?: SlidingWindowStore;
 }
 
 function defaultGetEnv(key: string): string | undefined {
@@ -86,6 +97,24 @@ export async function handleBookingPaymentStatusRequest(
   }
 
   const adminClient = deps.createClient(supabaseUrl, serviceKey);
+
+  const rateCheck = await checkSlidingWindowRateLimit({
+    req,
+    scope: "booking_payment_status",
+    maxRequests: PAYMENT_STATUS_RATE_LIMIT_MAX_REQUESTS,
+    windowSeconds: PAYMENT_STATUS_RATE_LIMIT_WINDOW_SECONDS,
+    rpcClient: typeof adminClient.rpc === "function" ? (adminClient as RateLimitRpcClient) : null,
+    fallbackStore: deps.rateLimitStore,
+    nowMs: deps.nowMs ? deps.nowMs() : undefined,
+  });
+  if (!rateCheck.allowed) {
+    return rateLimitResponse(
+      buildEdgeHeaders(req, { getEnv }),
+      rateCheck.retryAfterSeconds,
+      "Too many payment status requests. Please try again later.",
+    );
+  }
+
   const tokenColumns = "id, user_id, status, booking_access_token_hash, booking_access_token_expires_at";
   const fullColumns = `${tokenColumns}, paid_at, payment_choice, amount_paid_cents, payment_slot_conflict`;
 
