@@ -234,7 +234,7 @@ let decisionAnswers = {};
 let decisionLoadVersion = 0;
 
 let mobileVisit = false, mobileFee = 20, mobileEstimate = 'Estimated travel fee; confirm your address below.';
-let bookingMonth = phoenixDate().slice(0, 7), busyIntervals = [], availabilityReady = false, availabilitySequence = 0, activeSlotPeriod = 'all';
+let bookingMonth = phoenixDate().slice(0, 7), busyIntervals = [], availabilityReady = false, availabilityError = false, availabilitySequence = 0, activeSlotPeriod = 'all';
 
 // Saves settings rows to Supabase site_settings (studio admin only).
 async function saveSettingsRows(rows) {
@@ -1293,6 +1293,7 @@ function bookingQuote() {
 async function refreshAvailability() {
   const sequence = ++availabilitySequence;
   availabilityReady = false;
+  availabilityError = false;
   renderClientCalendar();
   try {
     const client = await ensureSupabaseClient();
@@ -1301,10 +1302,11 @@ async function refreshAvailability() {
     if (error) throw error;
     const intervals = data || [];
     if (sequence !== availabilitySequence) return;
-    busyIntervals = intervals; availabilityReady = true;
+    busyIntervals = intervals; availabilityReady = true; availabilityError = false;
     $('#booking-availability-status').textContent = 'Choose an open date, then a time. All times are Phoenix time.';
   } catch {
     if (sequence !== availabilitySequence) return;
+    availabilityError = true;
     $('#booking-availability-status').textContent = 'Availability could not load. Please retry; requests are paused until times can be checked.';
   }
   if (sequence === availabilitySequence) renderClientCalendar();
@@ -1362,7 +1364,9 @@ function renderClientCalendar() {
 
   $('#booking-time-slots').innerHTML = slots.length
     ? groups.map(g => `<div class="slot-group" data-period-group="${g.key}"${activeSlotPeriod !== 'all' && activeSlotPeriod !== g.key ? ' hidden' : ''}><div class="slot-group-label"><span>${g.label}</span><small>${g.slots.length}</small></div><div class="slot-group-grid">${g.slots.map(s => `<button type="button" class="time-slot${s.time === selectedTime ? ' selected' : ''}" data-book-time="${s.time}" aria-pressed="${s.time === selectedTime}">${s.label}</button>`).join('')}</div></div>`).join('')
-    : `<div class="slots-empty-state"><p>${availabilityReady ? (day ? 'No times remain on this day for your full service length. Try another highlighted date.' : 'Choose an open date on the calendar to view available start times.') : 'Loading open start times…'}</p></div>`;
+    : availabilityError
+      ? `<div class="slots-empty-state slots-error-state" role="alert"><p>Could not load open start times. Check your connection and try again.</p><button type="button" class="btn btn-dark btn-sm" data-retry-availability>Retry</button></div>`
+      : `<div class="slots-empty-state"><p>${availabilityReady ? (day ? 'No times remain on this day for your full service length. Try another highlighted date.' : 'Choose an open date on the calendar to view available start times.') : 'Loading open start times…'}</p></div>`;
   updateBookingSummaryStrip();
 }
 
@@ -1802,6 +1806,7 @@ function wireBookingInteractions() {
     renderClientCalendar();
   });
   $('#booking-time-slots').addEventListener('click', e => {
+    if (e.target.closest('[data-retry-availability]')) { refreshAvailability(); return; }
     const b = e.target.closest('[data-book-time]'); if (!b) return;
     $('#book-time').value = b.dataset.bookTime; renderClientCalendar(); updateHoursHintUI();
   });
@@ -1809,6 +1814,17 @@ function wireBookingInteractions() {
   $('#estimate-travel').addEventListener('click', estimateMobileTravel);
   $('#book-address').addEventListener('input', () => { mobileFee = 20; $('#mobile-fee-tier').value = '20'; mobileEstimate = 'Address changed. Estimate your drive or choose a travel tier.'; $('#mobile-map-status').textContent = mobileEstimate; updateBookingSummaryStrip(); });
   $('#mobile-fee-tier').addEventListener('change', e => { mobileFee = Number(e.target.value); mobileEstimate = `Client-estimated drive tier · +$${mobileFee}; Faith will verify.`; $('#mobile-map-status').textContent = mobileEstimate; updateBookingSummaryStrip(); });
+
+  const phoneInput = $('#book-phone');
+  if (phoneInput) {
+    phoneInput.addEventListener('invalid', () => {
+      const st = $('#book-request-status');
+      if (st) {
+        st.textContent = 'Enter a valid 10-digit phone number.';
+        st.className = 'proof-status err';
+      }
+    });
+  }
 
   const reqForm = $('#booking-request-form');
   if (reqForm) {
@@ -1830,18 +1846,32 @@ function wireBookingInteractions() {
         st.textContent = check.message;
         st.classList.add('err');
         updateHoursHintUI();
+        $('#step-time')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        const focusTarget = $('#booking-calendar button[data-book-day]:not(:disabled)') || st;
+        focusTarget.focus({ preventScroll: true });
         return;
       }
 
       const name = ($('#book-name')?.value || '').trim();
       const email = ($('#book-email')?.value || '').trim();
       const phone = ($('#book-phone')?.value || '').trim();
+      const phoneDigits = phone.replace(/\D/g, '');
       const notes = [($('#book-notes')?.value || '').trim(), mobileVisit ? `Mobile address: ${$('#book-address').value.trim()}. ${mobileEstimate}` : ''].filter(Boolean).join('\n');
       const emailOptIn = !!$('#book-email-consent')?.checked;
 
       if (!name || !email || !phone) {
         st.textContent = 'Enter your name, email, and phone number.';
         st.classList.add('err');
+        if (!name) $('#book-name')?.focus();
+        else if (!email) $('#book-email')?.focus();
+        else $('#book-phone')?.focus();
+        return;
+      }
+
+      if (phoneDigits.length < 10) {
+        st.textContent = 'Enter a valid 10-digit phone number.';
+        st.classList.add('err');
+        $('#book-phone')?.focus();
         return;
       }
 

@@ -576,7 +576,7 @@
           <div class="manual-proof-grid">
             <label class="m-field">
               Phone number *
-              <input id="book-phone" type="tel" autocomplete="tel" required placeholder="(480) 555-0199">
+              <input id="book-phone" type="tel" inputmode="tel" autocomplete="tel" required pattern="\s*(?:\+?1[\s.\-]*)?(?:\(?\d{3}\)?[\s.\-]*)\d{3}[\s.\-]*\d{4}\s*" title="Enter a 10-digit US phone number" placeholder="(480) 555-0199">
             </label>
             <label class="m-field">
               Notes for Faith (optional)
@@ -605,7 +605,7 @@
             <button type="submit" id="book-request-submit" class="btn btn-primary">Review appointment &amp; deposit</button>
             <a href="#services" class="btn btn-dark btn-sm">Review full menu</a>
           </div>
-          <p id="book-request-status" class="proof-status" role="status"></p>
+          <p id="book-request-status" class="proof-status" role="alert" tabindex="-1"></p>
         </section>
         </form>
       </div>
