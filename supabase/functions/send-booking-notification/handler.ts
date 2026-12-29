@@ -1,12 +1,13 @@
 // Testable handler for send-booking-notification Edge Function.
-// - Accepts `{ bookingId, type, turnstileToken }` (never trusts client recipient email/phone/opt-ins or dollar amounts)
-// - `booking_received` verifies Turnstile (when configured), enforces per-IP rate limits, and atomically claims the booking once
+// - Accepts `{ bookingId, type, turnstileToken, bookingAccessToken }` (never trusts client recipient email/phone/opt-ins or dollar amounts)
+// - `booking_received` enforces booking ownership (owner JWT, guest bookingAccessToken, or studio admin), fail-closed Turnstile for guests, per-IP rate limits, and atomic single claim
 //   Production setup: configure `TURNSTILE_SECRET_KEY` in Supabase Edge Function secrets and
 //   `EXPO_PUBLIC_TURNSTILE_SITE_KEY` in production client builds so Turnstile verification is enforced.
 // - All other types require a verified `is_studio_admin()` JWT
 // - Derives displayed pricing from SERVER_MENU + site_settings for `booking_received`, and uses saved booking amounts for studio-sent emails
 // - Restricts SMS to valid US/Canada NANP (+1) numbers unless sms_notifications_live is explicitly set to "false"
 
+import { authorizeBookingCaller, extractBearerToken, isMissingTokenColumnError, sha256Hex } from "../_shared/booking-auth.ts";
 import { deriveNotificationQuote, deriveSavedBookingQuote, normalizeNanpPhone } from "../_shared/notification-guard.ts";
 import { handleCorsPreflight, jsonResponse } from "../_shared/security-headers.ts";
 import { buildEffectiveServerMenu, SERVER_MENU } from "../_shared/server-menu.ts";
@@ -20,6 +21,9 @@ export interface SupabaseClientLike {
   rpc(fn: string, params?: Record<string, unknown>): PromiseLike<{ data: unknown; error: unknown }>;
   // deno-lint-ignore no-explicit-any
   from(table: string): any;
+  auth?: {
+    getUser(jwt: string): PromiseLike<{ data: { user: { id?: string } | null } | null; error: unknown }>;
+  };
 }
 
 export interface NotificationDeps {
@@ -86,15 +90,9 @@ export function extractClientIp(req: Request): string {
     const rightmost = hops[hops.length - 1];
     if (rightmost) return rightmost;
   }
+  const realIp = req.headers.get("x-real-ip")?.trim();
+  if (realIp) return realIp;
   return "unknown";
-}
-
-async function sha256Hex(value: string): Promise<string> {
-  const bytes = new TextEncoder().encode(value);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
 }
 
 export async function handleRequest(req: Request, deps: NotificationDeps): Promise<Response> {
@@ -103,7 +101,7 @@ export async function handleRequest(req: Request, deps: NotificationDeps): Promi
   const json = (body: unknown, status = 200) => jsonResponse(req, body, status, { getEnv });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
-  let payload: { bookingId?: string; type?: string; turnstileToken?: string };
+  let payload: { bookingId?: string; type?: string; turnstileToken?: string; bookingAccessToken?: string };
   try {
     payload = await req.json();
   } catch {
@@ -135,49 +133,107 @@ export async function handleRequest(req: Request, deps: NotificationDeps): Promi
   }
 
   const adminClient = deps.createClient(supabaseUrl, serviceKey);
+  let callerUserId: string | null = null;
+  let isStudioAdmin = type !== "booking_received";
 
-  // Unauthenticated `booking_received` requests must pass Turnstile (when configured) and IP rate limits before DB claim or provider calls.
+  // `booking_received` resolves caller identity, enforces fail-closed Turnstile for guests, and applies IP rate limits before DB claim or provider calls.
   if (type === "booking_received") {
-    const clientIp = extractClientIp(req);
-    const turnstileSecret = getEnv("TURNSTILE_SECRET_KEY");
-    if (turnstileSecret) {
-      const token = String(payload.turnstileToken ?? "").trim();
-      if (!token) return json({ error: "Turnstile verification required" }, 403);
-      try {
-        const verifyParams = new URLSearchParams({ secret: turnstileSecret, response: token });
-        if (clientIp !== "unknown") verifyParams.set("remoteip", clientIp);
-        const verifyRes = await fetchFn("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: verifyParams.toString(),
-        });
-        const verifyJson = (await verifyRes.json().catch(() => ({}))) as { success?: boolean };
-        if (!verifyRes.ok || verifyJson.success !== true) {
-          return json({ error: "Turnstile verification failed" }, 403);
+    const bearerJwt = extractBearerToken(req.headers.get("Authorization"));
+    if (bearerJwt) {
+      if (adminClient.auth?.getUser) {
+        const { data: authData, error: authErr } = await adminClient.auth.getUser(bearerJwt);
+        if (!authErr && authData?.user?.id) {
+          callerUserId = authData.user.id;
         }
-      } catch {
-        return json({ error: "Turnstile verification failed" }, 403);
       }
+      const caller = deps.createClient(supabaseUrl, supabaseAnonKey, {
+        global: { headers: { Authorization: `Bearer ${bearerJwt}` } },
+      });
+      const { data: isAdmin } = await caller.rpc("is_studio_admin");
+      if (isAdmin) isStudioAdmin = true;
     }
 
-    const ipHash = await sha256Hex(clientIp);
-    const { data: allowed, error: rateErr } = await adminClient.rpc("consume_notification_rate_limit", {
-      p_ip_hash: ipHash,
-      p_max_requests: 5,
-      p_window_minutes: 15,
-    });
-    if (rateErr || allowed !== true) {
-      return json({ error: "Too many notification requests. Please try again later." }, 429);
+    if (!isStudioAdmin) {
+      const clientIp = extractClientIp(req);
+
+      if (!callerUserId) {
+        const turnstileSecret = getEnv("TURNSTILE_SECRET_KEY").trim();
+        const allowUnverifiedTurnstile = getEnv("ALLOW_UNVERIFIED_TURNSTILE").trim().toLowerCase() === "true";
+        if (turnstileSecret) {
+          const token = String(payload.turnstileToken ?? "").trim();
+          if (!token) return json({ error: "Turnstile verification required" }, 403);
+          try {
+            const verifyParams = new URLSearchParams({ secret: turnstileSecret, response: token });
+            if (clientIp !== "unknown") verifyParams.set("remoteip", clientIp);
+            const verifyRes = await fetchFn("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+              method: "POST",
+              headers: { "Content-Type": "application/x-www-form-urlencoded" },
+              body: verifyParams.toString(),
+            });
+            const verifyJson = (await verifyRes.json().catch(() => ({}))) as { success?: boolean };
+            if (!verifyRes.ok || verifyJson.success !== true) {
+              return json({ error: "Turnstile verification failed" }, 403);
+            }
+          } catch {
+            return json({ error: "Turnstile verification failed" }, 403);
+          }
+        } else if (!allowUnverifiedTurnstile) {
+          return json({ error: "Turnstile verification is not configured" }, 503);
+        }
+      }
+
+      const ipHash = await sha256Hex(clientIp);
+      const { data: allowed, error: rateErr } = await adminClient.rpc("consume_notification_rate_limit", {
+        p_ip_hash: ipHash,
+        p_max_requests: 5,
+        p_window_minutes: 15,
+      });
+      if (rateErr || allowed !== true) {
+        return json({ error: "Too many notification requests. Please try again later." }, 429);
+      }
     }
   }
 
-  const { data: booking, error: bErr } = await adminClient
+  const baseColumns =
+    "id, user_id, client_name, client_email, client_phone, service_name, appointment_label, deposit_amount, estimated_total, status, notes, created_at, email_updates_opt_in, sms_updates_opt_in";
+  const fullColumns = `${baseColumns}, booking_access_token_hash, booking_access_token_expires_at`;
+
+  let { data: booking, error: bErr } = await adminClient
     .from("bookings")
-    .select("id, client_name, client_email, client_phone, service_name, appointment_label, deposit_amount, estimated_total, status, notes, created_at, email_updates_opt_in, sms_updates_opt_in")
+    .select(fullColumns)
     .eq("id", bookingId)
     .maybeSingle();
 
+  if (bErr && isMissingTokenColumnError(bErr)) {
+    const legacy = await adminClient
+      .from("bookings")
+      .select(baseColumns)
+      .eq("id", bookingId)
+      .maybeSingle();
+    bErr = legacy.error;
+    booking = legacy.data
+      ? { ...legacy.data, booking_access_token_hash: null, booking_access_token_expires_at: null }
+      : null;
+  }
+
   if (bErr || !booking) return json({ error: "Booking not found" }, 404);
+
+  // Enforce booking ownership before claiming `received_notification_sent_at` or invoking Resend/Twilio.
+  if (type === "booking_received" && !isStudioAdmin) {
+    const authCheck = await authorizeBookingCaller({
+      booking: {
+        user_id: booking.user_id ?? null,
+        booking_access_token_hash: booking.booking_access_token_hash ?? null,
+        booking_access_token_expires_at: booking.booking_access_token_expires_at ?? null,
+      },
+      callerUserId,
+      accessToken: typeof payload.bookingAccessToken === "string" ? payload.bookingAccessToken : null,
+      nowMs,
+    });
+    if (!authCheck.ok) {
+      return json({ error: authCheck.error }, authCheck.status);
+    }
+  }
 
   // Atomically claim `booking_received` delivery once within the 15-minute window.
   if (type === "booking_received") {

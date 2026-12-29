@@ -560,11 +560,12 @@ export default function BookScreen() {
         ...(bookingAccessToken ? { bookingAccessToken } : {}),
       });
 
-      // Best-effort initial booking-received notification (server verifies bookingId, Turnstile token & opt-ins).
+      // Best-effort initial booking-received notification (server verifies bookingId, bookingAccessToken/JWT, Turnstile token & opt-ins).
       sendBookingNotification({
         bookingId,
         type: "booking_received",
         turnstileToken,
+        ...(bookingAccessToken ? { bookingAccessToken } : {}),
       }).catch(() => undefined);
 
       if (checkout.mode === "stripe_redirect" && checkout.url && Platform.OS === "web" && typeof window !== "undefined" && window) {
