@@ -696,6 +696,10 @@
   max-width: 34ch;
 }
 
+#book .slots-empty-state .btn {
+  margin-top: 12px;
+}
+
 /* ==========================================================================
    3. Form Inputs, Summary Strip, Running Total & Step 3 Dark Obsidian Polish
    ========================================================================== */
