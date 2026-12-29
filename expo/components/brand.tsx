@@ -2,7 +2,7 @@ import { Image } from "expo-image";
 import type { SFSymbol } from "expo-symbols";
 import { SymbolIcon as SymbolView } from "@/components/symbol-icon";
 import type { ReactNode } from "react";
-import { Linking, Platform, Pressable, View } from "react-native";
+import { Linking, Platform, Pressable, useWindowDimensions, View } from "react-native";
 
 import { useTabBarClearance } from "@/components/floating-tab-bar";
 import { Text } from "@/components/ui/Text";
@@ -20,7 +20,7 @@ export { LOGO_CHOICES, type LogoChoice, LogoMark };
 /** Faith's active studio signature (respects the Logo Decision saved by studio admins). */
 export function Signature({ height = 38, onNight = false }: { height?: number; onNight?: boolean }) {
   const { activeLogo } = useStudio();
-  return <LogoMark logoId={activeLogo} height={height} onNight={onNight} />;
+  return <LogoMark logoId={activeLogo} height={height} onNight={onNight ? true : undefined} />;
 }
 
 /** Crisp inline SVG star row for reviews. */
@@ -48,13 +48,12 @@ export function useTabBottomPadding() {
 }
 
 /** A screen's own title, set in Faith's italic. */
-export function ScreenTitle({ children, detail }: { children: string; detail?: string }) {
+export function ScreenTitle({ children }: { children: string; detail?: string }) {
   return (
-    <View className="gap-inline pb-inset pt-stack">
+    <View className="pb-inset pt-stack">
       <Text accessibilityRole="header" className="font-display-italic text-[40px] leading-[48px] text-foreground">
         {children}
       </Text>
-      {detail ? <Text className="text-[15px] leading-[21px] text-muted-foreground">{detail}</Text> : null}
     </View>
   );
 }
@@ -132,9 +131,11 @@ export const contact = {
   personalInstagram: () => openLink(`https://www.instagram.com/${published.personalInstagram}/`),
 };
 
-/** Location and Hours, side by side, respecting public visibility settings. */
+/** Location and Hours, stacked on narrow phones and side by side on wider screens, respecting public visibility settings. */
 export function VisitBlock({ children }: { children?: ReactNode }) {
   const colors = useThemeColors();
+  const { width } = useWindowDimensions();
+  const stacked = width < 520;
   const { business, hoursLines, visibility } = useStudio();
   const privateArea = !visibility.showAddress;
   const map = () => openLink(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${business.street} ${business.city}`)}`);
@@ -146,14 +147,14 @@ export function VisitBlock({ children }: { children?: ReactNode }) {
   return (
     <View className="gap-inset">
       {visibility.showAddress || visibility.showPhone || visibility.showHours ? (
-        <View className="flex-row gap-inset">
+        <View className={stacked ? "gap-inset" : "flex-row gap-inset"}>
           {visibility.showAddress || visibility.showPhone ? (
-            <View className="flex-1 gap-stack">
+            <View className={stacked ? "gap-stack" : "flex-1 gap-stack"}>
               <Text className="font-body-semibold text-[13px] text-muted-foreground">Location</Text>
               {visibility.showAddress ? (
                 privateArea ? (
                   <View className="min-h-[44px] justify-center">
-                    <Text className="text-[15px] leading-[21px] text-foreground">Home Studio ? Central Phoenix</Text>
+                    <Text className="text-[15px] leading-[21px] text-foreground">Home Studio · Central Phoenix</Text>
                     <Text className="text-[12px] leading-[17px] text-muted-foreground">Exact address sent after booking</Text>
                   </View>
                 ) : (
@@ -171,7 +172,7 @@ export function VisitBlock({ children }: { children?: ReactNode }) {
             </View>
           ) : null}
           {visibility.showHours ? (
-            <View className="flex-1 gap-stack">
+            <View className={stacked ? "gap-stack" : "flex-1 gap-stack"}>
               <Text className="font-body-semibold text-[13px] text-muted-foreground">Hours</Text>
               {hoursLines.map((line) => (
                 <View key={line.days}>
