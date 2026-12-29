@@ -13,7 +13,7 @@ export function Input({ className, ref, ...props }: InputProps) {
     <TextInput
       ref={ref}
       className={cn(
-        "min-h-[44px] rounded-control border-hairline border-foreground/20 bg-input px-4 py-3 font-body text-base text-foreground placeholder:text-muted-foreground",
+        "min-h-[44px] rounded-control border border-foreground/50 bg-input px-4 py-3 font-body text-base text-foreground placeholder:text-muted-foreground",
         className,
       )}
       {...props}

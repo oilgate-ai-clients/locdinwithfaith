@@ -39,7 +39,7 @@ export const palette = {
     primaryForeground: "#000000",
     secondary: "#1D151B",
     secondaryForeground: "#FFFFFF",
-    muted: "#1D151B",
+    muted: "#120C10",
     mutedForeground: "#FFE3EE",
     destructive: "#FF6BB5",
     destructiveForeground: "#000000",
