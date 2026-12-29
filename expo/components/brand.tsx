@@ -20,7 +20,7 @@ export { LOGO_CHOICES, type LogoChoice, LogoMark };
 /** Faith's active studio signature (respects the Logo Decision saved by studio admins). */
 export function Signature({ height = 38, onNight = false }: { height?: number; onNight?: boolean }) {
   const { activeLogo } = useStudio();
-  return <LogoMark logoId={activeLogo} height={height} onNight={onNight} />;
+  return <LogoMark logoId={activeLogo} height={height} onNight={onNight ? true : undefined} />;
 }
 
 /** Crisp inline SVG star row for reviews. */

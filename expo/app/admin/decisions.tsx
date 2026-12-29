@@ -105,7 +105,7 @@ export default function DecisionsScreen() {
           </View>
           <View className="items-end gap-[4px]">
             <View className="rounded-full px-[12px] py-[5px]" style={{ backgroundColor: pending === 0 ? "#1F6E43" : colors.primary }}>
-              <Text className="font-body-bold text-[12px]" style={{ color: "#FFFFFF" }}>{pending === 0 ? "Ready for Go-Live" : `${pending} left`}</Text>
+              <Text className="font-body-bold text-[12px]" style={{ color: pending === 0 ? "#FFFFFF" : colors.primaryForeground }}>{pending === 0 ? "Ready for Go-Live" : `${pending} left`}</Text>
             </View>
             <Text className="font-body-medium text-[12px] text-muted-foreground">{decided} of {total} done ({progressPct}%)</Text>
           </View>
@@ -163,7 +163,7 @@ export default function DecisionsScreen() {
                 style={[NO_OUTLINE, { width: Platform.OS === "web" ? ("calc(50% - 4px)" as unknown as number) : "48%", minWidth: 140, flexGrow: 1, borderWidth: selected ? 2 : 1, borderColor: selected ? colors.primary : `${colors.foreground}1A`, backgroundColor: selected ? `${colors.primary}0D` : colors.background }]}
                 className="items-center justify-center gap-[6px] rounded-card p-item active:opacity-80"
               >
-                <LogoMark logoId={logo.id} height={36} onNight={false} />
+                <LogoMark logoId={logo.id} height={36} />
                 <Text numberOfLines={1} className={cn("text-center text-[12px]", selected ? "font-body-bold text-primary" : "font-body-medium text-foreground")}>{logo.name}</Text>
               </Pressable>
             );
