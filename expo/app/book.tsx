@@ -14,6 +14,7 @@ import {
   ScrollView,
   type ScrollViewInstance,
   type TextInputInstance,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -139,9 +140,14 @@ function Problem({ children }: { children?: string }) {
 
 function SummaryRow({ label, value, strong = false }: { label: string; value: string; strong?: boolean }) {
   return (
-    <View className="min-h-[36px] flex-row items-center justify-between gap-item">
-      <Text className={cn("flex-1 text-[15px] text-card-foreground", strong && "font-body-semibold text-base")}>{label}</Text>
-      <Text className={cn("text-[15px] text-card-foreground", strong ? "font-body-bold text-base" : "font-body-medium")}>{value}</Text>
+    <View className="min-h-[36px] min-w-0 flex-row items-center justify-between gap-item py-inline">
+      <Text className={cn("min-w-0 shrink text-[15px] text-card-foreground", strong && "font-body-semibold text-base")}>{label}</Text>
+      <Text
+        className={cn("min-w-0 flex-1 shrink text-right text-[15px] leading-[21px] text-card-foreground", strong ? "font-body-bold text-base" : "font-body-medium")}
+        style={Platform.OS === "web" ? ({ overflowWrap: "anywhere", wordBreak: "break-word" } as never) : undefined}
+      >
+        {value}
+      </Text>
     </View>
   );
 }
@@ -149,6 +155,8 @@ function SummaryRow({ label, value, strong = false }: { label: string; value: st
 export default function BookScreen() {
   const params = useLocalSearchParams<{ service?: string; location?: string; checkout?: string; from?: string }>();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const compactSteps = width < 520;
   const colors = useThemeColors();
   const studio = useStudio();
   const auth = useAuth();
@@ -574,13 +582,13 @@ export default function BookScreen() {
                   aria-selected={current}
                   accessibilityLabel={`Step ${i + 1} of 4, ${label}`}
                   onPress={() => goTo(i)}
-                  className="min-h-[52px] flex-1 items-center justify-center gap-inline active:opacity-60"
+                  className="min-h-[56px] flex-1 items-center justify-center gap-inline active:opacity-60"
                 >
-                  <View className="flex-row items-center gap-inline">
+                  <View className={compactSteps ? "items-center gap-[2px]" : "flex-row items-center gap-inline"}>
                     <View className={cn("h-[20px] w-[20px] items-center justify-center rounded-full border-hairline", current ? "border-primary bg-primary" : "border-foreground/40")}>
                       <Text className={cn("font-body-bold text-[11px] leading-[14px]", current ? "text-primary-foreground" : "text-muted-foreground")}>{i + 1}</Text>
                     </View>
-                    <Text numberOfLines={1} className={cn("text-[12px] leading-[16px]", current ? "font-body-semibold text-primary" : "font-body-medium text-muted-foreground")}>{label}</Text>
+                    <Text numberOfLines={1} className={cn("text-center text-[12px] leading-[16px]", current ? "font-body-semibold text-primary" : "font-body-medium text-muted-foreground")}>{label}</Text>
                   </View>
                   <View className={cn("h-[2px] w-full rounded-full", current ? "bg-primary" : "bg-transparent")} />
                 </Pressable>
@@ -807,15 +815,20 @@ export default function BookScreen() {
         <View style={readable} onLayout={onSection(3)} className="gap-item px-margin pt-group">
           <StepHeading number={4} title="Your Info & Checkout" />
           {!auth.session ? (
-            <View className="flex-row items-center justify-between gap-item rounded-card border-hairline border-primary/25 bg-card px-inset py-item">
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Create a free account, Sign up"
+              onPress={() => router.push({ pathname: "/sign-in", params: { mode: "up" } })}
+              className="min-h-[56px] flex-row items-center justify-between gap-item rounded-card border-hairline border-primary/25 bg-card px-inset py-item active:opacity-70"
+            >
               <View className="flex-1 gap-inline">
                 <Text className="font-body-semibold text-[14px] text-card-foreground">Create a free account</Text>
                 <Text className="text-[12px] leading-[17px] text-muted-foreground">Save your contact info, upload loc photos, and rebook in one tap.</Text>
               </View>
-              <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: "/sign-in", params: { mode: "up" } })} className="min-h-[38px] items-center justify-center rounded-full bg-primary/15 px-item active:opacity-70">
+              <View className="min-h-[44px] items-center justify-center rounded-full bg-primary/15 px-item">
                 <Text className="font-body-semibold text-[13px] text-primary">Sign up</Text>
-              </Pressable>
-            </View>
+              </View>
+            </Pressable>
           ) : null}
 
           {reviewing && q ? (
