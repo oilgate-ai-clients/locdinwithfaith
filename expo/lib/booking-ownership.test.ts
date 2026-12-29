@@ -391,6 +391,68 @@ $$;`;
   expect(rollbackSql).toContain("drop column if exists booking_access_token_expires_at");
 });
 
+test("create-booking-upload-url Edge Function pins @supabase/supabase-js directly, verifies caller, and signs uploads", () => {
+  const edgeFnPath = resolve(REPO_ROOT, "supabase/functions/create-booking-upload-url/index.ts");
+  expect(existsSync(edgeFnPath)).toBe(true);
+  const source = readFileSync(edgeFnPath, "utf8");
+
+  expect(source).toContain('from "npm:@supabase/supabase-js@2.120.1"');
+  expect(source).not.toContain('from "@supabase/supabase-js"');
+  expect(source).not.toContain("esm.sh");
+  expect(source).toContain("isMissingTokenColumnError(loadErr)");
+  expect(source).toContain("handleCreateBookingUploadUrl(");
+  expect(source).toContain(".createSignedUploadUrl(path)");
+});
+
+test("assets/studio.js routes booking uploads through create-booking-upload-url and uploadToSignedUrl", () => {
+  const studioJs = readFileSync(resolve(REPO_ROOT, "assets/studio.js"), "utf8");
+
+  expect(studioJs).toContain("client.functions.invoke('create-booking-upload-url', { body })");
+  expect(studioJs).toContain(".uploadToSignedUrl(signedPath, signedToken, file,");
+  expect(studioJs).not.toContain("client.storage.from('hair-photos').upload(");
+});
+
+test("restrict_guest_storage_uploads migration removes anon direct storage uploads and matching rollback restores prior policies", () => {
+  const migrationPath = resolve(REPO_ROOT, "supabase/migrations/20261229170000_restrict_guest_storage_uploads.sql");
+  const rollbackPath = resolve(REPO_ROOT, "supabase/rollbacks/20261229170001_undo_restrict_guest_storage_uploads.sql");
+  const priorMigrationPath = resolve(REPO_ROOT, "supabase/migrations/20261229164500_enforce_fail_closed_guest_tokens.sql");
+  const sqlTestPath = resolve(REPO_ROOT, "supabase/tests/booking_ownership_test.sql");
+
+  expect(existsSync(migrationPath)).toBe(true);
+  expect(existsSync(rollbackPath)).toBe(true);
+
+  const migrationSql = readFileSync(migrationPath, "utf8");
+  const rollbackSql = readFileSync(rollbackPath, "utf8");
+  const priorMigrationSql = readFileSync(priorMigrationPath, "utf8");
+  const sqlTest = readFileSync(sqlTestPath, "utf8");
+
+  // Forward migration rejects anon in can_upload_to_booking and removes anon from both storage INSERT policies.
+  expect(migrationSql).toContain("if v_uid is null then\n    return false;\n  end if;");
+  expect(migrationSql).toContain("revoke all on function public.can_upload_to_booking(text, text[]) from public, anon;");
+  expect(migrationSql).toContain("grant execute on function public.can_upload_to_booking(text, text[]) to authenticated;");
+  expect(migrationSql).toContain('create policy "clients insert deposit-proofs" on storage.objects\n  for insert to authenticated');
+  expect(migrationSql).toContain('create policy "clients insert hair-photos" on storage.objects\n  for insert to authenticated');
+  expect(migrationSql).not.toContain("for insert to anon");
+
+  // Rollback restores exact prior can_upload_to_booking body (from 20261229164500) and both anon+authenticated storage INSERT policies.
+  const priorStart = priorMigrationSql.indexOf("create or replace function public.can_upload_to_booking(");
+  const priorFnEnd = priorMigrationSql.indexOf("grant execute on function public.can_upload_to_booking(text, text[]) to anon, authenticated;");
+  expect(priorStart).toBeGreaterThan(-1);
+  expect(priorFnEnd).toBeGreaterThan(priorStart);
+  const priorFnBlock = priorMigrationSql.slice(
+    priorStart,
+    priorFnEnd + "grant execute on function public.can_upload_to_booking(text, text[]) to anon, authenticated;".length,
+  );
+  expect(rollbackSql).toContain(priorFnBlock);
+  expect(rollbackSql).toContain('create policy "clients insert deposit-proofs" on storage.objects\n  for insert to anon, authenticated');
+  expect(rollbackSql).toContain('create policy "clients insert hair-photos" on storage.objects\n  for insert to anon, authenticated');
+
+  // SQL verification test asserts anon calls to can_upload_to_booking return false (not true).
+  expect(sqlTest).toContain("if public.can_upload_to_booking(v_booking_guest::text || '/probe.png', array['pending_deposit']) then");
+  expect(sqlTest).toContain("if public.can_upload_to_booking(v_booking_guest::text || '/hair-1.jpg', array['pending_deposit', 'confirmed']) then");
+  expect(sqlTest).not.toContain("if not public.can_upload_to_booking(v_booking_guest::text");
+});
+
 test("Fail-closed guest token migration uses 14-digit timestamp, allows admin-only null inserts, and rejects null hashes in SQL helpers", () => {
   const migrationPath = resolve(REPO_ROOT, "supabase/migrations/20261229164500_enforce_fail_closed_guest_tokens.sql");
   const rollbackInMigrations = resolve(REPO_ROOT, "supabase/migrations/20261229164501_undo_enforce_fail_closed_guest_tokens.sql");

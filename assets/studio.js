@@ -1818,14 +1818,39 @@ function hairStatus(row) {
   return paths.length ? 'received' : 'needed';
 }
 
-async function uploadHairPhoto(bookingId, file, accessToken = null) {
+async function uploadBookingFile(bucket, bookingId, file, accessToken = null) {
   if (!isImageFile(file)) throw Error('Images only (JPG, PNG, WEBP, or HEIC).');
   if (file.size > MAX_CLIENT_PHOTO_BYTES) throw Error('Each photo must be under 10 MB.');
   const client = await ensureSupabaseClient();
   if (!client) throw Error('Photo uploads are temporarily unavailable.');
-  const path = `${bookingId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeFileExt(file.name)}`;
-  const up = await client.storage.from('hair-photos').upload(path, file, { contentType: file.type || 'image/jpeg', upsert: false });
+  const filename = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeFileExt(file.name)}`;
+  const body = { bookingId, bucket, filename };
+  if (accessToken) body.bookingAccessToken = accessToken;
+  const signed = await client.functions.invoke('create-booking-upload-url', { body });
+  if (signed.error) {
+    let detail = signed.data?.error || '';
+    if (!detail && signed.error.context && typeof signed.error.context.json === 'function') {
+      try {
+        const errBody = await signed.error.context.json();
+        if (errBody && typeof errBody.error === 'string') detail = errBody.error;
+      } catch { /* ignore */ }
+    }
+    throw Error(detail || signed.error.message || 'Upload could not be authorized.');
+  }
+  const signedPath = signed.data?.path;
+  const signedToken = signed.data?.token;
+  if (!signedPath || !signedToken) {
+    throw Error('Upload could not be authorized.');
+  }
+  const up = await client.storage
+    .from(bucket)
+    .uploadToSignedUrl(signedPath, signedToken, file, { contentType: file.type || 'image/jpeg' });
   if (up.error) throw Error(up.error.message || 'Upload could not complete.');
+  return { client, path: signedPath };
+}
+
+async function uploadHairPhoto(bookingId, file, accessToken = null) {
+  const { client, path } = await uploadBookingFile('hair-photos', bookingId, file, accessToken);
   const rpcArgs = accessToken
     ? { p_booking_id: bookingId, p_path: path, p_access_token: accessToken }
     : { p_booking_id: bookingId, p_path: path };
