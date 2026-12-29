@@ -97,13 +97,24 @@ export function serviceIsVariable(service: Service, choice?: Choice): boolean {
   return priceTextIsVariable(service.price);
 }
 
+function roundCents(amount: number): number {
+  if (!Number.isFinite(amount)) return amount;
+  const cents = Math.round(amount * 100);
+  return cents === 0 ? 0 : cents / 100;
+}
+
 function baseLine(service: Service, choice: Choice | undefined): QuoteLine {
   const label = choice ? `${service.name} · ${choice.name}` : service.name;
   if (choice?.perUnit) {
     const { rate, minCount, maxCount } = choice.perUnit;
-    return { label, amount: service.basePrice + rate * minCount, max: service.basePrice + rate * maxCount, estimate: true };
+    return {
+      label,
+      amount: roundCents(service.basePrice + rate * minCount),
+      max: roundCents(service.basePrice + rate * maxCount),
+      estimate: true,
+    };
   }
-  const amount = service.basePrice + (choice?.price ?? 0);
+  const amount = roundCents(service.basePrice + (choice?.price ?? 0));
   const variable = serviceIsVariable(service, choice);
   return { label, amount, max: variable ? undefined : amount, estimate: variable };
 }
@@ -114,28 +125,29 @@ export function quote(input: QuoteInput): Quote | undefined {
   const choice = service.choices?.find((c) => c.key === input.choiceKey);
   const addOns = service.addOns.filter((a) => input.addOnKeys?.includes(a.key));
   const lines: QuoteLine[] = [baseLine(service, choice)];
-  for (const addOn of addOns) lines.push({ label: addOn.name, amount: addOn.price, max: addOn.price, estimate: false });
+  for (const addOn of addOns) lines.push({ label: addOn.name, amount: roundCents(addOn.price), max: roundCents(addOn.price), estimate: false });
   const mobile = input.location === "mobile";
   // The travel fee is added once, whatever the service. The tier comes only from a computed drive estimate for the
   // chosen date (never from an unverified manual pick); without one the line shows both tiers until Faith confirms.
   if (mobile) {
     const fees = input.fees ?? { travelUnder: 20, travelOver: 35 };
     if (input.travelTier) {
-      const fee = travelFee(input.travelTier, fees);
+      const fee = roundCents(travelFee(input.travelTier, fees));
       lines.push({ label: "Mobile visit travel (estimate)", amount: fee, max: fee, estimate: true });
     } else {
-      const lo = Math.min(fees.travelUnder, fees.travelOver);
-      const hi = Math.max(fees.travelUnder, fees.travelOver);
+      const lo = roundCents(Math.min(fees.travelUnder, fees.travelOver));
+      const hi = roundCents(Math.max(fees.travelUnder, fees.travelOver));
       lines.push({ label: "Mobile visit travel (Faith confirms)", amount: lo, max: hi, estimate: true });
     }
   }
-  const total = lines.reduce((sum, line) => sum + line.amount, 0);
-  const totalMax = lines.every((l) => l.max !== undefined) ? lines.reduce((sum, l) => sum + (l.max as number), 0) : undefined;
+  const total = roundCents(lines.reduce((sum, line) => sum + line.amount, 0));
+  const totalMax = lines.every((l) => l.max !== undefined) ? roundCents(lines.reduce((sum, l) => sum + (l.max as number), 0)) : undefined;
   const minutes = service.baseMinutes + (choice?.minutes ?? 0) + addOns.reduce((sum, a) => sum + a.minutes, 0);
   const needsChoice = Boolean(service.choices) && !choice;
   const travelPending = mobile && !input.travelTier;
   const exact = !needsChoice && !travelPending && !mobile && lines.every((l) => !l.estimate) && totalMax === total;
-  const serviceMin = lines[0].amount + addOns.reduce((sum, a) => sum + a.price, 0);
+  const serviceMin = roundCents(lines[0].amount + addOns.reduce((sum, a) => sum + a.price, 0));
+  const deposit = roundCents(service.deposit);
   return {
     service,
     choice,
@@ -147,10 +159,10 @@ export function quote(input: QuoteInput): Quote | undefined {
     from: !exact,
     exact,
     minutes,
-    deposit: service.deposit,
-    balance: exact ? Math.max(0, total - service.deposit) : undefined,
+    deposit,
+    balance: exact ? roundCents(Math.max(0, total - deposit)) : undefined,
     serviceMin,
-    depositCoversEstimate: service.deposit >= serviceMin,
+    depositCoversEstimate: deposit >= serviceMin,
     needsChoice,
   };
 }
@@ -176,8 +188,44 @@ export function checkoutRoutes(q: Pick<Quote, "needsChoice" | "exact" | "total" 
   };
 }
 
+/** Explains why online deposit checkout is unavailable, distinguishing legacy under-$1 deposits from price coverage. */
+export function depositNoticeFor(
+  q: Pick<Quote, "needsChoice" | "deposit" | "serviceMin"> | undefined,
+  routes: CheckoutRoutes,
+): string | undefined {
+  if (!q || q.needsChoice || routes.deposit) return undefined;
+  if (!Number.isFinite(q.deposit) || q.deposit < 1) {
+    return routes.full
+      ? "A deposit can't be paid online for this choice because the deposit is under $1. You can still pay in full."
+      : "Online booking isn't open for this choice yet because the deposit is under $1, so Faith confirms your price and deposit with you first.";
+  }
+  if (q.deposit > 5000) {
+    return routes.full
+      ? `A deposit can't be paid online for this choice because the ${money(q.deposit)} deposit is over $5,000. You can still pay in full.`
+      : `Online booking isn't open for this choice yet because the ${money(q.deposit)} deposit is over $5,000, so Faith confirms your price and deposit with you first.`;
+  }
+  return routes.full
+    ? `A deposit can't be paid online for this choice: the ${money(q.deposit)} deposit isn't less than the ${money(q.serviceMin)} price.`
+    : `Online booking isn't open for this choice yet. The ${money(q.deposit)} deposit isn't less than the lowest price (${money(q.serviceMin)}), so Faith confirms your price and deposit with you first.`;
+}
+
 export function money(amount: number): string {
-  return `$${amount}`;
+  if (!Number.isFinite(amount)) return `$${amount}`;
+  const cents = Math.round(amount * 100);
+  const sign = cents < 0 ? "-" : "";
+  const absCents = Math.abs(cents);
+  const dollars = absCents / 100;
+  return absCents % 100 === 0 ? `${sign}$${dollars}` : `${sign}$${dollars.toFixed(2)}`;
+}
+
+/** Formats USD with thousands separators, keeping whole dollars clean and showing two digits when cents are non-zero. */
+export function formatUsd(amount: number): string {
+  if (!Number.isFinite(amount)) return "$0";
+  const cents = Math.round(amount * 100);
+  const sign = cents < 0 ? "-" : "";
+  const absCents = Math.abs(cents);
+  const dollars = absCents / 100;
+  return `${sign}$${dollars.toLocaleString("en-US", absCents % 100 === 0 ? undefined : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 /** "$70", "$10–$50", or "From $250": how a line or a total reads, never implying a range is exact. */

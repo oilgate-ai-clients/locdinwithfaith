@@ -31,7 +31,7 @@ import { bookingNote, serviceLine } from "@/lib/bookings";
 import { findService } from "@/lib/catalog";
 import { tick } from "@/lib/haptics";
 import { readable } from "@/lib/layout";
-import { addOnDetail, bundleSuggestion, checkoutRoutes, durationLabel, lineLabel, money, quote, rangeLabel, toggleAddOn, totalLabel, travelFee, type Location } from "@/lib/pricing";
+import { addOnDetail, bundleSuggestion, checkoutRoutes, depositNoticeFor, durationLabel, lineLabel, money, quote, rangeLabel, toggleAddOn, totalLabel, travelFee, type Location } from "@/lib/pricing";
 import { type DriveEstimate, estimateKey, replyStillCurrent, safeTravelError, tierFromEstimate, travelPlan } from "@/lib/travel";
 import { locationForDate, useStudio } from "@/lib/studio-context";
 import { symbolProps } from "@/lib/symbols";
@@ -349,12 +349,7 @@ export default function BookScreen() {
   // The chosen payment is one the server would refuse (e.g. a $50 deposit on a $10–$50 estimate): nothing is offered
   // as payable and nothing is sent. Faith confirms the price and deposit with the customer instead.
   const checkoutBlocked = Boolean(q && !q.needsChoice) && !(payFull || routes.deposit);
-  const depositNotice =
-    q && !q.needsChoice && !routes.deposit
-      ? routes.full
-        ? `A deposit can't be paid online for this choice: the ${money(q.deposit)} deposit isn't less than the ${money(q.serviceMin)} price.`
-        : `Online booking isn't open for this choice yet. The ${money(q.deposit)} deposit isn't less than the lowest price (${money(q.serviceMin)}), so Faith confirms your price and deposit with you first.`
-      : undefined;
+  const depositNotice = depositNoticeFor(q, routes);
   useEffect(() => {
     if (paymentChoice === "full" && q && !q.exact) setPaymentChoice("deposit");
   }, [paymentChoice, q]);
@@ -611,6 +606,7 @@ export default function BookScreen() {
                 <Text className="font-body-medium text-[13px] text-muted-foreground">Mobile street address</Text>
                 <Input
                   value={address}
+                  aria-invalid={Boolean(show(problems.address))}
                   onChangeText={(t) => {
                     setAddress(t);
                     estimateSeq.current += 1;
@@ -933,13 +929,25 @@ export default function BookScreen() {
           ) : (
             <View onLayout={(e) => setFormHeight(e.nativeEvent.layout.height)} className="gap-item">
               <View className="gap-stack">
-                <Input ref={nameRef} nativeID="book-name" aria-invalid={Boolean(show(problems.name))} value={name} onChangeText={setName} placeholder="Your full name" autoComplete="name" textContentType="name" accessibilityLabel="Your full name, required" />
+                <View className="gap-inline">
+                  <Text className="font-body-medium text-[13px] text-muted-foreground">Full name</Text>
+                  <Input ref={nameRef} nativeID="book-name" aria-invalid={Boolean(show(problems.name))} value={name} onChangeText={setName} placeholder="Your full name" autoComplete="name" textContentType="name" accessibilityLabel="Your full name, required" />
+                </View>
                 <Problem>{show(problems.name)}</Problem>
-                <Input ref={emailRef} nativeID="book-email" aria-invalid={Boolean(show(problems.email))} value={email} onChangeText={setEmail} placeholder="Email address" keyboardType="email-address" autoCapitalize="none" autoComplete="email" textContentType="emailAddress" accessibilityLabel="Email address, required" />
+                <View className="gap-inline">
+                  <Text className="font-body-medium text-[13px] text-muted-foreground">Email address</Text>
+                  <Input ref={emailRef} nativeID="book-email" aria-invalid={Boolean(show(problems.email))} value={email} onChangeText={setEmail} placeholder="Email address" keyboardType="email-address" autoCapitalize="none" autoComplete="email" textContentType="emailAddress" accessibilityLabel="Email address, required" />
+                </View>
                 <Problem>{show(problems.email)}</Problem>
-                <Input ref={phoneRef} nativeID="book-phone" aria-invalid={Boolean(show(problems.phone))} value={phone} onChangeText={setPhone} placeholder="Phone number" keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" accessibilityLabel="Phone number, required" />
+                <View className="gap-inline">
+                  <Text className="font-body-medium text-[13px] text-muted-foreground">Phone number</Text>
+                  <Input ref={phoneRef} nativeID="book-phone" aria-invalid={Boolean(show(problems.phone))} value={phone} onChangeText={setPhone} placeholder="Phone number" keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" accessibilityLabel="Phone number, required" />
+                </View>
                 <Problem>{show(problems.phone)}</Problem>
-                <Input value={notes} onChangeText={setNotes} placeholder="Notes for Faith (optional)" multiline className="min-h-[88px]" textAlignVertical="top" accessibilityLabel="Notes for Faith, optional" />
+                <View className="gap-inline">
+                  <Text className="font-body-medium text-[13px] text-muted-foreground">Notes for Faith (optional)</Text>
+                  <Input value={notes} onChangeText={setNotes} placeholder="Notes for Faith (optional)" multiline className="min-h-[88px]" textAlignVertical="top" accessibilityLabel="Notes for Faith, optional" />
+                </View>
               </View>
 
               {q && !q.needsChoice ? (
