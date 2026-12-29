@@ -272,8 +272,37 @@ registerTest("signed-in booking allows owner and studio admin, rejects unauthent
   assertEquals(admin.signedCalls.length, 1);
 });
 
-registerTest("legacy tokenless guest booking and missing token columns fall back cleanly for deploy ordering", async () => {
-  const legacyBooking: StubBooking = {
+registerTest("tokenless guest booking fails closed for anon while studio admin retains access", async () => {
+  const tokenlessBooking: StubBooking = {
+    id: BOOKING_ID,
+    user_id: null,
+    status: "pending_deposit",
+    booking_access_token_hash: null,
+    booking_access_token_expires_at: null,
+  };
+  const usersByJwt = {
+    "jwt-admin": { id: ADMIN_USER, email: "admin@example.com" },
+  };
+
+  const anon = makeDeps({ booking: tokenlessBooking, usersByJwt, adminEmails: ["admin@example.com"] });
+  const anonRes = await handleRequest(
+    postReq({ bookingId: BOOKING_ID, bucket: "hair-photos", fileExt: "webp", bookingAccessToken: RAW_TOKEN }),
+    anon.deps,
+  );
+  assertEquals(anonRes.status, 403);
+  assertEquals(anon.signedCalls.length, 0);
+
+  const admin = makeDeps({ booking: tokenlessBooking, usersByJwt, adminEmails: ["admin@example.com"] });
+  const adminRes = await handleRequest(
+    postReq({ bookingId: BOOKING_ID, bucket: "hair-photos", fileExt: "webp" }, "Bearer jwt-admin"),
+    admin.deps,
+  );
+  assertEquals(adminRes.status, 200);
+  assertEquals(admin.signedCalls.length, 1);
+});
+
+registerTest("missing token columns fail closed with 500 and do not issue a signed upload URL", async () => {
+  const guestBooking: StubBooking = {
     id: BOOKING_ID,
     user_id: null,
     status: "pending_deposit",
@@ -281,13 +310,13 @@ registerTest("legacy tokenless guest booking and missing token columns fall back
     booking_access_token_expires_at: null,
   };
 
-  const { deps, signedCalls } = makeDeps({ booking: legacyBooking, missingTokenColumns: true });
+  const { deps, signedCalls } = makeDeps({ booking: guestBooking, missingTokenColumns: true });
   const res = await handleRequest(
     postReq({ bookingId: BOOKING_ID, bucket: "hair-photos", fileExt: "webp" }),
     deps,
   );
-  assertEquals(res.status, 200);
-  assertEquals(signedCalls.length, 1);
+  assertEquals(res.status, 500);
+  assertEquals(signedCalls.length, 0);
 });
 
 registerTest("rejects invalid bookingId, unsupported bucket, or disallowed file extension", async () => {

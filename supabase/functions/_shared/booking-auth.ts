@@ -57,10 +57,9 @@ export async function authorizeBookingCaller(input: {
     return { ok: true };
   }
 
-  // Legacy/tokenless guest bookings (created before site rollout or before DB migration)
-  // remain compatible so both site-first and DB-first deploy orders work cleanly.
-  if (!booking.booking_access_token_hash) {
-    return { ok: true };
+  const storedHash = (booking.booking_access_token_hash ?? "").trim();
+  if (!storedHash) {
+    return { ok: false, status: 403, error: "Valid booking access token required" };
   }
 
   const token = (accessToken ?? "").trim();
@@ -72,7 +71,7 @@ export async function authorizeBookingCaller(input: {
     return { ok: false, status: 403, error: "Booking access token expired" };
   }
   const providedHash = await sha256Hex(token.toLowerCase());
-  if (!constantTimeEqual(providedHash, booking.booking_access_token_hash.toLowerCase())) {
+  if (!constantTimeEqual(providedHash, storedHash.toLowerCase())) {
     return { ok: false, status: 403, error: "Invalid booking access token" };
   }
   return { ok: true };

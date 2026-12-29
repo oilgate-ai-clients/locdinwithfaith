@@ -4,7 +4,6 @@
 import {
   authorizeBookingCaller,
   extractBearerToken,
-  isMissingTokenColumnError,
   type BookingAuthRecord,
 } from "../_shared/booking-auth.ts";
 
@@ -113,28 +112,19 @@ export async function handleRequest(req: Request, deps: HandlerDeps): Promise<Re
   }
 
   const adminClient = deps.createAdminClient(supabaseUrl, serviceKey);
-  const baseColumns = "id, user_id, status";
-  const fullColumns = `${baseColumns}, booking_access_token_hash, booking_access_token_expires_at`;
+  const fullColumns = "id, user_id, status, booking_access_token_hash, booking_access_token_expires_at";
 
-  let { data: bookingRaw, error: loadErr } = await adminClient
+  const { data: bookingRaw, error: loadErr } = await adminClient
     .from("bookings")
     .select(fullColumns)
     .eq("id", bookingId)
     .maybeSingle();
 
-  if (loadErr && isMissingTokenColumnError(loadErr)) {
-    const legacy = await adminClient
-      .from("bookings")
-      .select(baseColumns)
-      .eq("id", bookingId)
-      .maybeSingle();
-    loadErr = legacy.error;
-    bookingRaw = legacy.data
-      ? { ...legacy.data, booking_access_token_hash: null, booking_access_token_expires_at: null }
-      : null;
+  if (loadErr) {
+    return json({ error: "Unable to load booking" }, 500);
   }
 
-  if (loadErr || !bookingRaw) {
+  if (!bookingRaw) {
     return json({ error: "Booking not found" }, 404);
   }
 

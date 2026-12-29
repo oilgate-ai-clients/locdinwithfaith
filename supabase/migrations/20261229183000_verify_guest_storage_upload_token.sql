@@ -10,8 +10,8 @@ create extension if not exists pgcrypto with schema extensions;
 -- Replace public.can_upload_to_booking() so tokenized guest bookings require
 -- cryptographic verification of the 64-hex x-booking-access-token request header
 -- against booking_access_token_hash in addition to booking_access_token_expires_at > now().
--- Signed-in owner (auth.uid() = user_id), studio admin (public.is_studio_admin()),
--- and legacy tokenless guest bookings (booking_access_token_hash is null) remain unchanged.
+-- Signed-in owner (auth.uid() = user_id) and studio admin (public.is_studio_admin())
+-- remain unchanged, and tokenless guest bookings fail closed as in 20261229164500.
 create or replace function public.can_upload_to_booking(
   p_object_name text,
   p_allowed_statuses text[] default array['pending_deposit']
@@ -56,8 +56,8 @@ begin
     return v_uid is not null and v_uid = v_booking.user_id;
   end if;
 
-  if v_booking.booking_access_token_hash is null then
-    return true;
+  if v_booking.booking_access_token_hash is null or trim(v_booking.booking_access_token_hash) = '' then
+    return false;
   end if;
 
   v_headers_raw := current_setting('request.headers', true);

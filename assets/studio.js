@@ -7,7 +7,7 @@
 
 import { mountStudioDashboard } from './studio-dashboard.js?v=r23-20261216';
 import { inMenuOrder, orderControls, wireServiceOrder } from './service-order.js?v=r26-20261217';
-import { phoenixDate, phoenixISO, openSlots, groupSlotsByPeriod, formatSelectedDay, calendarMarkup, shiftMonth, durationMinutes } from './booking-calendar.js?v=r23-20261216';
+import { phoenixDate, phoenixISO, addPhoenixDays, openSlots, groupSlotsByPeriod, formatSelectedDay, calendarMarkup, shiftMonth, durationMinutes } from './booking-calendar.js?v=r23-20261216';
 import { mountFaithUniversalPayments } from '../payments/universal-payments.js?v=r24-20261216';
 import { isValidStripePublishableKey, isValidStripePaymentLink, isValidHttpsEndpoint } from '../payments/payments-core.js?v=r24-20261216';
 import {
@@ -75,9 +75,8 @@ const SERVICES = {
     key: 'mobile',
     name: 'Mobile Visit',
     price: '+$20 / +$35',
-    meta: 'Faith comes to you · +$20 under 30 min / +$35 over 30 min',
+    meta: 'Faith comes to you · +$20 under 30 min / +$35 for 30 min or more',
     defaultDeposit: 20,
-    depositKey: 'deposit_mobile',
     slugKey: 'cal_slug_mobile'
   }
 };
@@ -89,7 +88,7 @@ const SERVICE_EDIT_DEFAULTS = {
   reattach: { duration: 'Up to 4 hr', desc: '1–5 locs $10/loc · 6–10 $8/loc · 11–20 $100+ · 21+ $150+' },
   fullhead: { duration: 'Up to 4 hr', desc: 'Wash included · consultation photos required.' },
   treatment: { duration: '15–45 min', desc: 'Hot oil $30 · Facial/scalp massage $55 · Deep conditioning $70' },
-  mobile: { duration: 'Varies', desc: 'Faith comes to you · +$20 under 30 min / +$35 over 30 min' }
+  mobile: { duration: 'Varies', desc: 'Faith comes to you · +$20 under 30 min / +$35 for 30 min or more' }
 };
 const BASE_SERVICE_KEYS = Object.keys(SERVICES);
 const SERVICES_ORIGINAL = JSON.parse(JSON.stringify(SERVICES));
@@ -300,15 +299,31 @@ function getBookingSettings() {
   try {
     const parsed = settings.booking_settings_json ? JSON.parse(settings.booking_settings_json) : null;
     if (parsed && typeof parsed === 'object') {
+      const rawNotice = Number(parsed.noticeHours);
+      const rawWindow = Number(parsed.windowDays);
       return {
         enabled: parsed.enabled !== false,
-        noticeHours: Math.max(1, Number(parsed.noticeHours) || 4),
-        windowDays: Math.max(7, Number(parsed.windowDays) || 60),
+        noticeHours: Number.isFinite(rawNotice) && rawNotice > 0 ? Math.max(1, Math.min(72, Math.floor(rawNotice))) : 4,
+        windowDays: Number.isFinite(rawWindow) && rawWindow > 0 ? Math.max(7, Math.min(180, Math.floor(rawWindow))) : 60,
         policyNote: String(parsed.policyNote || '').trim()
       };
     }
   } catch { /* defaults */ }
   return { enabled: true, noticeHours: 4, windowDays: 60, policyNote: '' };
+}
+
+function getBookingRules(now = Date.now()) {
+  const { noticeHours, windowDays } = getBookingSettings();
+  const today = phoenixDate(now);
+  const maxDate = addPhoenixDays(today, windowDays);
+  return {
+    noticeHours,
+    windowDays,
+    today,
+    minMonth: today.slice(0, 7),
+    maxDate,
+    maxMonth: maxDate.slice(0, 7)
+  };
 }
 
 function getNotificationSettings() {
@@ -1119,9 +1134,9 @@ function renderBookingServiceOptions() {
   if (selectedService === 'retwist') {
     html += `
       <div class="fp-addons-grid">
-        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Wash (+$15, +15 min)" data-price="15"> <span><b>Wash</b> · +$15 (+15 min)</span></label>
-        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Detox (+$20, +30 min)" data-price="20"> <span><b>Detox</b> · +$20 (+30 min)</span></label>
-        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Attachment (+$10)" data-price="10"> <span><b>Attachment</b> · +$10</span></label>
+        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Wash (+$15, +15 min)" data-addon-key="wash" data-price="15" data-minutes="15"> <span><b>Wash</b> · +$15 (+15 min)</span></label>
+        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Detox (+$20, +30 min)" data-addon-key="detox" data-price="20" data-minutes="30"> <span><b>Detox</b> · +$20 (+30 min)</span></label>
+        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Attachment (+$10, +15 min)" data-addon-key="attachment" data-price="10" data-minutes="15"> <span><b>Attachment</b> · +$10 (+15 min)</span></label>
       </div>
     `;
   } else if (selectedService === 'all3') {
@@ -1136,7 +1151,6 @@ function renderBookingServiceOptions() {
             <option value="6–10 Locs ($8/loc)">6–10 Locs ($8/loc)</option>
             <option value="11–20 Locs (Starting at $100)">11–20 Locs (Starting at $100)</option>
             <option value="21+ Locs (Starting at $150)">21+ Locs (Starting at $150)</option>
-            <option value="Full-Head Reattachment (From $250, Wash Included)">Full-Head Reattachment (From $250, Wash Included)</option>
           </select>
         </label>
         <div class="m-field">
@@ -1145,18 +1159,18 @@ function renderBookingServiceOptions() {
         </div>
       </div>
       <div class="fp-addons-grid">
-        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Wash (+$15)" data-price="15"> <span><b>Wash</b> · +$15</span></label>
-        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Style (+$25)" data-price="25"> <span><b>Style</b> · +$25</span></label>
-        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Wash + Style (+$35)" data-price="35"> <span><b>Wash + Style</b> · +$35</span></label>
-        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Preparation (+$100, +2 hr)" data-price="100"> <span><b>Preparation (+2 hr, if unprepped)</b> · +$100</span></label>
+        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Wash (+$15)" data-addon-key="wash" data-price="15" data-minutes="0"> <span><b>Wash</b> · +$15</span></label>
+        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Style (+$25)" data-addon-key="style" data-price="25" data-minutes="0"> <span><b>Style</b> · +$25</span></label>
+        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Wash + Style (+$35)" data-addon-key="washstyle" data-price="35" data-minutes="0"> <span><b>Wash + Style</b> · +$35</span></label>
+        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Preparation (+$100, +2 hr)" data-addon-key="prep" data-price="100" data-minutes="120"> <span><b>Preparation (+2 hr, if unprepped)</b> · +$100</span></label>
       </div>
     `;
   } else if (selectedService === 'fullhead') {
     html += `
       <p class="fp-sms-note">Full-Head Reattachment starts at $250 and includes a Wash. Please upload current hair &amp; loc photos in <a href="#account" class="book-inline-link">My Account</a> after requesting your date.</p>
       <div class="fp-addons-grid">
-        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Style (+$25)" data-price="25"> <span><b>Add Style</b> · +$25</span></label>
-        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Preparation (+$100, +2 hr)" data-price="100"> <span><b>Preparation (+2 hr, if unprepped)</b> · +$100</span></label>
+        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Style (+$25)" data-addon-key="style" data-price="25" data-minutes="0"> <span><b>Add Style</b> · +$25</span></label>
+        <label class="fp-check"><input type="checkbox" name="fp_addon" value="Preparation (+$100, +2 hr)" data-addon-key="prep" data-price="100" data-minutes="120"> <span><b>Preparation (+2 hr, if unprepped)</b> · +$100</span></label>
       </div>
     `;
   } else if (selectedService === 'treatment') {
@@ -1176,7 +1190,19 @@ function renderBookingServiceOptions() {
 
   box.innerHTML = html;
   box.querySelectorAll('input, select').forEach(el => {
-    el.addEventListener('change', () => { updateBookingSummaryStrip(); renderClientCalendar(); });
+    el.addEventListener('change', () => {
+      if (el.type === 'checkbox' && el.checked) {
+        const key = el.dataset.addonKey;
+        if (key === 'washstyle') {
+          box.querySelectorAll('input[data-addon-key="wash"], input[data-addon-key="style"]').forEach(other => { other.checked = false; });
+        } else if (key === 'wash' || key === 'style') {
+          const bundle = box.querySelector('input[data-addon-key="washstyle"]');
+          if (bundle) bundle.checked = false;
+        }
+      }
+      updateBookingSummaryStrip();
+      renderClientCalendar();
+    });
   });
   updateBookingSummaryStrip();
 }
@@ -1190,13 +1216,14 @@ function getPostedWindowForDate(dateStr) {
 
 function validatePreferredDateTime(dateStr, timeStr) {
   if (!availabilityReady) return { ok: false, message: 'Availability is not loaded. Retry the calendar before requesting.' };
-  if (!openSlots(dateStr, getPostedWindowForDate(dateStr), bookingQuote().duration, busyIntervals).some(s => s.time === timeStr)) {
-    return { ok: false, message: 'Choose an available time slot. The full service must fit within studio hours.' };
-  }
   if (!dateStr) return { ok: false, message: 'Choose your preferred appointment date.' };
-  const todayStr = phoenixTodayString();
-  if (dateStr < todayStr) {
+  const now = Date.now();
+  const rules = getBookingRules(now);
+  if (dateStr < rules.today) {
     return { ok: false, message: 'Please choose today or a future date.' };
+  }
+  if (dateStr > rules.maxDate) {
+    return { ok: false, message: `Appointments can be booked up to ${rules.windowDays} days ahead.` };
   }
   const win = getPostedWindowForDate(dateStr);
   if (win && win.closed) {
@@ -1218,6 +1245,19 @@ function validatePreferredDateTime(dateStr, timeStr) {
       ok: false,
       message: `${win.label} posted studio hours are ${win.text}. Pick a time within studio hours, or text Faith at (480) 806-7675 for special timing.`
     };
+  }
+  const startMs = Date.parse(phoenixISO(dateStr, timeStr));
+  if (!Number.isFinite(startMs) || startMs <= now) {
+    return { ok: false, message: 'Choose a future appointment time.' };
+  }
+  if (startMs < now + rules.noticeHours * 3600000) {
+    return {
+      ok: false,
+      message: `Appointments require at least ${rules.noticeHours} ${rules.noticeHours === 1 ? 'hour' : 'hours'} notice.`
+    };
+  }
+  if (!openSlots(dateStr, win, bookingQuote().duration, busyIntervals, now, undefined, rules).some(s => s.time === timeStr)) {
+    return { ok: false, message: 'Choose an available time slot. The full service must fit within studio hours.' };
   }
   return {
     ok: true,
@@ -1247,11 +1287,17 @@ function buildBookingSelectionDetails() {
   };
 }
 
+function formatPriceRange(min, max) {
+  if (max === undefined) return `From ${formatMoney(min)}`;
+  return max === min ? formatMoney(min) : `${formatMoney(min)}–${formatMoney(max)}`;
+}
+
 function updateBookingSummaryStrip() {
   const summaryTitle = $('#fp-summary-title');
   const summarySub = $('#fp-summary-sub');
   const summaryDep = $('#fp-summary-deposit');
   const info = buildBookingSelectionDetails();
+  const quote = bookingQuote();
   const dateVal = $('#book-date')?.value || '';
   const timeVal = $('#book-time')?.value || '';
   let whenPart = 'Pick your preferred date & time';
@@ -1262,16 +1308,26 @@ function updateBookingSummaryStrip() {
     whenPart = dateVal;
   }
   if (summaryTitle) summaryTitle.textContent = info.serviceDisplay;
-  if (summarySub) summarySub.textContent = `${whenPart} · Status on submit: Pending Faith’s confirmation & deposit`;
-  if (summaryDep) summaryDep.textContent = `${formatMoney(info.depositAmount)} deposit`;
-  const quote = bookingQuote();
+  if (summarySub) summarySub.textContent = `${whenPart} · Status on submit: Pending Faith’s confirmation${quote.depositCoversEstimate ? '' : ' & deposit'}`;
+  if (summaryDep) summaryDep.textContent = quote.depositCoversEstimate ? 'Faith confirms deposit' : `${formatMoney(info.depositAmount)} deposit`;
   const running = $('#booking-running-total');
-  if (running) running.innerHTML = `<h3>Booking Summary &amp; Running Total</h3><dl><div><dt>${escapeHtml(SERVICES[selectedService]?.name)} · ${quote.baseDuration} min</dt><dd>${quote.from ? 'From ' : ''}${formatMoney(quote.base)}</dd></div>${quote.addons.map(a => `<div><dt>${escapeHtml(a.value)}</dt><dd>+${formatMoney(Number(a.dataset.price))}</dd></div>`).join('')}${mobileVisit ? `<div><dt>Mobile Travel Fee</dt><dd>+${formatMoney(mobileFee)}</dd></div>` : ''}<div class="total"><dt>Estimated Total · ${quote.duration} min</dt><dd id="booking-total">${quote.from ? 'From ' : ''}${formatMoney(quote.total)}</dd></div><div><dt>Deposit Due to Lock Appointment</dt><dd id="booking-deposit">${formatMoney(info.depositAmount)}</dd></div><div><dt>Remaining Balance Due at Appointment</dt><dd id="booking-balance">${quote.from ? 'From ' : ''}${formatMoney(Math.max(0, quote.total - info.depositAmount))}</dd></div></dl>`;
+  if (running) {
+    const baseLabel = formatPriceRange(quote.base, quote.baseMax);
+    const totalLabel = formatPriceRange(quote.total, quote.totalMax);
+    const depositRow = quote.depositCoversEstimate
+      ? `<div><dt>Deposit (Faith confirms price first)</dt><dd id="booking-deposit">Faith confirms</dd></div>`
+      : `<div><dt>Deposit Due to Lock Appointment</dt><dd id="booking-deposit">${formatMoney(info.depositAmount)}</dd></div>`;
+    const balanceRow = quote.depositCoversEstimate
+      ? ''
+      : `<div><dt>Remaining Balance Due at Appointment</dt><dd id="booking-balance">${formatPriceRange(Math.max(0, quote.total - info.depositAmount), quote.totalMax === undefined ? undefined : Math.max(0, quote.totalMax - info.depositAmount))}</dd></div>`;
+    running.innerHTML = `<h3>Booking Summary &amp; Running Total</h3><dl><div><dt>${escapeHtml(SERVICES[selectedService]?.name)} · ${quote.baseDuration} min</dt><dd>${baseLabel}</dd></div>${quote.addons.map(a => `<div><dt>${escapeHtml(a.value)}</dt><dd>+${formatMoney(Number(a.dataset.price))}</dd></div>`).join('')}${mobileVisit ? `<div><dt>Mobile Travel Fee</dt><dd>+${formatMoney(mobileFee)}</dd></div>` : ''}<div class="total"><dt>Estimated Total · ${quote.duration} min</dt><dd id="booking-total">${totalLabel}</dd></div>${depositRow}${balanceRow}</dl>`;
+  }
 }
 
 function bookingQuote() {
   const addons = [...document.querySelectorAll('#booking-service-options input[name="fp_addon"]:checked')];
   let base = Number(String(SERVICES[selectedService]?.price).match(/\d+(?:\.\d+)?/)?.[0]) || 0;
+  let baseMax = base;
   let baseDuration = {retwist:120,all3:135,reattach:240,fullhead:240,treatment:15}[selectedService] || 240;
   const override = getServiceOverride(selectedService);
   if (override?.duration && /^\d+(?:\.\d+)?\s*(?:hr|hours?|min)/i.test(override.duration)) {
@@ -1281,13 +1337,56 @@ function bookingQuote() {
     const t = $('#fp-treatment-type')?.value || '';
     if (/35 min/.test(t)) { base = 55; baseDuration = 35; }
     if (/45 min/.test(t)) { base = 70; baseDuration = 45; }
+    baseMax = base;
   }
   if (selectedService === 'reattach') {
     const tier = $('#fp-loc-tier')?.selectedIndex || 0;
-    base = [10,48,100,150,250][tier];
+    const tiers = [
+      { min: 10, max: 50 },
+      { min: 48, max: 80 },
+      { min: 100, max: undefined },
+      { min: 150, max: undefined }
+    ];
+    const picked = tiers[tier] || tiers[0];
+    base = picked.min;
+    baseMax = picked.max;
+  } else if (selectedService === 'fullhead' || SERVICES[selectedService]?.custom) {
+    baseMax = undefined;
   }
-  const extraMinutes = a => /2 hr/.test(a.value) ? 120 : /30 min/.test(a.value) ? 30 : /15 min/.test(a.value) ? 15 : /Wash \+ Style/.test(a.value) ? 45 : /Style/.test(a.value) ? 30 : 15;
-  return {base,baseDuration,addons,from:['reattach','fullhead'].includes(selectedService), duration:baseDuration + addons.reduce((n,a) => n + extraMinutes(a),0), total:base + addons.reduce((n,a) => n + Number(a.dataset.price),0) + (mobileVisit ? mobileFee : 0)};
+  const extraMinutes = a => {
+    if (a.dataset?.minutes !== undefined && a.dataset.minutes !== '') {
+      const m = Number(a.dataset.minutes);
+      if (Number.isFinite(m) && m >= 0) return m;
+    }
+    if (/2 hr/i.test(a.value)) return 120;
+    if (/30 min/i.test(a.value)) return 30;
+    if (/15 min/i.test(a.value)) return 15;
+    return 0;
+  };
+  const addOnTotal = addons.reduce((n, a) => n + Number(a.dataset.price), 0);
+  const travel = mobileVisit ? mobileFee : 0;
+  const serviceMin = base + addOnTotal;
+  const total = serviceMin + travel;
+  const totalMax = baseMax === undefined ? undefined : baseMax + addOnTotal + travel;
+  const from = ['reattach', 'fullhead'].includes(selectedService) || Boolean(SERVICES[selectedService]?.custom);
+  const exact = !from && !mobileVisit && totalMax === total;
+  const deposit = getDepositAmount(selectedService);
+  const depositCoversEstimate = deposit >= serviceMin;
+  return {
+    base,
+    baseMax,
+    baseDuration,
+    addons,
+    from,
+    exact,
+    duration: baseDuration + addons.reduce((n, a) => n + extraMinutes(a), 0),
+    serviceMin,
+    total,
+    totalMax,
+    deposit,
+    depositCoversEstimate,
+    balance: exact ? Math.max(0, total - deposit) : undefined
+  };
 }
 
 async function refreshAvailability() {
@@ -1324,20 +1423,24 @@ function formatDurationLabel(minutes) {
 function renderClientCalendar() {
   const root = $('#booking-calendar'); if (!root) return;
   const day = $('#book-date').value, duration = bookingQuote().duration;
-  const todayStr = phoenixDate();
+  const now = Date.now();
+  const rules = getBookingRules(now);
+  const todayStr = rules.today;
+  if (bookingMonth < rules.minMonth) bookingMonth = rules.minMonth;
+  if (bookingMonth > rules.maxMonth) bookingMonth = rules.maxMonth;
   root.innerHTML = calendarMarkup(bookingMonth, day, (date, on) => {
     const win = getPostedWindowForDate(date), past = date < todayStr;
-    const disabled = past || win?.closed || !availabilityReady || !openSlots(date, win, duration, busyIntervals).length;
+    const disabled = past || win?.closed || !availabilityReady || !openSlots(date, win, duration, busyIntervals, now, undefined, rules).length;
     const todayClass = date === todayStr ? ' is-today' : '';
     return `<button type="button" class="calendar-day${todayClass}${on ? ' selected' : ''}" data-book-day="${date}" ${disabled ? 'disabled' : ''} aria-label="${date}${past ? ' Past' : win?.closed ? ' Closed' : ''}" aria-pressed="${on}">${Number(date.slice(-2))}</button>`;
-  });
+  }, false, rules.maxMonth);
   const slotsHeading = $('#booking-slots-heading');
   const slotsMeta = $('#booking-slots-meta');
   const slotsDuration = $('#booking-slots-duration');
   const periodTabs = $('#booking-period-tabs');
   if (slotsDuration) slotsDuration.textContent = formatDurationLabel(duration);
 
-  const slots = availabilityReady ? openSlots(day, getPostedWindowForDate(day), duration, busyIntervals) : [];
+  const slots = availabilityReady ? openSlots(day, getPostedWindowForDate(day), duration, busyIntervals, now, undefined, rules) : [];
   if (availabilityReady && !slots.some(s => s.time === $('#book-time').value)) $('#book-time').value = '';
   const selectedTime = $('#book-time').value;
   const groups = groupSlotsByPeriod(slots);
@@ -1539,16 +1642,11 @@ async function insertBookingRecord(record) {
   let res = await client.from('bookings').insert(payload);
   if (
     res.error &&
-    payload.booking_access_token_hash !== undefined &&
-    (['PGRST204', '42703'].includes(res.error.code) || /booking_access_token_hash/i.test(res.error.message || ''))
+    ['PGRST204', '42703'].includes(res.error.code) &&
+    round5SchemaReady &&
+    !/booking_access_token_hash/i.test(res.error.message || '')
   ) {
-    const tokenlessPayload = { ...payload };
-    delete tokenlessPayload.booking_access_token_hash;
-    res = await client.from('bookings').insert(tokenlessPayload);
-  }
-  if (res.error && ['PGRST204', '42703'].includes(res.error.code) && round5SchemaReady) {
     const fallbackPayload = { ...payload };
-    delete fallbackPayload.booking_access_token_hash;
     delete fallbackPayload.user_id;
     delete fallbackPayload.email_updates_opt_in;
     delete fallbackPayload.sms_updates_opt_in;
@@ -1600,7 +1698,9 @@ function showDepositProofStep(info, record) {
   updateBookingStepPills(4);
 
   heading.textContent = 'Review your request';
-  status.textContent = 'Your deposit goes toward your service total.';
+  status.textContent = info.depositCoversEstimate
+    ? 'Faith confirms your final price and deposit before anything is charged. No payment is taken now.'
+    : 'Your deposit goes toward your service total.';
   edit.hidden = false;
   edit.disabled = false;
   $('#hair-photo-step').hidden = true;
@@ -1610,7 +1710,7 @@ function showDepositProofStep(info, record) {
     <div>${escapeHtml(info.timeLabel)}</div>
     <div>${escapeHtml(info.name)} · ${escapeHtml(info.email)} · ${escapeHtml(info.phone)}</div>
   `;
-  $('#proof-deposit-amt').textContent = formatMoney(info.depositAmount);
+  $('#proof-deposit-amt').textContent = info.depositCoversEstimate ? 'Faith confirms' : formatMoney(info.depositAmount);
   root.textContent = 'Loading checkout…';
 
   edit.onclick = () => {
@@ -1636,7 +1736,9 @@ function showDepositProofStep(info, record) {
     if (!isCurrent()) return;
     edit.hidden = true;
     heading.textContent = 'Request sent';
-    status.textContent = 'Faith will confirm your appointment after payment.';
+    status.textContent = info.depositCoversEstimate
+      ? 'No payment was taken. Faith will confirm your final price and deposit.'
+      : 'Faith will confirm your appointment after payment.';
     proof.querySelector('.proof-actions-row').hidden = false;
     renderHairStep(info);
     heading.focus({ preventScroll: true });
@@ -1646,6 +1748,28 @@ function showDepositProofStep(info, record) {
   // Keep the form in flow so the browser cannot clamp scrollY back to the top.
   heading.focus({ preventScroll: true });
   proof.scrollIntoView({ behavior: 'instant', block: 'start' });
+  if (info.depositCoversEstimate) {
+    root.innerHTML = `<div class="up-faith-shell"><div data-up-action-area><button type="button" class="btn btn-primary up-submit-btn" data-up-request>Submit appointment request</button></div><p class="up-form-msg" data-up-msg role="status"></p></div>`;
+    const btn = root.querySelector('[data-up-request]');
+    const msg = root.querySelector('[data-up-msg]');
+    btn.onclick = async () => {
+      if (btn.disabled || !isCurrent()) return;
+      btn.disabled = true;
+      btn.textContent = 'Sending request…';
+      msg.textContent = '';
+      try {
+        await submitRequest();
+        if (!isCurrent()) return;
+        root.innerHTML = '<a class="btn btn-primary up-submit-btn" href="sms:+14808067675">Text Faith about my appointment</a>';
+      } catch {
+        if (!isCurrent()) return;
+        btn.disabled = false;
+        btn.textContent = 'Submit appointment request';
+        msg.textContent = 'We couldn’t save your request. Check your time and try again.';
+      }
+    };
+    return;
+  }
   mountFaithUniversalPayments({
     root, booking: info, settings, submitRequest, isCurrent,
     setStatus: message => { if (isCurrent()) status.textContent = message; }
@@ -1670,9 +1794,10 @@ function serviceKeyFromName(name) {
   const n = String(name || '').toLowerCase();
   if (n.includes('full-head') || n.includes('full head')) return 'fullhead';
   if (n.includes('reattach')) return 'reattach';
-  if (n.includes('mobile')) return 'mobile';
   if (n.includes('all 3')) return 'all3';
   if (n.includes('treatment')) return 'treatment';
+  if (n.includes('retwist')) return 'retwist';
+  if (n.includes('mobile')) return 'mobile';
   return 'retwist';
 }
 function hairRequiredFor(serviceKey) {
@@ -1830,7 +1955,15 @@ function wireBookingInteractions() {
   $('#book-mobile-btn').addEventListener('click', () => { mobileVisit = true; syncVisitType(); });
   $('#booking-calendar').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || b.disabled) return;
-    if (b.dataset.month) { bookingMonth = shiftMonth(bookingMonth, Number(b.dataset.month)); refreshAvailability(); }
+    if (b.dataset.month) {
+      const { minMonth, maxMonth } = getBookingRules();
+      const nextMonth = shiftMonth(bookingMonth, Number(b.dataset.month));
+      const clamped = nextMonth < minMonth ? minMonth : nextMonth > maxMonth ? maxMonth : nextMonth;
+      if (clamped !== bookingMonth) {
+        bookingMonth = clamped;
+        refreshAvailability();
+      }
+    }
     if (b.dataset.bookDay) { activeSlotPeriod = 'all'; $('#book-date').value = b.dataset.bookDay; $('#book-time').value = ''; renderClientCalendar(); updateHoursHintUI(); }
   });
   $('#booking-period-tabs')?.addEventListener('click', e => {
@@ -1868,12 +2001,14 @@ function wireBookingInteractions() {
       if (!st || submitBtn.disabled || activeBooking) return;
       st.className = 'proof-status';
       if (mobileVisit && !$('#book-address').value.trim()) { $('#book-address').reportValidity(); st.textContent = 'Enter a street address for your mobile visit.'; return; }
+      const submittedDate = $('#book-date')?.value || '';
+      const submittedTime = $('#book-time')?.value || '';
       submitBtn.disabled = true;
       try { await refreshAvailability(); } finally { submitBtn.disabled = false; }
       if (activeBooking) return;
 
-      const dateVal = $('#book-date')?.value || '';
-      const timeVal = $('#book-time')?.value || '';
+      const dateVal = $('#book-date')?.value || submittedDate;
+      const timeVal = $('#book-time')?.value || submittedTime;
       const check = validatePreferredDateTime(dateVal, timeVal);
       if (!check.ok) {
         st.textContent = check.message;
@@ -1914,10 +2049,12 @@ function wireBookingInteractions() {
       const bookingId = (crypto?.randomUUID) ? crypto.randomUUID() : ('r-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10));
 
       const quote = bookingQuote();
+      const persistedDeposit = quote.depositCoversEstimate ? 0 : sel.depositAmount;
       const accessToken = session?.user?.id ? null : generateBookingAccessToken();
       activeBooking = {
         id: bookingId, name, email, phone, service: sel.serviceDisplay,
-        timeIso: localIso, timeLabel, depositAmount: sel.depositAmount,
+        timeIso: localIso, timeLabel, depositAmount: persistedDeposit,
+        depositCoversEstimate: quote.depositCoversEstimate,
         estimatedTotal: quote.total, savedToDb: false, accessToken
       };
       st.textContent = '';
@@ -1925,7 +2062,7 @@ function wireBookingInteractions() {
         id: bookingId, client_name: name, client_email: email, client_phone: phone,
         service_name: sel.serviceDisplay, duration_minutes: quote.duration,
         estimated_total: quote.total, appointment_time: localIso,
-        appointment_label: timeLabel, deposit_amount: sel.depositAmount,
+        appointment_label: timeLabel, deposit_amount: persistedDeposit,
         source: 'site_request', notes, email_updates_opt_in: emailOptIn,
         booking_access_token: accessToken
       });
@@ -3207,7 +3344,6 @@ function hydrateAdminSettingsForm() {
   if ($('#set-dep-retwist')) $('#set-dep-retwist').value = settings.deposit_retwist || '20';
   if ($('#set-dep-all3')) $('#set-dep-all3').value = settings.deposit_all3 || '20';
   if ($('#set-dep-reattach')) $('#set-dep-reattach').value = settings.deposit_reattach || '50';
-  if ($('#set-dep-mobile')) $('#set-dep-mobile').value = settings.deposit_mobile || '20';
 
   const nSet = getNotificationSettings();
   if ($('#set-notif-email')) $('#set-notif-email').value = nSet.ownerEmail || '';
@@ -3490,8 +3626,7 @@ async function saveServices() {
     { key: 'services_json', value: JSON.stringify(clean) },
     { key: 'deposit_retwist', value: dep('retwist') },
     { key: 'deposit_all3', value: dep('all3') },
-    { key: 'deposit_reattach', value: dep('reattach') },
-    { key: 'deposit_mobile', value: dep('mobile') }
+    { key: 'deposit_reattach', value: dep('reattach') }
   ].filter(r => r.value !== '');
   st.textContent = 'Saving…';
   const editor = $('#services-editor');
@@ -4120,13 +4255,12 @@ async function ensureAdminBooted() {
         { key: 'universal_payments_wallets_json', value: JSON.stringify(wallets) },
         { key: 'deposit_retwist', value: String(Math.max(0, Number($('#set-dep-retwist')?.value) || 20)) },
         { key: 'deposit_all3', value: String(Math.max(0, Number($('#set-dep-all3')?.value) || 20)) },
-        { key: 'deposit_reattach', value: String(Math.max(0, Number($('#set-dep-reattach')?.value) || 50)) },
-        { key: 'deposit_mobile', value: String(Math.max(0, Number($('#set-dep-mobile')?.value) || 20)) }
+        { key: 'deposit_reattach', value: String(Math.max(0, Number($('#set-dep-reattach')?.value) || 50)) }
       ];
       // Keep the Services editor deposits in step with these amounts.
       const saved = parseServicesJson();
       if (saved) {
-        const map = { retwist: 'deposit_retwist', all3: 'deposit_all3', reattach: 'deposit_reattach', mobile: 'deposit_mobile' };
+        const map = { retwist: 'deposit_retwist', all3: 'deposit_all3', reattach: 'deposit_reattach' };
         saved.forEach(s => { if (map[s.key]) s.deposit = Number(rows.find(r => r.key === map[s.key]).value); });
         rows.push({ key: 'services_json', value: JSON.stringify(saved) });
       }
@@ -4520,11 +4654,30 @@ function syncAccountMenu() {
   const view = h.startsWith('#admin') ? (currentAdminTab === 'settings' ? 'setup' : 'admin') : 'public';
   $$('#admin-acct-menu [data-acct-view], #site-acct-menu [data-acct-view]').forEach(b => b.setAttribute('aria-current', String(b.dataset.acctView === view)));
 }
-function setAccountMenuOpen(open, m = ACCOUNT_MENUS[0]) {
+function getVisibleMenuItems(menu) {
+  if (!menu || menu.hidden) return [];
+  return [...menu.querySelectorAll('[role="menuitem"]')].filter(el => {
+    if (el.disabled) return false;
+    let node = el;
+    while (node && node !== menu) {
+      if (node.hidden) return false;
+      node = node.parentElement;
+    }
+    return true;
+  });
+}
+function setAccountMenuOpen(open, m = ACCOUNT_MENUS[0], focusTarget = null) {
   const btn = $(m.btn), menu = $(m.menu);
   if (!btn || !menu) return;
   menu.hidden = !open;
   btn.setAttribute('aria-expanded', String(open));
+  if (open && focusTarget) {
+    const items = getVisibleMenuItems(menu);
+    if (items.length) {
+      const target = focusTarget === 'last' ? items[items.length - 1] : items[0];
+      target.focus();
+    }
+  }
 }
 function closeAccountMenus() { ACCOUNT_MENUS.forEach(m => setAccountMenuOpen(false, m)); }
 function refreshSiteAccountMenu() {
@@ -4570,7 +4723,43 @@ function wireAccountMenu() {
       e.stopPropagation();
       const open = menu.hidden;
       closeAccountMenus();
-      setAccountMenuOpen(open, m);
+      setAccountMenuOpen(open, m, open ? 'first' : null);
+    });
+    btn.addEventListener('keydown', e => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        closeAccountMenus();
+        setAccountMenuOpen(true, m, e.key === 'ArrowUp' ? 'last' : 'first');
+      }
+    });
+    menu.addEventListener('keydown', e => {
+      const items = getVisibleMenuItems(menu);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeAccountMenus();
+        btn.focus();
+        return;
+      }
+      if (e.key === 'Tab') {
+        closeAccountMenus();
+        btn.focus();
+        return;
+      }
+      if (!items.length) return;
+      const idx = items.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        items[(idx + 1) % items.length].focus();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        items[(idx <= 0 ? items.length : idx) - 1].focus();
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        items[0].focus();
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        items[items.length - 1].focus();
+      }
     });
     menu.addEventListener('click', async e => {
       if (e.target.closest('[data-acct-signout], #signout')) {
@@ -4641,10 +4830,37 @@ dashboard = mountStudioDashboard({ setTab: setAdminTab,
     return data?.signedUrl || '';
   },
   servicePrice: name => {
-    const key = serviceKeyFromName(name);
-    if (key === 'reattach' || key === 'fullhead' || key === 'treatment') return null;
-    const base = Number(String(SERVICES[key === 'mobile' ? 'retwist' : key]?.price || '').match(/\d+(?:\.\d+)?/)?.[0]) || 0;
-    return base + (name.includes('Wash (+$15') ? 15 : 0) + (key === 'mobile' ? (/over 30/i.test(name) ? 35 : 20) : 0);
+    const s = String(name || '');
+    const key = serviceKeyFromName(s);
+    if (key === 'reattach' || key === 'fullhead') return null;
+    let base = 0;
+    if (key === 'treatment') {
+      if (/deep conditioning|\$70/i.test(s)) base = 70;
+      else if (/massage|\$55/i.test(s)) base = 55;
+      else if (/hot oil|\$30/i.test(s)) base = 30;
+      else return null;
+    } else {
+      base = Number(String(SERVICES[key === 'mobile' ? 'retwist' : key]?.price || '').match(/\d+(?:\.\d+)?/)?.[0]) || 0;
+    }
+    let extras = 0;
+    const hasWashStyle = /wash\s*\+\s*style/i.test(s);
+    if (hasWashStyle) {
+      extras += 35;
+    } else {
+      if (/wash\s*\(\+\$15|\bwith\b[^·]*\bwash\b/i.test(s)) extras += 15;
+      if (/style\s*\(\+\$25|\bwith\b[^·]*\bstyle\b/i.test(s)) extras += 25;
+    }
+    if (/detox\s*\(\+\$20|\bwith\b[^·]*\bdetox\b/i.test(s)) extras += 20;
+    if (/attachment\s*\(\+\$10|\bwith\b[^·]*\battachment\b/i.test(s)) extras += 10;
+    if (/preparation\s*\(\+\$100|\bwith\b[^·]*\bpreparation\b/i.test(s)) extras += 100;
+    let travel = 0;
+    const travelMatch = s.match(/travel\s*\(\+\$(\d+(?:\.\d+)?)\)/i);
+    if (travelMatch) {
+      travel = Number(travelMatch[1]) || 0;
+    } else if (/\bmobile\b/i.test(s)) {
+      travel = /over 30|30\s*min(?:utes?)?\s*or\s*more|\+\$35/i.test(s) ? 35 : 20;
+    }
+    return base + extras + travel;
   }
 });
 $$('.admin-tab').forEach(btn => {

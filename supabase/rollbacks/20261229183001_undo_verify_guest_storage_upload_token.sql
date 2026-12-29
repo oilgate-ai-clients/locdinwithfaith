@@ -1,6 +1,6 @@
--- Rollback for 20261229090000_verify_guest_storage_upload_token.sql
+-- Rollback for 20261229183000_verify_guest_storage_upload_token.sql
 -- Restores the exact previous public.can_upload_to_booking(text, text[]) definition
--- from 20261227190500_harden_booking_ownership.sql on main.
+-- from 20261229164500_enforce_fail_closed_guest_tokens.sql on main.
 -- Placed in supabase/rollbacks/ (NOT supabase/migrations/) so it is only run manually if needed.
 
 create or replace function public.can_upload_to_booking(
@@ -43,8 +43,8 @@ begin
     return v_uid is not null and v_uid = v_booking.user_id;
   end if;
 
-  if v_booking.booking_access_token_hash is null then
-    return true;
+  if v_booking.booking_access_token_hash is null or trim(v_booking.booking_access_token_hash) = '' then
+    return false;
   end if;
 
   return v_booking.booking_access_token_expires_at is not null
