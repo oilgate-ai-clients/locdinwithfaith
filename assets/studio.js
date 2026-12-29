@@ -1850,6 +1850,17 @@ function setClientAuthMode(mode) {
   if (pwForm) pwForm.hidden = mode !== 'password';
 }
 
+async function getClientPhotoSignedUrl(storagePath) {
+  if (!sb || !storagePath) return '';
+  try {
+    const { data, error } = await sb.storage.from('client-photos').createSignedUrl(storagePath, 300);
+    if (error) return '';
+    return data?.signedUrl || '';
+  } catch {
+    return '';
+  }
+}
+
 function renderClientPhotos(rows = [], note = '') {
   const grid = $('#client-photo-grid');
   if (!grid) return;
@@ -1860,9 +1871,18 @@ function renderClientPhotos(rows = [], note = '') {
   grid.replaceChildren(...rows.map(item => {
     const fig = document.createElement('figure');
     fig.className = 'client-photo-item';
-    const img = document.createElement('img');
-    img.src = item.public_url;
-    img.alt = item.caption || item.category || 'Client loc photo';
+    let media;
+    if (item.signed_url) {
+      const img = document.createElement('img');
+      img.src = item.signed_url;
+      img.alt = item.caption || item.category || 'Client loc photo';
+      media = img;
+    } else {
+      const fallback = document.createElement('div');
+      fallback.textContent = 'Photo unavailable';
+      fallback.style.cssText = 'display:flex;align-items:center;justify-content:center;min-height:110px;background:rgba(0,0,0,0.06);color:var(--dmuted);font-size:12px;';
+      media = fallback;
+    }
     const cap = document.createElement('figcaption');
     const txt = document.createElement('span');
     txt.textContent = (item.caption || item.category || 'Photo').slice(0, 48);
@@ -1878,7 +1898,7 @@ function renderClientPhotos(rows = [], note = '') {
       loadClientPhotos();
     };
     cap.append(txt, del);
-    fig.append(img, cap);
+    fig.append(media, cap);
     return fig;
   }));
 }
@@ -1892,7 +1912,11 @@ async function loadClientPhotos() {
       .eq('user_id', session.user.id)
       .order('created_at', { ascending: false });
     if (error) throw error;
-    renderClientPhotos(data || []);
+    const rows = await Promise.all((data || []).map(async item => ({
+      ...item,
+      signed_url: await getClientPhotoSignedUrl(item.storage_path)
+    })));
+    renderClientPhotos(rows);
   } catch {
     renderClientPhotos([], 'Could not load photos right now.');
   }
@@ -2372,14 +2396,13 @@ function wireClientAccount() {
           upsert: false
         });
         if (up.error) throw Error(up.error.message);
-        const publicUrl = sb.storage.from('client-photos').getPublicUrl(path).data.publicUrl;
         const ins = await sb.from('client_photos').insert({
           user_id: session.user.id,
           user_email: session.user.email || '',
           category,
           caption,
           storage_path: path,
-          public_url: publicUrl
+          public_url: ''
         });
         if (ins.error) throw Error(ins.error.message);
       }
@@ -2639,7 +2662,10 @@ async function loadAdminClientPhotos() {
       .order('created_at', { ascending: false })
       .limit(40);
     if (error) throw error;
-    clientPhotosAdmin = data || [];
+    clientPhotosAdmin = await Promise.all((data || []).map(async p => ({
+      ...p,
+      signed_url: await getClientPhotoSignedUrl(p.storage_path)
+    })));
     if (st) st.textContent = clientPhotosAdmin.length ? `${clientPhotosAdmin.length} client photo(s) uploaded.` : 'No client consultation photos uploaded yet.';
     if (!clientPhotosAdmin.length) {
       list.innerHTML = '<p style="color:var(--muted)">Client hair consultation and inspo photos uploaded in My Account appear here.</p>';
@@ -2648,8 +2674,11 @@ async function loadAdminClientPhotos() {
     list.replaceChildren(...clientPhotosAdmin.map(p => {
       const card = document.createElement('div');
       card.className = 'slot-card';
+      const mediaHtml = p.signed_url
+        ? `<img src="${escapeHtml(p.signed_url)}" alt="${escapeHtml(p.caption || p.category || 'Client photo')}">`
+        : `<div style="display:flex;align-items:center;justify-content:center;min-height:110px;background:rgba(0,0,0,0.06);color:var(--dmuted);font-size:12px;border-radius:8px">Photo unavailable</div>`;
       card.innerHTML = `
-        <img src="${escapeHtml(p.public_url)}" alt="${escapeHtml(p.caption || p.category || 'Client photo')}">
+        ${mediaHtml}
         <div>
           <b style="display:block;font-size:12.5px">${escapeHtml(p.category || 'consultation')}</b>
           <span style="font-size:11.5px;color:var(--dmuted);display:block">${escapeHtml(p.user_email || 'Signed-in client')}</span>
