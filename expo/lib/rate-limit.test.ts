@@ -10,6 +10,10 @@ import {
   sha256Hex,
   SlidingWindowStore,
 } from "../../supabase/functions/_shared/rate-limit";
+import {
+  handleBookingPaymentStatusRequest,
+  type PaymentStatusAdminClient,
+} from "../../supabase/functions/booking-payment-status/handler";
 import { handleRequest, type SupabaseClientLike } from "../../supabase/functions/send-booking-notification/handler";
 import {
   onRequestPost,
@@ -227,7 +231,7 @@ describe("endpoint HTTP 429 enforcement before upstream calls", () => {
             return { response: "Polished message for {{client_name}}!" };
           },
         },
-        SUPABASE_URL: "https://example.supabase.co",
+        SUPABASE_URL: "https://ibialnlmhcdinleajkud.supabase.co",
         SUPABASE_ANON_KEY: "anon-key",
       };
 
@@ -296,7 +300,7 @@ describe("endpoint HTTP 429 enforcement before upstream calls", () => {
               return { response: "Should not run" };
             },
           },
-          SUPABASE_URL: "https://example.supabase.co",
+          SUPABASE_URL: "https://ibialnlmhcdinleajkud.supabase.co",
           SUPABASE_ANON_KEY: "anon-key",
           SUPABASE_SERVICE_ROLE_KEY: "service-role-key",
         },
@@ -317,6 +321,9 @@ describe("endpoint HTTP 429 enforcement before upstream calls", () => {
     let currentNow = Date.parse("2026-12-29T12:14:59.000Z");
     let resendCalls = 0;
     const seenHashes: string[] = [];
+    const guestAccessToken = "c".repeat(64);
+    const guestAccessTokenHash = await sha256Hex(guestAccessToken);
+    const guestAccessTokenExpiresAt = new Date(currentNow + 7 * 24 * 60 * 60 * 1000).toISOString();
 
     const client: SupabaseClientLike = {
       async rpc(fn: string, params?: Record<string, unknown>) {
@@ -350,6 +357,9 @@ describe("endpoint HTTP 429 enforcement before upstream calls", () => {
               maybeSingle: async () => ({
                 data: {
                   id: "11111111-1111-4111-8111-111111111111",
+                  user_id: null,
+                  booking_access_token_hash: guestAccessTokenHash,
+                  booking_access_token_expires_at: guestAccessTokenExpiresAt,
                   client_name: "Guest Client",
                   client_email: "guest@example.com",
                   client_phone: "(555) 555-0100",
@@ -394,6 +404,7 @@ describe("endpoint HTTP 429 enforcement before upstream calls", () => {
         SUPABASE_ANON_KEY: "anon-key",
         SUPABASE_SERVICE_ROLE_KEY: "service-key",
         RESEND_API_KEY: "re_test",
+        ALLOW_UNVERIFIED_TURNSTILE: "true",
       })[key] ?? "";
 
     const fetchFn = (async (input: string | URL | Request) => {
@@ -409,7 +420,11 @@ describe("endpoint HTTP 429 enforcement before upstream calls", () => {
       new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
         method: "POST",
         headers: { "Content-Type": "application/json", "cf-connecting-ip": "203.0.113.150" },
-        body: JSON.stringify({ bookingId: "11111111-1111-4111-8111-111111111111", type: "booking_received" }),
+        body: JSON.stringify({
+          bookingId: "11111111-1111-4111-8111-111111111111",
+          type: "booking_received",
+          bookingAccessToken: guestAccessToken,
+        }),
       });
 
     for (let i = 0; i < 5; i += 1) {
@@ -427,8 +442,100 @@ describe("endpoint HTTP 429 enforcement before upstream calls", () => {
     expect(seenHashes.every((h) => /^[0-9a-f]{64}$/.test(h) && !h.includes("203.0.113.150"))).toBe(true);
   });
 
-  test("all Supabase Edge Functions enforce sliding-window rate limits before upstream calls and preserve direct npm:@supabase/supabase-js@2.120.1 imports", () => {
-    const checks: Array<{ path: string; upstreamNeedle: string }> = [
+  test("booking-payment-status returns HTTP 429 with Retry-After before booking lookup and keeps PaymentStatusAdminClient compatible without rpc", async () => {
+    let bookingQueries = 0;
+    const rpcClient: PaymentStatusAdminClient = {
+      auth: {
+        async getUser() {
+          return { data: { user: null }, error: null };
+        },
+      },
+      from() {
+        bookingQueries += 1;
+        return {
+          select() {
+            return {
+              eq() {
+                return {
+                  async maybeSingle() {
+                    return { data: null, error: null };
+                  },
+                };
+              },
+            };
+          },
+        };
+      },
+      async rpc(fn: string, params?: Record<string, unknown>) {
+        expect(fn).toBe("consume_sliding_window_rate_limit");
+        expect(params?.p_scope).toBe("booking_payment_status");
+        return {
+          data: [{ allowed: false, remaining: 0, retry_after_seconds: 120 }],
+          error: null,
+        };
+      },
+    };
+
+    const limitedRes = await handleBookingPaymentStatusRequest(
+      new Request("https://example.supabase.co/functions/v1/booking-payment-status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "cf-connecting-ip": "203.0.113.210" },
+        body: JSON.stringify({ bookingId: "11111111-1111-4111-8111-111111111111" }),
+      }),
+      {
+        createClient: () => rpcClient,
+        getEnv: (k: string) =>
+          ({ SUPABASE_URL: "https://example.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-key" })[k],
+      },
+    );
+    expect(limitedRes.status).toBe(429);
+    expect(limitedRes.headers.get("Retry-After")).toBe("120");
+    expect(bookingQueries).toBe(0);
+
+    // Legacy test stubs omitting `rpc` still conform to PaymentStatusAdminClient and fall back cleanly.
+    const legacyClientWithoutRpc: PaymentStatusAdminClient = {
+      auth: {
+        async getUser() {
+          return { data: { user: null }, error: null };
+        },
+      },
+      from() {
+        bookingQueries += 1;
+        return {
+          select() {
+            return {
+              eq() {
+                return {
+                  async maybeSingle() {
+                    return { data: null, error: null };
+                  },
+                };
+              },
+            };
+          },
+        };
+      },
+    };
+    const fallbackStore = new SlidingWindowStore();
+    const okRes = await handleBookingPaymentStatusRequest(
+      new Request("https://example.supabase.co/functions/v1/booking-payment-status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "cf-connecting-ip": "203.0.113.211" },
+        body: JSON.stringify({ bookingId: "11111111-1111-4111-8111-111111111111" }),
+      }),
+      {
+        createClient: () => legacyClientWithoutRpc,
+        getEnv: (k: string) =>
+          ({ SUPABASE_URL: "https://example.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-key" })[k],
+        rateLimitStore: fallbackStore,
+      },
+    );
+    expect(okRes.status).toBe(404);
+    expect(bookingQueries).toBe(1);
+  });
+
+  test("all active Supabase Edge Functions enforce sliding-window rate limits before upstream calls and preserve direct npm:@supabase/supabase-js@2.120.1 imports", () => {
+    const checks: Array<{ path: string; entryPath?: string; upstreamNeedle: string }> = [
       {
         path: "supabase/functions/ogid-admin-session/index.ts",
         upstreamNeedle: "handleOgIdAdminSessionExchange(",
@@ -438,15 +545,26 @@ describe("endpoint HTTP 429 enforcement before upstream calls", () => {
         upstreamNeedle: "https://api.stripe.com/v1/checkout/sessions",
       },
       {
-        path: "supabase/functions/polish-client-message/index.ts",
-        upstreamNeedle: "fetch(`${baseUrl}/chat/completions`",
+        path: "supabase/functions/create-booking-upload-url/index.ts",
+        upstreamNeedle: "handleCreateBookingUploadUrl(",
+      },
+      {
+        path: "supabase/functions/booking-payment-status/handler.ts",
+        entryPath: "supabase/functions/booking-payment-status/index.ts",
+        upstreamNeedle: '.from("bookings")',
+      },
+      {
+        path: "supabase/functions/send-booking-notification/handler.ts",
+        entryPath: "supabase/functions/send-booking-notification/index.ts",
+        upstreamNeedle: "https://api.resend.com/emails",
       },
     ];
 
     for (const item of checks) {
       const src = readFileSync(resolve(REPO_ROOT, item.path), "utf8");
-      expect(src).toContain('import { createClient } from "npm:@supabase/supabase-js@2.120.1";');
-      expect(src).not.toContain("esm.sh");
+      const entrySrc = readFileSync(resolve(REPO_ROOT, item.entryPath ?? item.path), "utf8");
+      expect(entrySrc).toContain('import { createClient } from "npm:@supabase/supabase-js@2.120.1";');
+      expect(entrySrc).not.toContain("esm.sh");
 
       const rateIdx = src.indexOf("checkSlidingWindowRateLimit(");
       const responseIdx = src.indexOf("rateLimitResponse(");
@@ -456,8 +574,11 @@ describe("endpoint HTTP 429 enforcement before upstream calls", () => {
       expect(upstreamIdx).toBeGreaterThan(responseIdx);
     }
 
-    const notifIndexSrc = readFileSync(resolve(REPO_ROOT, "supabase/functions/send-booking-notification/index.ts"), "utf8");
-    expect(notifIndexSrc).toContain('import { createClient } from "npm:@supabase/supabase-js@2.120.1";');
+    // Retired polish-client-message endpoint returns HTTP 410 Gone instead of rate-limit wiring.
+    const retiredSrc = readFileSync(resolve(REPO_ROOT, "supabase/functions/polish-client-message/index.ts"), "utf8");
+    expect(retiredSrc).toContain("410");
+    expect(retiredSrc).not.toContain("checkSlidingWindowRateLimit(");
+    expect(retiredSrc).not.toContain("chat/completions");
   });
 });
 
