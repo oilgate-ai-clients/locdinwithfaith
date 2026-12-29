@@ -1689,9 +1689,39 @@ async function uploadHairPhoto(bookingId, file, accessToken = null) {
   if (file.size > MAX_CLIENT_PHOTO_BYTES) throw Error('Each photo must be under 10 MB.');
   const client = await ensureSupabaseClient();
   if (!client) throw Error('Photo uploads are temporarily unavailable.');
-  const path = `${bookingId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeFileExt(file.name)}`;
-  const up = await client.storage.from('hair-photos').upload(path, file, { contentType: file.type || 'image/jpeg', upsert: false });
-  if (up.error) throw Error(up.error.message || 'Upload could not complete.');
+  const fileExt = safeFileExt(file.name);
+  const contentType = file.type || 'image/jpeg';
+  let path = `${bookingId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${fileExt}`;
+  let uploadedViaSignedUrl = false;
+
+  if (accessToken) {
+    const signedRes = await client.functions.invoke('create-booking-upload-url', {
+      body: {
+        bookingId,
+        bucket: 'hair-photos',
+        fileExt,
+        bookingAccessToken: accessToken
+      }
+    });
+    const signedStatus = signedRes.error?.context?.status;
+    if (!signedRes.error && signedRes.data?.path && signedRes.data?.token) {
+      path = signedRes.data.path;
+      const up = await client.storage.from('hair-photos').uploadToSignedUrl(path, signedRes.data.token, file, {
+        contentType,
+        upsert: false
+      });
+      if (up.error) throw Error(up.error.message || 'Upload could not complete.');
+      uploadedViaSignedUrl = true;
+    } else if (signedStatus !== 404) {
+      throw Error(signedRes.error?.message || 'Upload authorization could not be verified.');
+    }
+  }
+
+  if (!uploadedViaSignedUrl) {
+    const up = await client.storage.from('hair-photos').upload(path, file, { contentType, upsert: false });
+    if (up.error) throw Error(up.error.message || 'Upload could not complete.');
+  }
+
   const rpcArgs = accessToken
     ? { p_booking_id: bookingId, p_path: path, p_access_token: accessToken }
     : { p_booking_id: bookingId, p_path: path };

@@ -381,3 +381,53 @@ $$;`;
   expect(rollbackSql).toContain("drop column if exists booking_access_token_hash");
   expect(rollbackSql).toContain("drop column if exists booking_access_token_expires_at");
 });
+
+test("Guest storage upload token migration verifies x-booking-access-token hash and has matching rollback + SQL tests", () => {
+  const migrationPath = resolve(REPO_ROOT, "supabase/migrations/20261229090000_verify_guest_storage_upload_token.sql");
+  const rollbackPath = resolve(REPO_ROOT, "supabase/rollbacks/20261229090001_undo_verify_guest_storage_upload_token.sql");
+  const rollbackInMigrations = resolve(REPO_ROOT, "supabase/migrations/20261229090001_undo_verify_guest_storage_upload_token.sql");
+  const sqlTestPath = resolve(REPO_ROOT, "supabase/tests/booking_ownership_test.sql");
+
+  expect(existsSync(migrationPath)).toBe(true);
+  expect(existsSync(rollbackPath)).toBe(true);
+  expect(existsSync(rollbackInMigrations)).toBe(false);
+
+  const sql = readFileSync(migrationPath, "utf8");
+  expect(sql).toContain("current_setting('request.headers', true)");
+  expect(sql).toContain("v_headers ->> 'x-booking-access-token'");
+  expect(sql).toContain("v_token !~ '^[0-9a-f]{64}$'");
+  expect(sql).toContain("extensions.digest(v_token, 'sha256')");
+  expect(sql).toContain("v_booking.booking_access_token_hash = v_hash");
+  expect(sql).toContain("v_booking.booking_access_token_expires_at > now()");
+  expect(sql).toContain("if public.is_studio_admin() then");
+  expect(sql).toContain("return v_uid is not null and v_uid = v_booking.user_id;");
+
+  const prevMigration = readFileSync(
+    resolve(REPO_ROOT, "supabase/migrations/20261227190500_harden_booking_ownership.sql"),
+    "utf8",
+  );
+  const rollbackSql = readFileSync(rollbackPath, "utf8");
+  const prevCanUpload = prevMigration.slice(
+    prevMigration.indexOf("create or replace function public.can_upload_to_booking("),
+    prevMigration.indexOf("grant execute on function public.can_upload_to_booking(text, text[]) to anon, authenticated;") +
+      "grant execute on function public.can_upload_to_booking(text, text[]) to anon, authenticated;".length,
+  );
+  expect(rollbackSql).toContain(prevCanUpload);
+
+  const sqlTest = readFileSync(sqlTestPath, "utf8");
+  expect(sqlTest).toContain("set_config('request.headers', '{}', true)");
+  expect(sqlTest).toContain("json_build_object('x-booking-access-token', v_wrong_token)");
+  expect(sqlTest).toContain("json_build_object('x-booking-access-token', v_raw_token)");
+});
+
+test("Web, Expo, and Edge Function use signed upload URLs with pinned supabase-js for tokenized guest storage uploads", () => {
+  const studioJs = readFileSync(resolve(REPO_ROOT, "assets/studio.js"), "utf8");
+  const expoApiTs = readFileSync(resolve(REPO_ROOT, "expo/lib/api.ts"), "utf8");
+  const fnIndex = readFileSync(resolve(REPO_ROOT, "supabase/functions/create-booking-upload-url/index.ts"), "utf8");
+
+  expect(studioJs).toContain("client.functions.invoke('create-booking-upload-url'");
+  expect(studioJs).toContain("uploadToSignedUrl(");
+  expect(expoApiTs).toContain('functions.invoke("create-booking-upload-url"');
+  expect(expoApiTs).toContain(".uploadToSignedUrl(");
+  expect(fnIndex).toContain('from "npm:@supabase/supabase-js@2.120.1"');
+});

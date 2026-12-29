@@ -151,6 +151,59 @@ export async function startBookingCheckout(input: {
   }
 }
 
+export interface SignedBookingUpload {
+  path: string;
+  token: string;
+  signedUrl: string;
+}
+
+/** Requests a short-lived signed upload URL for a booking photo or proof after verifying owner JWT or guest bookingAccessToken. */
+export async function requestBookingUploadUrl(input: {
+  bookingId: string;
+  bucket: "hair-photos" | "deposit-proofs";
+  fileExt: string;
+  bookingAccessToken?: string;
+}): Promise<SignedBookingUpload> {
+  const { data, error } = await db().functions.invoke("create-booking-upload-url", { body: input });
+  if (error || !data || typeof (data as Partial<SignedBookingUpload>).path !== "string" || typeof (data as Partial<SignedBookingUpload>).token !== "string") {
+    throw new Error(error?.message || "Upload authorization could not be verified.");
+  }
+  return data as SignedBookingUpload;
+}
+
+/** Uploads a booking photo or proof using a signed upload URL (for guest bookings) or direct storage upload (for signed-in owners). */
+export async function uploadBookingFile(input: {
+  bookingId: string;
+  bucket: "hair-photos" | "deposit-proofs";
+  body: ArrayBuffer;
+  contentType: string;
+  fileExt?: string;
+  bookingAccessToken?: string;
+}): Promise<string> {
+  const ext = (input.fileExt || (input.contentType.includes("png") ? "png" : input.contentType.includes("webp") ? "webp" : "jpg"))
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+
+  if (input.bookingAccessToken) {
+    const signed = await requestBookingUploadUrl({
+      bookingId: input.bookingId,
+      bucket: input.bucket,
+      fileExt: ext || "jpg",
+      bookingAccessToken: input.bookingAccessToken,
+    });
+    check(
+      await db()
+        .storage.from(input.bucket)
+        .uploadToSignedUrl(signed.path, signed.token, input.body, { contentType: input.contentType, upsert: false }),
+    );
+    return signed.path;
+  }
+
+  const storagePath = `${input.bookingId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext || "jpg"}`;
+  check(await db().storage.from(input.bucket).upload(storagePath, input.body, { contentType: input.contentType, upsert: false }));
+  return storagePath;
+}
+
 export interface NotificationResult {
   email: "sent" | "skipped_unconfigured" | "skipped_opt_out" | "error";
   sms: "sent" | "skipped_unconfigured" | "skipped_opt_out" | "skipped_invalid_region" | "error";

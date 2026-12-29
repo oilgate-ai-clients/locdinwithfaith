@@ -211,9 +211,43 @@ begin
   end if;
 
   -- 5. Tokenized guest authorization test as anon.
-  if not public.can_upload_to_booking(v_booking_guest::text || '/hair-1.jpg', array['pending_deposit', 'confirmed']) then
-    raise exception 'FAIL: valid pending guest booking upload was rejected';
+  -- 5a. Storage upload helper MUST reject tokenized guest booking when x-booking-access-token header is missing, malformed, or wrong.
+  perform set_config('request.headers', '{}', true);
+  if public.can_upload_to_booking(v_booking_guest::text || '/hair-1.jpg', array['pending_deposit', 'confirmed']) then
+    raise exception 'FAIL: tokenized guest can_upload_to_booking allowed without x-booking-access-token header';
   end if;
+
+  if public.can_upload_to_booking(v_booking_guest::text || '/proof.png', array['pending_deposit']) then
+    raise exception 'FAIL: tokenized guest deposit-proof upload allowed without x-booking-access-token header';
+  end if;
+
+  perform set_config('request.headers', json_build_object('x-booking-access-token', 'not-a-valid-hex-token')::text, true);
+  if public.can_upload_to_booking(v_booking_guest::text || '/hair-1.jpg', array['pending_deposit', 'confirmed']) then
+    raise exception 'FAIL: tokenized guest can_upload_to_booking allowed with malformed token header';
+  end if;
+
+  perform set_config('request.headers', json_build_object('x-booking-access-token', v_wrong_token)::text, true);
+  if public.can_upload_to_booking(v_booking_guest::text || '/hair-1.jpg', array['pending_deposit', 'confirmed']) then
+    raise exception 'FAIL: tokenized guest can_upload_to_booking allowed with wrong token header';
+  end if;
+
+  -- 5b. Storage upload helper MUST succeed with matching 64-hex token header (case-insensitive).
+  perform set_config('request.headers', json_build_object('x-booking-access-token', v_raw_token)::text, true);
+  if not public.can_upload_to_booking(v_booking_guest::text || '/hair-1.jpg', array['pending_deposit', 'confirmed']) then
+    raise exception 'FAIL: valid pending guest booking upload with matching token header was rejected';
+  end if;
+
+  if not public.can_upload_to_booking(v_booking_guest::text || '/proof.png', array['pending_deposit']) then
+    raise exception 'FAIL: valid pending guest deposit-proof upload with matching token header was rejected';
+  end if;
+
+  perform set_config('request.headers', json_build_object('x-booking-access-token', upper(v_raw_token))::text, true);
+  if not public.can_upload_to_booking(v_booking_guest::text || '/hair-1.jpg', array['pending_deposit', 'confirmed']) then
+    raise exception 'FAIL: uppercase matching guest token header was rejected';
+  end if;
+
+  -- Reset request.headers so RPC tests below remain independent.
+  perform set_config('request.headers', '{}', true);
 
   if public.attach_hair_photo(v_booking_guest, v_booking_guest::text || '/hair-1.jpg', null) then
     raise exception 'FAIL: tokenized guest attach_hair_photo without token was allowed';
@@ -237,14 +271,16 @@ begin
     raise exception 'FAIL: tokenized guest attach_hair_photo on confirmed booking failed';
   end if;
 
-  -- Expire the guest token and verify further uploads and RPCs fail.
+  -- Expire the guest token and verify further uploads (even with matching header) and RPCs fail.
   update public.bookings
      set booking_access_token_expires_at = now() - interval '1 minute'
    where id = v_booking_guest;
 
+  perform set_config('request.headers', json_build_object('x-booking-access-token', v_raw_token)::text, true);
   if public.can_upload_to_booking(v_booking_guest::text || '/hair-2.jpg', array['pending_deposit', 'confirmed']) then
     raise exception 'FAIL: expired guest booking upload was allowed';
   end if;
+  perform set_config('request.headers', '{}', true);
 
   if public.attach_hair_photo(v_booking_guest, v_booking_guest::text || '/hair-2.jpg', v_raw_token) then
     raise exception 'FAIL: expired guest token attach_hair_photo was allowed';
