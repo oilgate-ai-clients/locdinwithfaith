@@ -66,7 +66,7 @@ Deno.serve(async (req: Request) => {
   }
 
   const adminClient = createClient(supabaseUrl, serviceKey);
-  const baseColumns = "id, user_id, service_name, client_email, deposit_amount, estimated_total, status, notes";
+  const baseColumns = "id, user_id, service_name, client_email, deposit_amount, estimated_total, status, notes, created_at";
   const fullColumns = `${baseColumns}, booking_access_token_hash, booking_access_token_expires_at`;
 
   let { data: booking, error: loadErr } = await adminClient

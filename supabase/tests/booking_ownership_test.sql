@@ -1,5 +1,6 @@
 -- Defensive SQL verification script for 20261227190500_harden_booking_ownership.sql
--- Run against a staging Supabase/PostgreSQL database after applying the migration.
+-- and 20261228190000_enforce_post_rollout_booking_guards.sql.
+-- Run against a staging Supabase/PostgreSQL database after applying both migrations.
 -- Wrapped in BEGIN ... ROLLBACK so zero test data persists.
 
 begin;
@@ -12,10 +13,12 @@ declare
   v_booking_guest uuid := 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
   v_booking_tokenless uuid := 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
   v_booking_confirmed uuid := 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  v_booking_future_ts uuid := 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
   v_raw_token text := repeat('a', 64);
   v_wrong_token text := repeat('b', 64);
   v_stored_hash text;
   v_stored_expiry timestamptz;
+  v_stored_created_at timestamptz;
   v_proof_path text;
   v_ok boolean;
   v_failed_as_expected boolean := false;
@@ -45,7 +48,7 @@ begin
     'Test Slot Confirmed', 20, 'confirmed', 'site_request'
   );
 
-  -- 0a. Guest booking insert WITHOUT a token (NULL/omitted) must succeed cleanly (DB-first deploy compatibility).
+  -- 0a. Privileged (postgres / service_role / studio admin) insert WITHOUT a token succeeds (legacy / admin calendar blocks).
   insert into public.bookings (
     id, user_id, client_name, client_email, service_name,
     appointment_label, deposit_amount, status, source
@@ -60,10 +63,81 @@ begin
    where id = v_booking_tokenless;
 
   if v_stored_hash is not null or v_stored_expiry is not null then
-    raise exception 'FAIL: tokenless guest booking should keep NULL token hash and expiry';
+    raise exception 'FAIL: privileged tokenless guest booking should keep NULL token hash and expiry';
   end if;
 
+  -- 0a2. Non-admin guest insert WITHOUT a 64-hex token must fail under post-rollout guard.
+  perform set_config('request.jwt.claims', json_build_object('role', 'anon')::text, true);
+  v_failed_as_expected := false;
+  begin
+    insert into public.bookings (
+      id, user_id, client_name, client_email, service_name,
+      appointment_label, deposit_amount, status, source
+    ) values (
+      gen_random_uuid(), null, 'Tokenless Anon', 'tokenless-anon@example.com', 'Retwist + Style',
+      'Test Slot Tokenless Anon', 20, 'pending_deposit', 'site_request'
+    );
+  exception when others then
+    v_failed_as_expected := true;
+  end;
+  if not v_failed_as_expected then
+    raise exception 'FAIL: non-admin guest insert without a 64-hex token should have been rejected';
+  end if;
+
+  -- 0a3. Non-admin insert with a future created_at must be overwritten to now().
+  insert into public.bookings (
+    id, user_id, client_name, client_email, service_name,
+    appointment_label, deposit_amount, status, source, booking_access_token_hash, created_at
+  ) values (
+    v_booking_future_ts, null, 'Future Ts Guest', 'future-ts@example.com', 'Retwist + Style',
+    'Test Slot Future Ts', 20, 'pending_deposit', 'site_request', v_raw_token, now() + interval '30 days'
+  );
+
+  select created_at into v_stored_created_at from public.bookings where id = v_booking_future_ts;
+  if v_stored_created_at > now() + interval '1 minute' or v_stored_created_at < now() - interval '1 minute' then
+    raise exception 'FAIL: non-admin future created_at was not overwritten to now() (got %)', v_stored_created_at;
+  end if;
+
+  -- 0a4. Non-admin inserts with non-null proof_path or non-empty hair_photo_paths must fail RLS.
+  set local role anon;
+
+  v_failed_as_expected := false;
+  begin
+    insert into public.bookings (
+      id, user_id, client_name, client_email, service_name,
+      appointment_label, deposit_amount, status, source, booking_access_token_hash, proof_path
+    ) values (
+      gen_random_uuid(), null, 'Forged Proof Guest', 'forged-proof@example.com', 'Retwist + Style',
+      'Test Slot Forged Proof', 20, 'pending_deposit', 'site_request', v_raw_token, 'forged/proof.png'
+    );
+  exception when insufficient_privilege then
+    v_failed_as_expected := true;
+  end;
+  if not v_failed_as_expected then
+    raise exception 'FAIL: anon insert with non-null proof_path should have failed RLS';
+  end if;
+
+  v_failed_as_expected := false;
+  begin
+    insert into public.bookings (
+      id, user_id, client_name, client_email, service_name,
+      appointment_label, deposit_amount, status, source, booking_access_token_hash, hair_photo_paths
+    ) values (
+      gen_random_uuid(), null, 'Forged Hair Guest', 'forged-hair@example.com', 'Retwist + Style',
+      'Test Slot Forged Hair', 20, 'pending_deposit', 'site_request', v_raw_token, array['forged/hair.jpg']
+    );
+  exception when insufficient_privilege then
+    v_failed_as_expected := true;
+  end;
+  if not v_failed_as_expected then
+    raise exception 'FAIL: anon insert with non-empty hair_photo_paths should have failed RLS';
+  end if;
+
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+
   -- 0b. Malformed non-empty guest token must still be rejected.
+  v_failed_as_expected := false;
   begin
     insert into public.bookings (
       id, user_id, client_name, client_email, service_name,
@@ -193,21 +267,39 @@ begin
     raise exception 'FAIL: guest path traversal upload was allowed';
   end if;
 
-  -- 4. Legacy/tokenless guest flow (DB-first deploy order) works with 2-arg RPC calls.
+  -- 4. Legacy/tokenless guest flow works within 7 days, and fails once older than 7 days.
   if not public.can_upload_to_booking(v_booking_tokenless::text || '/proof.png', array['pending_deposit']) then
-    raise exception 'FAIL: tokenless guest deposit-proof upload was rejected';
+    raise exception 'FAIL: recent tokenless guest deposit-proof upload was rejected';
   end if;
 
   if not public.attach_deposit_proof(v_booking_tokenless, v_booking_tokenless::text || '/proof.png') then
-    raise exception 'FAIL: tokenless guest 2-arg attach_deposit_proof failed';
+    raise exception 'FAIL: recent tokenless guest 2-arg attach_deposit_proof failed';
   end if;
 
   if not public.can_upload_to_booking(v_booking_tokenless::text || '/hair-1.jpg', array['pending_deposit', 'confirmed']) then
-    raise exception 'FAIL: tokenless guest hair-photo upload was rejected';
+    raise exception 'FAIL: recent tokenless guest hair-photo upload was rejected';
   end if;
 
   if not public.attach_hair_photo(v_booking_tokenless, v_booking_tokenless::text || '/hair-1.jpg') then
-    raise exception 'FAIL: tokenless guest 2-arg attach_hair_photo failed';
+    raise exception 'FAIL: recent tokenless guest 2-arg attach_hair_photo failed';
+  end if;
+
+  -- Age legacy tokenless row past 7 days and verify uploads and attach RPCs fail.
+  update public.bookings
+     set created_at = now() - interval '8 days',
+         proof_path = null
+   where id = v_booking_tokenless;
+
+  if public.can_upload_to_booking(v_booking_tokenless::text || '/proof-old.png', array['pending_deposit']) then
+    raise exception 'FAIL: legacy tokenless guest booking older than 7 days was allowed to upload deposit proof';
+  end if;
+
+  if public.attach_deposit_proof(v_booking_tokenless, v_booking_tokenless::text || '/proof-old.png') then
+    raise exception 'FAIL: legacy tokenless guest booking older than 7 days was allowed to attach_deposit_proof';
+  end if;
+
+  if public.attach_hair_photo(v_booking_tokenless, v_booking_tokenless::text || '/hair-old.jpg') then
+    raise exception 'FAIL: legacy tokenless guest booking older than 7 days was allowed to attach_hair_photo';
   end if;
 
   -- 5. Tokenized guest authorization test as anon.

@@ -1,6 +1,8 @@
 // Testable handler for send-booking-notification Edge Function.
 // - Accepts `{ bookingId, type, turnstileToken }` (never trusts client recipient email/phone/opt-ins or dollar amounts)
 // - `booking_received` verifies Turnstile (when configured), enforces per-IP rate limits, and atomically claims the booking once
+//   Production setup: configure `TURNSTILE_SECRET_KEY` in Supabase Edge Function secrets and
+//   `EXPO_PUBLIC_TURNSTILE_SITE_KEY` in production client builds so Turnstile verification is enforced.
 // - All other types require a verified `is_studio_admin()` JWT
 // - Derives displayed pricing from SERVER_MENU + site_settings for `booking_received`, and uses saved booking amounts for studio-sent emails
 // - Restricts SMS to valid US/Canada NANP (+1) numbers unless sms_notifications_live is explicitly set to "false"
@@ -84,13 +86,17 @@ function renderEmailHtml(params: {
 </html>`;
 }
 
-function extractClientIp(req: Request): string {
+export function extractClientIp(req: Request): string {
   const cfIp = req.headers.get("cf-connecting-ip")?.trim();
   if (cfIp) return cfIp;
   const xff = req.headers.get("x-forwarded-for");
   if (xff) {
-    const first = xff.split(",")[0]?.trim();
-    if (first) return first;
+    const hops = xff
+      .split(",")
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0);
+    const rightmost = hops[hops.length - 1];
+    if (rightmost) return rightmost;
   }
   return "unknown";
 }

@@ -139,15 +139,20 @@ test("Tokenized guest checkout: valid for at least 7 days; missing, malformed, w
   expect(okUpper).toEqual({ ok: true });
 });
 
-test("Tokenless guest bookings (legacy or DB-first/site-first rollout) go through cleanly without a token", async () => {
-  const tokenlessGuestBooking: BookingAuthRecord = {
+test("Tokenless guest bookings are allowed within 7 days of created_at and rejected with 403 when missing or expired", async () => {
+  const recentCreatedAt = new Date(NOW_MS - 6 * 24 * 60 * 60 * 1000).toISOString();
+  const exactSevenDaysAgo = new Date(NOW_MS - GUEST_ACCESS_TOKEN_TTL_MS).toISOString();
+  const expiredCreatedAt = new Date(NOW_MS - GUEST_ACCESS_TOKEN_TTL_MS - 60_000).toISOString();
+
+  const recentTokenlessGuest: BookingAuthRecord = {
     user_id: null,
     booking_access_token_hash: null,
     booking_access_token_expires_at: null,
+    created_at: recentCreatedAt,
   };
 
   const withoutToken = await authorizeBookingCaller({
-    booking: tokenlessGuestBooking,
+    booking: recentTokenlessGuest,
     callerUserId: null,
     accessToken: null,
     nowMs: NOW_MS,
@@ -155,12 +160,28 @@ test("Tokenless guest bookings (legacy or DB-first/site-first rollout) go throug
   expect(withoutToken).toEqual({ ok: true });
 
   const withClientToken = await authorizeBookingCaller({
-    booking: tokenlessGuestBooking,
+    booking: recentTokenlessGuest,
     callerUserId: null,
     accessToken: VALID_TOKEN,
     nowMs: NOW_MS,
   });
   expect(withClientToken).toEqual({ ok: true });
+
+  for (const badCreatedAt of [undefined, null, "", "not-a-date", exactSevenDaysAgo, expiredCreatedAt]) {
+    const rejected = await authorizeBookingCaller({
+      booking: {
+        user_id: null,
+        booking_access_token_hash: null,
+        booking_access_token_expires_at: null,
+        created_at: badCreatedAt,
+      },
+      callerUserId: null,
+      accessToken: null,
+      nowMs: NOW_MS,
+    });
+    expect(rejected.ok).toBe(false);
+    if (!rejected.ok) expect(rejected.status).toBe(403);
+  }
 });
 
 test("Bearer token extraction, constant-time comparison, and missing-column detection handle edge cases safely", async () => {
@@ -200,7 +221,8 @@ test("create-booking-checkout enforces authorizeBookingCaller BEFORE evaluateChe
   expect(emailIdx).toBeGreaterThan(evalIdx);
   expect(stripeIdx).toBeGreaterThan(emailIdx);
 
-  // Site-first deploy order: Edge Function falls back to selecting base columns when token columns do not exist yet.
+  // Site-first deploy order: Edge Function falls back to selecting base columns (including created_at) when token columns do not exist yet.
+  expect(source).toContain('const baseColumns = "id, user_id, service_name, client_email, deposit_amount, estimated_total, status, notes, created_at";');
   expect(source).toContain("isMissingTokenColumnError(loadErr)");
   expect(source).toContain("booking_access_token_hash: null, booking_access_token_expires_at: null");
 
@@ -380,4 +402,59 @@ $$;`;
   expect(rollbackSql).toContain("drop function if exists public.can_upload_to_booking(text, text[]);");
   expect(rollbackSql).toContain("drop column if exists booking_access_token_hash");
   expect(rollbackSql).toContain("drop column if exists booking_access_token_expires_at");
+});
+
+test("Post-rollout migration enforces non-null guest tokens, server created_at, 7-day legacy expiry, and insert guards with matching rollback", () => {
+  const migrationPath = resolve(REPO_ROOT, "supabase/migrations/20261228190000_enforce_post_rollout_booking_guards.sql");
+  const rollbackInMigrations = resolve(REPO_ROOT, "supabase/migrations/20261228190001_undo_enforce_post_rollout_booking_guards.sql");
+  const rollbackPath = resolve(REPO_ROOT, "supabase/rollbacks/20261228190001_undo_enforce_post_rollout_booking_guards.sql");
+
+  expect(existsSync(migrationPath)).toBe(true);
+  expect(existsSync(rollbackInMigrations)).toBe(false);
+  expect(existsSync(rollbackPath)).toBe(true);
+
+  const migrationSql = readFileSync(migrationPath, "utf8");
+  const rollbackSql = readFileSync(rollbackPath, "utf8");
+  const prevNotifSql = readFileSync(resolve(REPO_ROOT, "supabase/migrations/20261227190200_harden_booking_notifications.sql"), "utf8");
+  const prevOwnSql = readFileSync(resolve(REPO_ROOT, "supabase/migrations/20261227190500_harden_booking_ownership.sql"), "utf8");
+
+  // Forward migration enforces non-admin guest token, server created_at, 7-day legacy cutoff, and tightened INSERT RLS.
+  expect(migrationSql).toContain("public.is_studio_admin()");
+  expect(migrationSql).toContain("new.created_at := now();");
+  expect(migrationSql).toContain("raise exception 'Guest bookings require a 64-char hex access token.';");
+  expect(migrationSql).toContain("select user_id, status, created_at, booking_access_token_hash, booking_access_token_expires_at");
+  expect(migrationSql).toContain("v_booking.created_at > now() - interval '7 days'");
+  expect(migrationSql).toContain("and proof_path is null");
+  expect(migrationSql).toContain("and proof_uploaded_at is null");
+  expect(migrationSql).toContain("and hair_photo_paths = '{}'");
+  expect(migrationSql).toContain("and hair_photo_received_at is null");
+
+  // Matching rollback restores exact definitions from 20261227190200 and 20261227190500.
+  const prevInsertPolicy = `drop policy if exists "clients insert pending bookings" on public.bookings;
+create policy "clients insert pending bookings" on public.bookings
+  for insert to anon, authenticated
+  with check (
+    status = 'pending_deposit'
+    and confirmed_by is null
+    and confirmed_at is null
+    and received_notification_sent_at is null
+    and (user_id is null or user_id = auth.uid())
+  );`;
+  expect(prevNotifSql).toContain(prevInsertPolicy);
+  expect(rollbackSql).toContain(prevInsertPolicy);
+
+  const prevHashFnStart = prevOwnSql.indexOf("create or replace function public.hash_booking_access_token()");
+  const prevHashFnEnd = prevOwnSql.indexOf("revoke all on function public.hash_booking_access_token()");
+  const prevHashFn = prevOwnSql.slice(prevHashFnStart, prevHashFnEnd).trim();
+  expect(rollbackSql).toContain(prevHashFn);
+
+  const prevVerifyFnStart = prevOwnSql.indexOf("create or replace function public.verify_booking_owner_or_token(");
+  const prevVerifyFnEnd = prevOwnSql.indexOf("revoke all on function public.verify_booking_owner_or_token(");
+  const prevVerifyFn = prevOwnSql.slice(prevVerifyFnStart, prevVerifyFnEnd).trim();
+  expect(rollbackSql).toContain(prevVerifyFn);
+
+  const prevUploadFnStart = prevOwnSql.indexOf("create or replace function public.can_upload_to_booking(");
+  const prevUploadFnEnd = prevOwnSql.indexOf("revoke all on function public.can_upload_to_booking(");
+  const prevUploadFn = prevOwnSql.slice(prevUploadFnStart, prevUploadFnEnd).trim();
+  expect(rollbackSql).toContain(prevUploadFn);
 });

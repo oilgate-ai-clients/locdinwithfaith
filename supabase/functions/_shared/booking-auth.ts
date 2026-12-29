@@ -8,6 +8,7 @@ export interface BookingAuthRecord {
   user_id: string | null;
   booking_access_token_hash: string | null;
   booking_access_token_expires_at: string | null;
+  created_at?: string | null;
 }
 
 export function isMissingTokenColumnError(
@@ -58,8 +59,12 @@ export async function authorizeBookingCaller(input: {
   }
 
   // Legacy/tokenless guest bookings (created before site rollout or before DB migration)
-  // remain compatible so both site-first and DB-first deploy orders work cleanly.
+  // are bounded to the 7-day guest access window so expired or undated rows cannot be reused.
   if (!booking.booking_access_token_hash) {
+    const createdAtMs = Date.parse(booking.created_at ?? "");
+    if (!Number.isFinite(createdAtMs) || nowMs - createdAtMs >= GUEST_ACCESS_TOKEN_TTL_MS) {
+      return { ok: false, status: 403, error: "Booking access token required or expired" };
+    }
     return { ok: true };
   }
 
