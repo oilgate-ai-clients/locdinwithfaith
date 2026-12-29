@@ -670,3 +670,60 @@ registerTest("9. All existing guest email types still send without regression", 
     assertEquals(sentEmailCount, 1, `${type} should invoke Resend once`);
   }
 });
+
+registerTest("10. Strict CORS allowlist and 6/6 security headers + Cache-Control: no-store on OPTIONS and POST", async () => {
+  const stub = createStubSupabase({ bookings: [] });
+  const requiredHeaders: Record<string, string> = {
+    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+    "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Cache-Control": "no-store",
+    Vary: "Origin",
+  };
+
+  // Allowed origin OPTIONS -> 204 with echoed ACAO and 6/6 security headers
+  const allowedOpt = await handleRequest(
+    new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
+      method: "OPTIONS",
+      headers: { Origin: "https://locdinwithfaith.com" },
+    }),
+    { createClient: stub.createClient, getEnv: baseEnv(), now: () => BASE_NOW },
+  );
+  assertEquals(allowedOpt.status, 204);
+  assertEquals(allowedOpt.headers.get("Access-Control-Allow-Origin"), "https://locdinwithfaith.com");
+  for (const [k, v] of Object.entries(requiredHeaders)) {
+    assertEquals(allowedOpt.headers.get(k), v, `allowed OPTIONS ${k}`);
+  }
+
+  // Untrusted origin OPTIONS -> 403 with no ACAO
+  const evilOpt = await handleRequest(
+    new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
+      method: "OPTIONS",
+      headers: { Origin: "https://evil.example" },
+    }),
+    { createClient: stub.createClient, getEnv: baseEnv(), now: () => BASE_NOW },
+  );
+  assertEquals(evilOpt.status, 403);
+  assertEquals(evilOpt.headers.get("Access-Control-Allow-Origin"), null);
+  for (const [k, v] of Object.entries(requiredHeaders)) {
+    assertEquals(evilOpt.headers.get(k), v, `evil OPTIONS ${k}`);
+  }
+
+  // Untrusted origin POST -> no ACAO, all 6 security headers still present
+  const evilPost = await handleRequest(
+    new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
+      method: "POST",
+      headers: { Origin: "https://evil.example", "Content-Type": "application/json" },
+      body: JSON.stringify({ bookingId: "invalid" }),
+    }),
+    { createClient: stub.createClient, getEnv: baseEnv(), now: () => BASE_NOW },
+  );
+  assertEquals(evilPost.status, 400);
+  assertEquals(evilPost.headers.get("Access-Control-Allow-Origin"), null);
+  for (const [k, v] of Object.entries(requiredHeaders)) {
+    assertEquals(evilPost.headers.get(k), v, `evil POST ${k}`);
+  }
+});
