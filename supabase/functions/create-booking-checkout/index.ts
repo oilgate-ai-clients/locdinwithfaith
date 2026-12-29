@@ -1,6 +1,8 @@
 // Stripe Checkout Session Edge Function for Loc'd In with Faith
 // Security-hardened:
-//   - Accepts ONLY `{ bookingId, paymentChoice, saveCardOnFile, returnOrigin }`
+//   - Accepts ONLY `{ bookingId, paymentChoice, saveCardOnFile, bookingAccessToken }`
+//   - Verifies caller ownership via Authorization JWT (for signed-in bookings) or SHA-256 bookingAccessToken (for guest bookings)
+//     BEFORE evaluating checkout or calling Stripe so booking.client_email never leaks to unauthorized callers
 //   - Loads the booking SERVER-SIDE via SUPABASE_SERVICE_ROLE_KEY, then re-derives the chargeable amount with
 //     ../_shared/checkout-guard.ts (launch gate, exact-price check, deposit check). The booking row's own
 //     estimated_total / deposit_amount are client-written claims and are never charged as-is.
@@ -9,6 +11,7 @@
 //   - Returns `{ mode: "error" }` with generic message on Stripe API error (logs detail server-side only)
 
 import { createClient } from "npm:@supabase/supabase-js@2.120.1";
+import { authorizeBookingCaller, extractBearerToken, isMissingTokenColumnError } from "../_shared/booking-auth.ts";
 import { evaluateCheckout, launchGateFrom } from "../_shared/checkout-guard.ts";
 import { SERVER_MENU } from "../_shared/server-menu.ts";
 
@@ -35,6 +38,7 @@ Deno.serve(async (req: Request) => {
     bookingId?: string;
     paymentChoice?: "deposit" | "full";
     saveCardOnFile?: boolean;
+    bookingAccessToken?: string;
   };
   try {
     payload = await req.json();
@@ -62,14 +66,47 @@ Deno.serve(async (req: Request) => {
   }
 
   const adminClient = createClient(supabaseUrl, serviceKey);
-  const { data: booking, error: loadErr } = await adminClient
+  const baseColumns = "id, user_id, service_name, client_email, deposit_amount, estimated_total, status, notes";
+  const fullColumns = `${baseColumns}, booking_access_token_hash, booking_access_token_expires_at`;
+
+  let { data: booking, error: loadErr } = await adminClient
     .from("bookings")
-    .select("id, service_name, client_email, deposit_amount, estimated_total, status, notes")
+    .select(fullColumns)
     .eq("id", bookingId)
     .maybeSingle();
 
+  if (loadErr && isMissingTokenColumnError(loadErr)) {
+    const legacy = await adminClient
+      .from("bookings")
+      .select(baseColumns)
+      .eq("id", bookingId)
+      .maybeSingle();
+    loadErr = legacy.error;
+    booking = legacy.data
+      ? { ...legacy.data, booking_access_token_hash: null, booking_access_token_expires_at: null }
+      : null;
+  }
+
   if (loadErr || !booking) {
     return json({ error: "Booking not found" }, 404);
+  }
+
+  let callerUserId: string | null = null;
+  const bearerJwt = extractBearerToken(req.headers.get("Authorization"));
+  if (bearerJwt) {
+    const { data: authData, error: authErr } = await adminClient.auth.getUser(bearerJwt);
+    if (!authErr && authData?.user?.id) {
+      callerUserId = authData.user.id;
+    }
+  }
+
+  const authCheck = await authorizeBookingCaller({
+    booking,
+    callerUserId,
+    accessToken: typeof payload.bookingAccessToken === "string" ? payload.bookingAccessToken : null,
+  });
+  if (!authCheck.ok) {
+    return json({ error: authCheck.error }, authCheck.status);
   }
 
   // Launch gate and deposit overrides come from the studio's own saved settings, read with the service role.
@@ -99,7 +136,7 @@ Deno.serve(async (req: Request) => {
   const siteUrl = (Deno.env.get("SITE_URL") ?? "https://locdinwithfaith.oilgateai.com").replace(/\/+$/, "");
   const returnUrl = `${siteUrl}/book`;
   const saveCard = !isFull && Boolean(payload.saveCardOnFile);
-  const label = isFull ? `Full payment — ${booking.service_name || "Appointment"}` : `Chair deposit — ${booking.service_name || "Appointment"}`;
+  const label = isFull ? `Full payment â€” ${booking.service_name || "Appointment"}` : `Chair deposit â€” ${booking.service_name || "Appointment"}`;
 
   const params = new URLSearchParams();
   params.set("mode", "payment");
@@ -134,7 +171,7 @@ Deno.serve(async (req: Request) => {
       return json(
         {
           mode: "error",
-          message: "Unable to open card checkout right now. Your booking request is saved with Faith — no card was charged.",
+          message: "Unable to open card checkout right now. Your booking request is saved with Faith â€” no card was charged.",
         },
         502,
       );
@@ -145,7 +182,7 @@ Deno.serve(async (req: Request) => {
     return json(
       {
         mode: "error",
-        message: "Unable to reach card checkout right now. Your booking request is saved with Faith — no card was charged.",
+        message: "Unable to reach card checkout right now. Your booking request is saved with Faith â€” no card was charged.",
       },
       502,
     );
