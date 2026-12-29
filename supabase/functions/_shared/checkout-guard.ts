@@ -84,6 +84,15 @@ function dollars(value: number | string | null | undefined): number {
   return Number.isFinite(n) ? n : NaN;
 }
 
+/** Anchored structured mobile metadata line written by bookingNote(), plus legacy trailing-line fallback. */
+const ANCHORED_MOBILE_RE = /(?:^|\n)\[Mobile address:\s*([^\n\]]+)\]\s*$/i;
+const LEGACY_MOBILE_RE = /(?:^|\n)(Mobile address:\s*[^\n]+\.\s*(?:About \d+ min drive \(estimate\)|Drive estimate|Travel fee\b|\+\$\d+)[^\n]*)\s*$/i;
+
+export function isMobileBookingNote(notes: string | null | undefined): boolean {
+  const text = notes ?? "";
+  return ANCHORED_MOBILE_RE.test(text) || LEGACY_MOBILE_RE.test(text);
+}
+
 /** "Retwist + Style with Wash, Detox" is the line "Retwist + Style" and the add-ons Wash and Detox. */
 export function splitServiceLine(line: string): { base: string; addOns: string[] } {
   const [base, extras] = line.split(/\s+with\s+/i);
@@ -162,7 +171,7 @@ export function evaluateCheckout(input: {
   const addOnTotal = pickedAddOns.reduce((sum, a) => sum + a.price, 0);
   const minTotal = service.minPrice + addOnTotal;
   const exactTotal = service.exactPrice === undefined ? undefined : service.exactPrice + addOnTotal;
-  const mobile = /mobile address:/i.test(booking.notes ?? "");
+  const mobile = isMobileBookingNote(booking.notes);
   const savedDeposit = service.depositSetting ? Number(input.settings?.[service.depositSetting]) : NaN;
   const serverDeposit = Number.isFinite(savedDeposit) && savedDeposit > 0 ? savedDeposit : service.deposit;
 
