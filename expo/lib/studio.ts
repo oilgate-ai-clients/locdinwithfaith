@@ -34,7 +34,6 @@ const DEPOSIT_SETTING: Record<string, string> = {
   reattach: "deposit_reattach",
   fullhead: "deposit_reattach",
   treatment: "deposit_retwist",
-  mobile: "deposit_mobile",
 };
 
 export function parseSavedServices(raw: string | undefined | null): SavedService[] {
