@@ -16,6 +16,7 @@ export type Database = {
     Tables: {
       bookings: {
         Row: {
+          amount_paid?: number | null
           appointment_label: string
           appointment_time: string | null
           cal_booking_uid: string | null
@@ -36,6 +37,7 @@ export type Database = {
           hair_photo_reminded_at: string | null
           id: string
           notes: string
+          payment_choice?: string | null
           proof_path: string | null
           proof_uploaded_at: string | null
           received_notification_sent_at: string | null
@@ -48,6 +50,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          amount_paid?: number | null
           appointment_label?: string
           appointment_time?: string | null
           booking_access_token_expires_at?: string | null
@@ -70,6 +73,7 @@ export type Database = {
           hair_photo_reminded_at?: string | null
           id?: string
           notes?: string
+          payment_choice?: string | null
           proof_path?: string | null
           proof_uploaded_at?: string | null
           received_notification_sent_at?: string | null
@@ -81,6 +85,7 @@ export type Database = {
           user_id?: string | null
         }
         Update: {
+          amount_paid?: number | null
           appointment_label?: string
           appointment_time?: string | null
           booking_access_token_expires_at?: string | null
@@ -103,6 +108,7 @@ export type Database = {
           hair_photo_reminded_at?: string | null
           id?: string
           notes?: string
+          payment_choice?: string | null
           proof_path?: string | null
           proof_uploaded_at?: string | null
           received_notification_sent_at?: string | null

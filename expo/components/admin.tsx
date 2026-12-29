@@ -155,10 +155,12 @@ export function Nothing({ children }: { children: string }) {
 }
 
 export function Problem({ children }: { children?: string }) {
+  const colors = useThemeColors();
   if (!children) return null;
   return (
-    <Text accessibilityLiveRegion="polite" className="font-body-medium text-[13px] leading-[18px] text-primary">
-      {children}
-    </Text>
+    <View accessibilityRole="alert" accessibilityLiveRegion="assertive" className="flex-row items-start gap-[6px]">
+      <SymbolView {...symbolProps("exclamationmark.triangle.fill")} size={15} tintColor={colors.primary} style={{ marginTop: 1 }} />
+      <Text className="flex-1 font-body-medium text-[13px] leading-[18px] text-primary">{children}</Text>
+    </View>
   );
 }

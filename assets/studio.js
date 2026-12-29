@@ -8,8 +8,8 @@
 import { mountStudioDashboard } from './studio-dashboard.js?v=r23-20261216';
 import { inMenuOrder, orderControls, wireServiceOrder } from './service-order.js?v=r26-20261217';
 import { phoenixDate, phoenixISO, addPhoenixDays, openSlots, groupSlotsByPeriod, formatSelectedDay, calendarMarkup, shiftMonth, durationMinutes } from './booking-calendar.js?v=r23-20261216';
-import { mountFaithUniversalPayments } from '../payments/universal-payments.js?v=r24-20261216';
-import { isValidStripePublishableKey, isValidStripePaymentLink, isValidHttpsEndpoint } from '../payments/payments-core.js?v=r24-20261216';
+import { mountFaithUniversalPayments } from '../payments/universal-payments.js?v=r28-20261228';
+import { isValidStripePublishableKey, isValidStripePaymentLink, isValidHttpsEndpoint, parseDepositAmount } from '../payments/payments-core.js?v=r28-20261228';
 import {
   exchangeOgIdForStudioSession,
   submitAdminMagicLink,
@@ -359,10 +359,11 @@ function hasPaymentsConfigured() {
 
 function getDepositAmount(serviceKey) {
   const ov = getServiceOverride(serviceKey);
-  if (ov && Number.isFinite(Number(ov.deposit)) && Number(ov.deposit) > 0) return Number(ov.deposit);
+  if (ov && ov.deposit !== '' && ov.deposit !== null && ov.deposit !== undefined && Number.isFinite(Number(ov.deposit))) {
+    return Math.max(0, Number(ov.deposit));
+  }
   const svc = SERVICES[serviceKey] || SERVICES.retwist;
-  const val = svc.depositKey ? Number(settings[svc.depositKey]) : NaN;
-  return Number.isFinite(val) && val > 0 ? val : svc.defaultDeposit;
+  return svc.depositKey ? parseDepositAmount(settings[svc.depositKey], svc.defaultDeposit) : svc.defaultDeposit;
 }
 
 /* ---------------- Services & Prices model (services_json) ---------------- */
@@ -385,14 +386,14 @@ function buildServicesModel() {
     const base = SERVICES_ORIGINAL[k];
     const ed = SERVICE_EDIT_DEFAULTS[k] || {};
     const sv = byKey[k] || {};
-    const depBase = Number(settings[base.depositKey]);
+    const depBase = parseDepositAmount(settings[base.depositKey], base.defaultDeposit);
     return {
       key: k,
       name: sv.name ?? base.name,
       price: sv.price ?? base.price,
       duration: sv.duration ?? ed.duration ?? '',
       desc: sv.desc ?? ed.desc ?? '',
-      deposit: Number(sv.deposit ?? (Number.isFinite(depBase) && depBase > 0 ? depBase : base.defaultDeposit)),
+      deposit: parseDepositAmount(sv.deposit, depBase),
       active: sv.active !== false,
       custom: false
     };
@@ -1771,7 +1772,15 @@ function showDepositProofStep(info, record) {
     return;
   }
   mountFaithUniversalPayments({
-    root, booking: info, settings, submitRequest, isCurrent,
+    root,
+    booking: info,
+    settings,
+    submitRequest,
+    isCurrent,
+    bookingAccessToken: info.accessToken || null,
+    sessionAccessToken: session?.access_token || null,
+    supabaseUrl: cfg.url || '',
+    supabaseAnonKey: cfg.key || '',
     setStatus: message => { if (isCurrent()) status.textContent = message; }
   });
 }
@@ -2174,9 +2183,16 @@ function renderClientBookings(rows = [], note = '') {
     return;
   }
   list.replaceChildren(...rows.map(row => {
-    const isConfirmed = row.status === 'confirmed';
-    const badgeText = isConfirmed ? 'Confirmed' : 'Pending deposit';
-    const badgeClass = isConfirmed ? 'ok' : 'warn';
+    const statusMeta = {
+      confirmed: { text: 'Confirmed', cls: 'ok' },
+      completed: { text: 'Completed', cls: 'ok' },
+      cancelled: { text: 'Cancelled', cls: 'muted' },
+      no_show: { text: 'No-show', cls: 'muted' },
+      pending_deposit: { text: 'Pending deposit', cls: 'warn' },
+    };
+    const meta = statusMeta[row.status] || statusMeta.pending_deposit;
+    const badgeText = meta.text;
+    const badgeClass = meta.cls;
     const whenText = row.appointment_time
       ? formatDateTime(row.appointment_time)
       : (row.appointment_label || 'Pending date');
@@ -2241,7 +2257,7 @@ function renderClientBookings(rows = [], note = '') {
     const actions = document.createElement('div');
     actions.className = 'client-appt-actions';
 
-    if (!isConfirmed) {
+    if (row.status === 'pending_deposit') {
       const payLink = document.createElement('a');
       payLink.href = '#book';
       payLink.className = 'btn btn-dark btn-sm';
@@ -3341,9 +3357,9 @@ function hydrateAdminSettingsForm() {
     payPill.textContent = ready ? 'Connected' : 'Ready to connect';
   }
 
-  if ($('#set-dep-retwist')) $('#set-dep-retwist').value = settings.deposit_retwist || '20';
-  if ($('#set-dep-all3')) $('#set-dep-all3').value = settings.deposit_all3 || '20';
-  if ($('#set-dep-reattach')) $('#set-dep-reattach').value = settings.deposit_reattach || '50';
+  if ($('#set-dep-retwist')) $('#set-dep-retwist').value = String(parseDepositAmount(settings.deposit_retwist, 20));
+  if ($('#set-dep-all3')) $('#set-dep-all3').value = String(parseDepositAmount(settings.deposit_all3, 20));
+  if ($('#set-dep-reattach')) $('#set-dep-reattach').value = String(parseDepositAmount(settings.deposit_reattach, 50));
 
   const nSet = getNotificationSettings();
   if ($('#set-notif-email')) $('#set-notif-email').value = nSet.ownerEmail || '';
@@ -4253,9 +4269,9 @@ async function ensureAdminBooted() {
         { key: 'stripe_deposit_50_url', value: ($('#set-stripe-50')?.value || '').trim() },
         { key: 'paypal_client_id', value: paypalId },
         { key: 'universal_payments_wallets_json', value: JSON.stringify(wallets) },
-        { key: 'deposit_retwist', value: String(Math.max(0, Number($('#set-dep-retwist')?.value) || 20)) },
-        { key: 'deposit_all3', value: String(Math.max(0, Number($('#set-dep-all3')?.value) || 20)) },
-        { key: 'deposit_reattach', value: String(Math.max(0, Number($('#set-dep-reattach')?.value) || 50)) }
+        { key: 'deposit_retwist', value: String(parseDepositAmount($('#set-dep-retwist')?.value, 20)) },
+        { key: 'deposit_all3', value: String(parseDepositAmount($('#set-dep-all3')?.value, 20)) },
+        { key: 'deposit_reattach', value: String(parseDepositAmount($('#set-dep-reattach')?.value, 50)) }
       ];
       // Keep the Services editor deposits in step with these amounts.
       const saved = parseServicesJson();
