@@ -13,7 +13,7 @@ import { useAdmin } from "@/lib/admin-context";
 import { services as published } from "@/lib/catalog";
 import { useWideStyle } from "@/lib/layout";
 import { money } from "@/lib/pricing";
-import { buildMenu, type MenuEntry, menuToSaved, moveEntry, parseRules, parseSavedServices } from "@/lib/studio";
+import { buildMenu, type MenuEntry, menuToSaved, moveEntry, parseRules, parseSavedServices, validateServiceMenu } from "@/lib/studio";
 import { SETTING } from "@/lib/studio-context";
 
 /** Keeps All 3 (Best Value) permanently at the bottom of the service list. */
@@ -70,10 +70,9 @@ export default function ServicesAdminScreen() {
   }
 
   async function save() {
-    const bad = menu.find((e) => !e.name.trim() || !Number.isFinite(e.deposit) || e.deposit < 0 || e.deposit > 1000);
-    if (bad) return setProblem(`${bad.name.trim() || "A service"} needs a name and a deposit between $0 and $1,000.`);
     const fees = [Number(under), Number(over)];
-    if (fees.some((f) => !Number.isFinite(f) || f < 0)) return setProblem("Enter both travel fees as dollar amounts.");
+    const validationError = validateServiceMenu(menu, fees[0], fees[1]);
+    if (validationError) return setProblem(validationError);
     setSaving(true);
     setProblem(undefined);
 
