@@ -436,3 +436,37 @@ test("Fail-closed guest token migration uses 14-digit timestamp, allows admin-on
   expect(rollbackSql).toContain(priorVerifyFn);
   expect(rollbackSql).toContain(priorUploadFn);
 });
+
+test("Post-rollout server created_at migration enforces now() on non-admin inserts without weakening fail-closed guards", () => {
+  const migrationPath = resolve(REPO_ROOT, "supabase/migrations/20261229170000_enforce_post_rollout_booking_guards.sql");
+  const rollbackInMigrations = resolve(REPO_ROOT, "supabase/migrations/20261229170001_undo_enforce_post_rollout_booking_guards.sql");
+  const rollbackPath = resolve(REPO_ROOT, "supabase/rollbacks/20261229170001_undo_enforce_post_rollout_booking_guards.sql");
+
+  expect(existsSync(migrationPath)).toBe(true);
+  expect(existsSync(rollbackInMigrations)).toBe(false);
+  expect(existsSync(rollbackPath)).toBe(true);
+
+  const migrationSql = readFileSync(migrationPath, "utf8");
+  const rollbackSql = readFileSync(rollbackPath, "utf8");
+  const prevFailClosedSql = readFileSync(
+    resolve(REPO_ROOT, "supabase/migrations/20261229164500_enforce_fail_closed_guest_tokens.sql"),
+    "utf8",
+  );
+
+  // Enforces server-stamped created_at on non-privileged inserts while preserving fail-closed guest tokens.
+  expect(migrationSql).toContain("public.is_studio_admin()");
+  expect(migrationSql).toContain("new.created_at := now();");
+  expect(migrationSql).toContain("raise exception 'Guest bookings require a 64-char hex access token.';");
+
+  // Does not overwrite hardened INSERT RLS or fail-closed helper functions from earlier migrations.
+  expect(migrationSql).not.toContain('create policy "clients insert pending bookings"');
+  expect(migrationSql).not.toContain("create or replace function public.verify_booking_owner_or_token");
+  expect(migrationSql).not.toContain("create or replace function public.can_upload_to_booking");
+
+  // Matching rollback restores exact hash_booking_access_token() from 20261229164500.
+  const prevHashFn = prevFailClosedSql.slice(
+    prevFailClosedSql.indexOf("create or replace function public.hash_booking_access_token()"),
+    prevFailClosedSql.indexOf("revoke all on function public.hash_booking_access_token()"),
+  ).trim();
+  expect(rollbackSql).toContain(prevHashFn);
+});
