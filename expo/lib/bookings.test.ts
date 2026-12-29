@@ -56,9 +56,17 @@ test("Deposits count once confirmed; balance due is the total less the deposit o
   const confirmed = booking({ day: "2026-12-18", estimated_total: 85, deposit_amount: 20 });
   const pending = booking({ day: "2026-12-19", estimated_total: 70, status: "pending_deposit", confirmed_at: null });
   const done = booking({ day: "2026-12-10", estimated_total: 70 });
-  const o = overview([confirmed, pending, done], { [done.id]: { outcome: "completed", at: "" } }, now);
-  expect([o.depositsCollected, o.balancesDue, o.pending.length]).toEqual([40, 65, 1]);
+  const noShow = booking({ day: "2026-12-11", estimated_total: 90, deposit_amount: 20 });
+  const o = overview([confirmed, pending, done, noShow], {
+    [done.id]: { outcome: "completed", at: "" },
+    [noShow.id]: { outcome: "no_show", at: "" },
+  }, now);
+  expect([o.depositsCollected, o.balancesDue, o.pending.length]).toEqual([60, 65, 1]);
   expect(balanceOf(pending, "pending")).toBe(70);
+  expect(balanceOf(confirmed, "confirmed")).toBe(65);
+  expect(balanceOf(done, "completed")).toBe(0);
+  expect(balanceOf(confirmed, "cancelled")).toBe(0);
+  expect(balanceOf(noShow, "no_show")).toBe(0);
 });
 
 test("Repeat client rate is the share of clients with more than one booking", () => {

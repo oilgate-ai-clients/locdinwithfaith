@@ -18,6 +18,7 @@ export interface Booking {
   user_id: string | null;
   duration_minutes: number;
   estimated_total: number | null;
+  confirmed_by?: string | null;
   confirmed_at: string | null;
   proof_path: string | null;
   client_change_request: string;
@@ -122,9 +123,9 @@ export function depositOf(b: Booking): number {
   return depositPaid(b) ? Number(b.deposit_amount) : 0;
 }
 
-/** What is still owed on a visit: the total less a collected deposit. A completed or cancelled visit is settled. */
+/** What is still owed on a visit: the total less a collected deposit. A completed, cancelled, or no-show visit is settled. */
 export function balanceOf(b: Booking, state: State): number {
-  if (state === "completed" || state === "cancelled") return 0;
+  if (state === "completed" || state === "cancelled" || state === "no_show") return 0;
   return Math.max(0, totalOf(b) - depositOf(b));
 }
 
