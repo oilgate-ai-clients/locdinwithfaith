@@ -5,7 +5,6 @@
 import {
   authorizeBookingCaller,
   extractBearerToken,
-  isMissingTokenColumnError,
   type BookingAuthRecord,
 } from "../_shared/booking-auth.ts";
 
@@ -97,8 +96,7 @@ export async function handleBookingPaymentStatusRequest(
   }
 
   const adminClient = deps.createClient(supabaseUrl, serviceKey);
-  const baseColumns = "id, user_id, status";
-  const tokenColumns = `${baseColumns}, booking_access_token_hash, booking_access_token_expires_at`;
+  const tokenColumns = "id, user_id, status, booking_access_token_hash, booking_access_token_expires_at";
   const fullColumns = `${tokenColumns}, paid_at, payment_choice, amount_paid_cents, payment_slot_conflict`;
 
   let { data: booking, error: loadErr } = await adminClient
@@ -125,27 +123,12 @@ export async function handleBookingPaymentStatusRequest(
       : null;
   }
 
-  if (loadErr && isMissingTokenColumnError(loadErr)) {
-    const legacy = await adminClient
-      .from("bookings")
-      .select(baseColumns)
-      .eq("id", bookingId)
-      .maybeSingle();
-    loadErr = legacy.error;
-    booking = legacy.data
-      ? {
-          ...legacy.data,
-          booking_access_token_hash: null,
-          booking_access_token_expires_at: null,
-          paid_at: null,
-          payment_choice: null,
-          amount_paid_cents: null,
-          payment_slot_conflict: false,
-        }
-      : null;
+  if (loadErr) {
+    console.error("Failed to load booking payment status:", loadErr.code, loadErr.message);
+    return json({ error: "Unable to load booking" }, 500);
   }
 
-  if (loadErr || !booking) {
+  if (!booking) {
     return json({ error: "Booking not found" }, 404);
   }
 

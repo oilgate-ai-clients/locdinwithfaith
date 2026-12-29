@@ -4,7 +4,7 @@
 // handles duplicate deliveries idempotently, and confirms atomically via Postgres RPC
 // confirm_booking_payment under pg_advisory_xact_lock(731030).
 
-import { SERVER_MENU } from "../_shared/server-menu.ts";
+import { buildEffectiveServerMenu, SERVER_MENU } from "../_shared/server-menu.ts";
 import {
   extractCompletedCheckoutSession,
   verifyExpectedChargeCents,
@@ -156,14 +156,14 @@ export async function handleStripeWebhookRequest(req: Request, deps: StripeWebho
   const { data: settingRows } = await adminClient
     .from("site_settings")
     .select("key, value")
-    .in("key", ["deposit_retwist", "deposit_all3", "deposit_reattach", "deposit_mobile"]);
+    .in("key", ["services_json", "deposit_retwist", "deposit_all3", "deposit_reattach", "deposit_mobile"]);
   const settings = Object.fromEntries((settingRows ?? []).map((r) => [r.key, r.value]));
 
   const amountCheck = verifyExpectedChargeCents({
     booking,
     paymentChoice: session.paymentChoice,
     amountTotalCents: session.amountTotalCents,
-    menu: SERVER_MENU,
+    menu: buildEffectiveServerMenu(SERVER_MENU, settings),
     settings,
   });
   if (!amountCheck.ok) {

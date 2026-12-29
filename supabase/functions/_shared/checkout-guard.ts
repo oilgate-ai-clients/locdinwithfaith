@@ -16,6 +16,8 @@
 export interface ServerAddOn {
   name: string;
   price: number;
+  /** Add-on names that cannot be combined with this add-on (matches expo/lib/catalog.ts). */
+  replaces?: string[];
 }
 
 export interface ServerService {
@@ -89,6 +91,28 @@ export function splitServiceLine(line: string): { base: string; addOns: string[]
   return { base: (base ?? "").trim(), addOns: extras ? extras.split(",").map((a) => a.trim()).filter(Boolean) : [] };
 }
 
+/**
+ * Resolve add-on names against a service's catalog, rejecting unknown, duplicate, or mutually exclusive add-ons.
+ * Returns null if any add-on is unknown, repeated, or conflicts via `replaces`.
+ */
+export function resolveServerAddOns(service: ServerService, addOnNames: string[]): ServerAddOn[] | null {
+  const picked: ServerAddOn[] = [];
+  const seen = new Set<string>();
+  for (const name of addOnNames) {
+    if (seen.has(name)) return null;
+    const addOn = service.addOns.find((a) => a.name === name);
+    if (!addOn) return null;
+    seen.add(name);
+    picked.push(addOn);
+  }
+  for (const addOn of picked) {
+    if (addOn.replaces?.some((conflict) => seen.has(conflict))) {
+      return null;
+    }
+  }
+  return picked;
+}
+
 export function evaluateCheckout(input: {
   booking: CheckoutBooking;
   paymentChoice: unknown;
@@ -109,12 +133,8 @@ export function evaluateCheckout(input: {
   const { base, addOns } = splitServiceLine(booking.service_name ?? "");
   const service = menu.find((s) => s.name === base);
   if (!service) return refuse("unknown_service");
-  const pickedAddOns: ServerAddOn[] = [];
-  for (const name of addOns) {
-    const addOn = service.addOns.find((a) => a.name === name);
-    if (!addOn) return refuse("unknown_service");
-    pickedAddOns.push(addOn);
-  }
+  const pickedAddOns = resolveServerAddOns(service, addOns);
+  if (!pickedAddOns) return refuse("unknown_service");
 
   const addOnTotal = pickedAddOns.reduce((sum, a) => sum + a.price, 0);
   const minTotal = service.minPrice + addOnTotal;
