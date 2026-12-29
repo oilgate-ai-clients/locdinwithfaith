@@ -12,8 +12,16 @@
 
 import { createClient } from "npm:@supabase/supabase-js@2.120.1";
 import { authorizeBookingCaller, extractBearerToken, isMissingTokenColumnError } from "../_shared/booking-auth.ts";
-import { evaluateCheckout, launchGateFrom } from "../_shared/checkout-guard.ts";
+import { buildCheckoutIdempotencyKey, evaluateCheckout, launchGateFrom } from "../_shared/checkout-guard.ts";
 import { SERVER_MENU } from "../_shared/server-menu.ts";
+
+function isMissingPaymentColumnError(
+  err: { code?: string | null; message?: string | null } | null | undefined,
+): boolean {
+  if (!err) return false;
+  if (err.code === "42703" || err.code === "PGRST204") return true;
+  return /stripe_checkout_session_id|paid_at|payment_choice|amount_paid_cents|payment_slot_conflict/i.test(err.message ?? "");
+}
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -67,13 +75,26 @@ Deno.serve(async (req: Request) => {
 
   const adminClient = createClient(supabaseUrl, serviceKey);
   const baseColumns = "id, user_id, service_name, client_email, deposit_amount, estimated_total, status, notes";
-  const fullColumns = `${baseColumns}, booking_access_token_hash, booking_access_token_expires_at`;
+  const tokenColumns = `${baseColumns}, booking_access_token_hash, booking_access_token_expires_at`;
+  const fullColumns = `${tokenColumns}, paid_at, stripe_checkout_session_id`;
 
   let { data: booking, error: loadErr } = await adminClient
     .from("bookings")
     .select(fullColumns)
     .eq("id", bookingId)
     .maybeSingle();
+
+  if (loadErr && isMissingPaymentColumnError(loadErr)) {
+    const withoutPayment = await adminClient
+      .from("bookings")
+      .select(tokenColumns)
+      .eq("id", bookingId)
+      .maybeSingle();
+    loadErr = withoutPayment.error;
+    booking = withoutPayment.data
+      ? { ...withoutPayment.data, paid_at: null, stripe_checkout_session_id: null }
+      : null;
+  }
 
   if (loadErr && isMissingTokenColumnError(loadErr)) {
     const legacy = await adminClient
@@ -83,7 +104,7 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
     loadErr = legacy.error;
     booking = legacy.data
-      ? { ...legacy.data, booking_access_token_hash: null, booking_access_token_expires_at: null }
+      ? { ...legacy.data, booking_access_token_hash: null, booking_access_token_expires_at: null, paid_at: null, stripe_checkout_session_id: null }
       : null;
   }
 
@@ -125,6 +146,7 @@ Deno.serve(async (req: Request) => {
   });
   if (!verdict.ok) {
     // No Stripe call, no session, no payment intent. The request stays saved for Faith to confirm.
+    if (verdict.reason === "already_paid") return json({ error: "Booking has already been paid" }, 409);
     if (verdict.reason === "not_awaiting_payment") return json({ error: "Booking is not awaiting payment" }, 409);
     return json({ mode: "pending_setup", reason: verdict.reason, message: verdict.message });
   }
@@ -156,12 +178,20 @@ Deno.serve(async (req: Request) => {
     params.set("customer_creation", "always");
   }
 
+  const idempotencyKey = buildCheckoutIdempotencyKey({
+    bookingId,
+    paymentChoice: verdict.choice,
+    amountCents,
+    saveCard,
+  });
+
   try {
     const res = await fetch("https://api.stripe.com/v1/checkout/sessions", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${stripeKey}`,
         "Content-Type": "application/x-www-form-urlencoded",
+        "Idempotency-Key": idempotencyKey,
       },
       body: params.toString(),
     });
@@ -176,6 +206,17 @@ Deno.serve(async (req: Request) => {
         502,
       );
     }
+
+    if (session.id) {
+      const { error: saveErr } = await adminClient
+        .from("bookings")
+        .update({ stripe_checkout_session_id: session.id })
+        .eq("id", bookingId);
+      if (saveErr && !isMissingPaymentColumnError(saveErr)) {
+        console.error("Failed to record stripe_checkout_session_id:", saveErr.message);
+      }
+    }
+
     return json({ mode: "stripe_redirect", sessionId: session.id, url: session.url });
   } catch (err) {
     console.error("Stripe checkout exception:", err);
