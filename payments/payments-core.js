@@ -47,8 +47,25 @@ export function isValidHttpsEndpoint(raw) {
   }
 }
 
+export function parseDepositAmount(raw, fallback = 20) {
+  if (raw === null || raw === undefined || (typeof raw === 'string' && raw.trim() === '')) {
+    return fallback;
+  }
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) ? Math.max(0, parsed) : fallback;
+}
+
+export function isValidCheckoutRedirectUrl(raw) {
+  try {
+    const u = new URL(String(raw || '').trim());
+    return u.protocol === 'https:' && !u.username && !u.password;
+  } catch {
+    return false;
+  }
+}
+
 export function calculateDepositQuote(booking = {}) {
-  const depositDollars = Math.max(0, Number(booking.depositAmount) || 20);
+  const depositDollars = parseDepositAmount(booking.depositAmount, 20);
   const depositCents = Math.round(depositDollars * 100);
   const estimatedTotalDollars = booking.estimatedTotal !== null && booking.estimatedTotal !== undefined && Number.isFinite(Number(booking.estimatedTotal))
     ? Math.max(depositDollars, Number(booking.estimatedTotal))
@@ -67,45 +84,26 @@ export function calculateDepositQuote(booking = {}) {
   };
 }
 
-export function buildDepositPaymentIntentPayload({ booking = {}, clientName = '', clientEmail = '', clientPhone = '' } = {}) {
-  const quote = calculateDepositQuote(booking);
-  return {
+export function buildBookingCheckoutPayload({ booking = {}, bookingAccessToken = null } = {}) {
+  const payload = {
     bookingId: String(booking.id || '').trim(),
-    serviceName: quote.serviceName,
-    appointmentTime: booking.timeIso || null,
-    amountCents: quote.depositCents,
-    currency: quote.currency,
-    clientName: String(clientName || booking.name || '').trim(),
-    clientEmail: String(clientEmail || booking.email || '').trim().toLowerCase(),
-    clientPhone: String(clientPhone || booking.phone || '').trim()
+    paymentChoice: 'deposit'
   };
+  const token = String(bookingAccessToken ?? booking.accessToken ?? '').trim();
+  if (token) payload.bookingAccessToken = token;
+  return payload;
 }
 
-export function validatePaymentsConfig(config = {}, { depositAmount = 20 } = {}) {
-  const pk = String(config.stripePublishableKey || '').trim();
-  const endpoint = String(config.paymentIntentEndpoint || '').trim();
-  const paymentLink = depositAmount >= 50
-    ? String(config.stripePaymentLink50 || '').trim()
-    : String(config.stripePaymentLink20 || '').trim();
-
-  const hasElements = pk.startsWith('pk_live_') && isValidStripePublishableKey(pk) && isValidHttpsEndpoint(endpoint);
-  const hasPaymentLink = isValidStripePaymentLink(paymentLink) && !new URL(paymentLink).pathname.startsWith('/test_');
-  const paypalClientId = String(config.paypalVenmo?.clientId || '').trim();
-
-  let checkoutMode = 'setup_required';
-  if (hasElements) {
-    checkoutMode = 'stripe_elements';
-  } else if (hasPaymentLink) {
-    checkoutMode = 'stripe_payment_link';
-  }
+export function validatePaymentsConfig(config = {}) {
+  const supabaseUrl = String(config.supabaseUrl || '').trim();
+  const hasServerCheckout = isValidHttpsEndpoint(supabaseUrl);
 
   return {
-    checkoutMode,
-    readyForElements: hasElements,
-    readyForPaymentLink: hasPaymentLink,
-    readyForPayPal: Boolean(paypalClientId && config.paypalVenmo?.enabled),
-    paymentLinkUrl: hasPaymentLink ? paymentLink : '',
-    isLiveKey: pk.startsWith('pk_live_')
+    checkoutMode: hasServerCheckout ? 'server_checkout' : 'pending_setup',
+    checkoutEndpoint: hasServerCheckout
+      ? `${supabaseUrl.replace(/\/+$/, '')}/functions/v1/create-booking-checkout`
+      : '',
+    showPaymentMarks: false
   };
 }
 
