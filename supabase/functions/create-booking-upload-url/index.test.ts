@@ -2,6 +2,7 @@
 // Compatible with both `deno test` (via Deno.test) and `bun test`.
 
 import { sha256Hex } from "../_shared/booking-auth.ts";
+import { SECURITY_HEADERS } from "../_shared/security-headers.ts";
 import { handleRequest, type UploadSupabaseClientLike } from "./handler.ts";
 
 const registerTest: (name: string, fn: () => void | Promise<void>) => void = (() => {
@@ -46,6 +47,7 @@ function makeDeps(opts: {
   usersByJwt?: Record<string, { id: string; email?: string }>;
   adminEmails?: string[];
   missingTokenColumns?: boolean;
+  extraEnv?: Record<string, string>;
 }) {
   const signedCalls: Array<{ bucket: string; path: string }> = [];
   const adminEmails = new Set((opts.adminEmails ?? []).map((e) => e.toLowerCase()));
@@ -123,11 +125,12 @@ function makeDeps(opts: {
     deps: {
       createAdminClient: () => client,
       getEnv: (key: string) =>
-        key === "SUPABASE_URL"
+        opts.extraEnv?.[key] ??
+        (key === "SUPABASE_URL"
           ? "https://example.supabase.co"
           : key === "SUPABASE_SERVICE_ROLE_KEY"
             ? "service-role-test-key"
-            : undefined,
+            : undefined),
       nowMs: () => NOW_MS,
       randomId: () => "abc123def456",
     },
@@ -326,4 +329,97 @@ registerTest("rejects invalid bookingId, unsupported bucket, or disallowed file 
   assertEquals((await handleRequest(postReq({ bookingId: BOOKING_ID, bucket: "site-images", fileExt: "jpg" }), deps)).status, 400);
   assertEquals((await handleRequest(postReq({ bookingId: BOOKING_ID, bucket: "hair-photos", fileExt: "html" }), deps)).status, 400);
   assert(signedCalls.length === 0, "no signed URL should be issued for invalid requests");
+});
+
+function assertAllSecurityHeaders(headers: Headers, context: string): void {
+  for (const [name, expected] of Object.entries(SECURITY_HEADERS)) {
+    assertEquals(headers.get(name), expected, `${context}: header ${name}`);
+  }
+  assertEquals(headers.get("Vary"), "Origin", `${context}: header Vary`);
+}
+
+registerTest("enforces strict origin CORS and 6/6 security headers + Cache-Control: no-store on OPTIONS and POST", async () => {
+  const { deps } = makeDeps({ booking: null });
+
+  // Allowed production origin on OPTIONS -> 204 + echoed ACAO + 6/6 security headers.
+  const allowedOptRes = await handleRequest(
+    new Request("https://example.supabase.co/functions/v1/create-booking-upload-url", {
+      method: "OPTIONS",
+      headers: { Origin: "https://locdinwithfaith.com" },
+    }),
+    deps,
+  );
+  assertEquals(allowedOptRes.status, 204);
+  assertEquals(allowedOptRes.headers.get("Access-Control-Allow-Origin"), "https://locdinwithfaith.com");
+  assertAllSecurityHeaders(allowedOptRes.headers, "OPTIONS allowed origin");
+
+  // Allowed production origin on POST -> echoed ACAO + 6/6 security headers.
+  const allowedPostRes = await handleRequest(
+    new Request("https://example.supabase.co/functions/v1/create-booking-upload-url", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://locdinwithfaith.com" },
+      body: JSON.stringify({ bookingId: "not-a-uuid", bucket: "hair-photos", fileExt: "jpg" }),
+    }),
+    deps,
+  );
+  assertEquals(allowedPostRes.status, 400);
+  assertEquals(allowedPostRes.headers.get("Access-Control-Allow-Origin"), "https://locdinwithfaith.com");
+  assertAllSecurityHeaders(allowedPostRes.headers, "POST allowed origin");
+
+  // Untrusted origin on OPTIONS -> 403 + no ACAO + 6/6 security headers.
+  const evilOptRes = await handleRequest(
+    new Request("https://example.supabase.co/functions/v1/create-booking-upload-url", {
+      method: "OPTIONS",
+      headers: { Origin: "https://evil.example" },
+    }),
+    deps,
+  );
+  assertEquals(evilOptRes.status, 403);
+  assertEquals(evilOptRes.headers.get("Access-Control-Allow-Origin"), null);
+  assertAllSecurityHeaders(evilOptRes.headers, "OPTIONS evil origin");
+
+  // Untrusted origin on POST -> omits ACAO (never "*") + 6/6 security headers.
+  const evilPostRes = await handleRequest(
+    new Request("https://example.supabase.co/functions/v1/create-booking-upload-url", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://evil.example" },
+      body: JSON.stringify({ bookingId: "not-a-uuid", bucket: "hair-photos", fileExt: "jpg" }),
+    }),
+    deps,
+  );
+  assertEquals(evilPostRes.status, 400);
+  assertEquals(evilPostRes.headers.get("Access-Control-Allow-Origin"), null);
+  assertAllSecurityHeaders(evilPostRes.headers, "POST evil origin");
+
+  // Non-browser request without Origin -> omits ACAO + preserves 6/6 security headers.
+  const noOriginRes = await handleRequest(
+    postReq({ bookingId: "not-a-uuid", bucket: "hair-photos", fileExt: "jpg" }),
+    deps,
+  );
+  assertEquals(noOriginRes.status, 400);
+  assertEquals(noOriginRes.headers.get("Access-Control-Allow-Origin"), null);
+  assertAllSecurityHeaders(noOriginRes.headers, "POST no origin");
+
+  // Localhost origin blocked by default, allowed when ALLOW_LOCALHOST_CORS=true.
+  const localhostBlocked = await handleRequest(
+    new Request("https://example.supabase.co/functions/v1/create-booking-upload-url", {
+      method: "OPTIONS",
+      headers: { Origin: "http://localhost:8081" },
+    }),
+    deps,
+  );
+  assertEquals(localhostBlocked.status, 403);
+  assertEquals(localhostBlocked.headers.get("Access-Control-Allow-Origin"), null);
+
+  const devDeps = makeDeps({ booking: null, extraEnv: { ALLOW_LOCALHOST_CORS: "true" } }).deps;
+  const localhostAllowed = await handleRequest(
+    new Request("https://example.supabase.co/functions/v1/create-booking-upload-url", {
+      method: "OPTIONS",
+      headers: { Origin: "http://localhost:8081" },
+    }),
+    devDeps,
+  );
+  assertEquals(localhostAllowed.status, 204);
+  assertEquals(localhostAllowed.headers.get("Access-Control-Allow-Origin"), "http://localhost:8081");
+  assertAllSecurityHeaders(localhostAllowed.headers, "OPTIONS localhost dev");
 });

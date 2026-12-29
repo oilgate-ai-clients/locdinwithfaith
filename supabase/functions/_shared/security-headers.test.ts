@@ -10,6 +10,14 @@ import {
   matchAllowedOrigin,
   resolveAllowedOrigins,
 } from "./security-headers.ts";
+import {
+  handleBookingPaymentStatusRequest,
+  type PaymentStatusAdminClient,
+} from "../booking-payment-status/handler.ts";
+import {
+  handleStripeWebhookRequest,
+  type WebhookAdminClient,
+} from "../stripe-checkout-webhook/handler.ts";
 
 const registerTest: (name: string, fn: () => void | Promise<void>) => void = (() => {
   const deno = (globalThis as { Deno?: { test?: (name: string, fn: () => void | Promise<void>) => void } }).Deno;
@@ -135,4 +143,147 @@ registerTest("6. ALLOWED_ORIGINS overrides defaults and ignores wildcard * or ma
   );
   assertEquals(headers["Access-Control-Allow-Origin"], "https://staging.locdinwithfaith.com");
   assertEquals(matchAllowedOrigin("https://locdinwithfaith.com", env), null);
+});
+
+registerTest("7. booking-payment-status handler enforces strict origin CORS and 6/6 security headers", async () => {
+  const noopClient: PaymentStatusAdminClient = {
+    auth: {
+      async getUser() {
+        return { data: { user: null }, error: { message: "Invalid JWT" } };
+      },
+    },
+    from() {
+      return {
+        select() {
+          return {
+            eq() {
+              return {
+                async maybeSingle() {
+                  return { data: null, error: null };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+
+  const deps = {
+    createClient: () => noopClient,
+    getEnv: (key: string) =>
+      ({
+        SUPABASE_URL: "https://example.supabase.co",
+        SUPABASE_SERVICE_ROLE_KEY: "synthetic-key",
+      })[key],
+  };
+
+  const allowedOpt = await handleBookingPaymentStatusRequest(
+    new Request("https://example.supabase.co/functions/v1/booking-payment-status", {
+      method: "OPTIONS",
+      headers: { Origin: "https://locdinwithfaith.com" },
+    }),
+    deps,
+  );
+  assertEquals(allowedOpt.status, 204);
+  assertEquals(allowedOpt.headers.get("Access-Control-Allow-Origin"), "https://locdinwithfaith.com");
+  assertAllSecurityHeaders(allowedOpt.headers, "booking-payment-status OPTIONS allowed");
+
+  const evilOpt = await handleBookingPaymentStatusRequest(
+    new Request("https://example.supabase.co/functions/v1/booking-payment-status", {
+      method: "OPTIONS",
+      headers: { Origin: "https://evil.example" },
+    }),
+    deps,
+  );
+  assertEquals(evilOpt.status, 403);
+  assertEquals(evilOpt.headers.get("Access-Control-Allow-Origin"), null);
+  assertAllSecurityHeaders(evilOpt.headers, "booking-payment-status OPTIONS evil");
+
+  const allowedPost = await handleBookingPaymentStatusRequest(
+    new Request("https://example.supabase.co/functions/v1/booking-payment-status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://locdinwithfaith.com" },
+      body: JSON.stringify({ bookingId: "not-a-uuid" }),
+    }),
+    deps,
+  );
+  assertEquals(allowedPost.status, 400);
+  assertEquals(allowedPost.headers.get("Access-Control-Allow-Origin"), "https://locdinwithfaith.com");
+  assertAllSecurityHeaders(allowedPost.headers, "booking-payment-status POST allowed");
+
+  const noOriginPost = await handleBookingPaymentStatusRequest(
+    new Request("https://example.supabase.co/functions/v1/booking-payment-status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bookingId: "not-a-uuid" }),
+    }),
+    deps,
+  );
+  assertEquals(noOriginPost.status, 400);
+  assertEquals(noOriginPost.headers.get("Access-Control-Allow-Origin"), null);
+  assertAllSecurityHeaders(noOriginPost.headers, "booking-payment-status POST no-origin");
+});
+
+registerTest("8. stripe-checkout-webhook handler emits 6/6 security headers + Cache-Control: no-store without CORS", async () => {
+  const noopClient: WebhookAdminClient = {
+    from() {
+      return {
+        select() {
+          return {
+            eq() {
+              return {
+                async maybeSingle() {
+                  return { data: null, error: null };
+                },
+              };
+            },
+            async in() {
+              return { data: [], error: null };
+            },
+          };
+        },
+      };
+    },
+    async rpc() {
+      return { data: null, error: null };
+    },
+  };
+
+  const deps = {
+    createClient: () => noopClient,
+    getEnv: (key: string) =>
+      ({
+        STRIPE_WEBHOOK_SECRET: "whsec_test_synthetic_fixture_only",
+        SUPABASE_URL: "https://example.supabase.co",
+        SUPABASE_SERVICE_ROLE_KEY: "synthetic-key",
+      })[key],
+  };
+
+  const postRes = await handleStripeWebhookRequest(
+    new Request("https://example.supabase.co/functions/v1/stripe-checkout-webhook", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://locdinwithfaith.com" },
+      body: "{}",
+    }),
+    deps,
+  );
+  assertEquals(postRes.status, 400);
+  assertEquals(postRes.headers.get("Access-Control-Allow-Origin"), null);
+  for (const [name, expected] of Object.entries(SECURITY_HEADERS)) {
+    assertEquals(postRes.headers.get(name), expected, `stripe-checkout-webhook POST: header ${name}`);
+  }
+
+  const getRes = await handleStripeWebhookRequest(
+    new Request("https://example.supabase.co/functions/v1/stripe-checkout-webhook", {
+      method: "GET",
+      headers: { Origin: "https://evil.example" },
+    }),
+    deps,
+  );
+  assertEquals(getRes.status, 405);
+  assertEquals(getRes.headers.get("Access-Control-Allow-Origin"), null);
+  for (const [name, expected] of Object.entries(SECURITY_HEADERS)) {
+    assertEquals(getRes.headers.get(name), expected, `stripe-checkout-webhook GET: header ${name}`);
+  }
 });

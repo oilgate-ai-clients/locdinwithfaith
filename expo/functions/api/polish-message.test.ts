@@ -103,11 +103,15 @@ describe("polish-message Cloudflare Pages Function CORS and security headers", (
     expectAllSecurityHeaders(allowedRes.headers);
   });
 
-  test("all five edge handlers remove wildcard CORS and wire security headers", () => {
+  test("all edge handlers remove wildcard CORS and wire security headers", () => {
     const repoRoot = resolve(import.meta.dir, "../../..");
     const allHandlers = [
       "expo/functions/api/polish-message.ts",
       "supabase/functions/create-booking-checkout/index.ts",
+      "supabase/functions/create-booking-upload-url/index.ts",
+      "supabase/functions/create-booking-upload-url/handler.ts",
+      "supabase/functions/booking-payment-status/handler.ts",
+      "supabase/functions/stripe-checkout-webhook/handler.ts",
       "supabase/functions/ogid-admin-session/index.ts",
       "supabase/functions/polish-client-message/index.ts",
       "supabase/functions/send-booking-notification/handler.ts",
@@ -120,6 +124,10 @@ describe("polish-message Cloudflare Pages Function CORS and security headers", (
 
     const supabaseHandlers = [
       "supabase/functions/create-booking-checkout/index.ts",
+      "supabase/functions/create-booking-upload-url/index.ts",
+      "supabase/functions/create-booking-upload-url/handler.ts",
+      "supabase/functions/booking-payment-status/handler.ts",
+      "supabase/functions/stripe-checkout-webhook/handler.ts",
       "supabase/functions/ogid-admin-session/index.ts",
       "supabase/functions/polish-client-message/index.ts",
       "supabase/functions/send-booking-notification/handler.ts",
@@ -131,6 +139,9 @@ describe("polish-message Cloudflare Pages Function CORS and security headers", (
 
     const supabaseEntrypoints = [
       "supabase/functions/create-booking-checkout/index.ts",
+      "supabase/functions/create-booking-upload-url/index.ts",
+      "supabase/functions/booking-payment-status/index.ts",
+      "supabase/functions/stripe-checkout-webhook/index.ts",
       "supabase/functions/ogid-admin-session/index.ts",
       "supabase/functions/send-booking-notification/index.ts",
     ];

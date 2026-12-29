@@ -6,12 +6,7 @@ import {
   extractBearerToken,
   type BookingAuthRecord,
 } from "../_shared/booking-auth.ts";
-
-export const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+import { handleCorsPreflight, jsonResponse } from "../_shared/security-headers.ts";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ALLOWED_BUCKETS = new Set(["hair-photos", "deposit-proofs"]);
@@ -61,13 +56,6 @@ export interface HandlerDeps {
   randomId?: () => string;
 }
 
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
-  });
-}
-
 function defaultRandomId(): string {
   const bytes = new Uint8Array(6);
   crypto.getRandomValues(bytes);
@@ -75,7 +63,9 @@ function defaultRandomId(): string {
 }
 
 export async function handleRequest(req: Request, deps: HandlerDeps): Promise<Response> {
-  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  const getEnv = (key: string) => deps.getEnv(key) ?? "";
+  if (req.method === "OPTIONS") return handleCorsPreflight(req, { getEnv });
+  const json = (body: unknown, status = 200) => jsonResponse(req, body, status, { getEnv });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
   let payload: {

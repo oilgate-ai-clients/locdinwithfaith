@@ -7,12 +7,7 @@ import {
   extractBearerToken,
   type BookingAuthRecord,
 } from "../_shared/booking-auth.ts";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+import { handleCorsPreflight, jsonResponse } from "../_shared/security-headers.ts";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -55,13 +50,6 @@ export interface BookingPaymentStatusDeps {
   nowMs?: () => number;
 }
 
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
-  });
-}
-
 function defaultGetEnv(key: string): string | undefined {
   const denoEnv = (globalThis as { Deno?: { env?: { get?: (k: string) => string | undefined } } }).Deno?.env;
   if (denoEnv?.get) return denoEnv.get(key);
@@ -73,7 +61,10 @@ export async function handleBookingPaymentStatusRequest(
   req: Request,
   deps: BookingPaymentStatusDeps,
 ): Promise<Response> {
-  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  const rawGetEnv = deps.getEnv ?? defaultGetEnv;
+  const getEnv = (key: string) => rawGetEnv(key) ?? "";
+  if (req.method === "OPTIONS") return handleCorsPreflight(req, { getEnv });
+  const json = (body: unknown, status = 200) => jsonResponse(req, body, status, { getEnv });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
   let payload: { bookingId?: string; bookingAccessToken?: string };
@@ -88,9 +79,8 @@ export async function handleBookingPaymentStatusRequest(
     return json({ error: "Valid bookingId is required" }, 400);
   }
 
-  const getEnv = deps.getEnv ?? defaultGetEnv;
-  const supabaseUrl = (getEnv("SUPABASE_URL") ?? "").trim();
-  const serviceKey = (getEnv("SUPABASE_SERVICE_ROLE_KEY") ?? "").trim();
+  const supabaseUrl = getEnv("SUPABASE_URL").trim();
+  const serviceKey = getEnv("SUPABASE_SERVICE_ROLE_KEY").trim();
   if (!supabaseUrl || !serviceKey) {
     return json({ error: "Server configuration incomplete" }, 500);
   }

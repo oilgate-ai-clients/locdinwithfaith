@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 
 import { sha256Hex } from "../../supabase/functions/_shared/booking-auth";
 import { buildCheckoutIdempotencyKey, evaluateCheckout } from "../../supabase/functions/_shared/checkout-guard";
+import { SECURITY_HEADERS } from "../../supabase/functions/_shared/security-headers";
 import { SERVER_MENU } from "../../supabase/functions/_shared/server-menu";
 import { computeStripeHmacHex, verifyStripeSignature } from "../../supabase/functions/_shared/stripe-webhook";
 import {
@@ -792,4 +793,94 @@ test("Migration, rollback, Edge Function imports, and book.tsx wiring satisfy al
   expect(bookSrc).toContain("booking?: string");
   expect(bookSrc).toContain("saveGuestBookingToken(getGuestTokenStorage(), bookingId, bookingAccessToken)");
   expect(bookSrc).toContain('params.checkout === "success" && checkoutReturnState === "confirmed"');
+});
+
+test("booking-payment-status enforces strict CORS and 6/6 security headers, and stripe-checkout-webhook emits 6/6 security headers with no CORS", async () => {
+  const expectAllSecurityHeaders = (headers: Headers) => {
+    for (const [name, expected] of Object.entries(SECURITY_HEADERS)) {
+      expect(headers.get(name)).toBe(expected);
+    }
+  };
+
+  const noopStatusClient: PaymentStatusAdminClient = {
+    auth: {
+      async getUser() {
+        return { data: { user: null }, error: { message: "Invalid JWT" } };
+      },
+    },
+    from() {
+      return {
+        select() {
+          return {
+            eq() {
+              return {
+                async maybeSingle() {
+                  return { data: null, error: null };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+
+  const statusDeps = {
+    createClient: () => noopStatusClient,
+    getEnv: (k: string) =>
+      ({ SUPABASE_URL: "https://example.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "synthetic-key" })[k],
+  };
+
+  // Allowed origin OPTIONS -> 204 + echoed ACAO + 6/6 security headers + Vary: Origin.
+  const allowedOpt = await handleBookingPaymentStatusRequest(
+    new Request("https://example.supabase.co/functions/v1/booking-payment-status", {
+      method: "OPTIONS",
+      headers: { Origin: "https://locdinwithfaith.com" },
+    }),
+    statusDeps,
+  );
+  expect(allowedOpt.status).toBe(204);
+  expect(allowedOpt.headers.get("Access-Control-Allow-Origin")).toBe("https://locdinwithfaith.com");
+  expect(allowedOpt.headers.get("Vary")).toBe("Origin");
+  expectAllSecurityHeaders(allowedOpt.headers);
+
+  // Untrusted origin OPTIONS -> 403 + no ACAO + 6/6 security headers.
+  const evilOpt = await handleBookingPaymentStatusRequest(
+    new Request("https://example.supabase.co/functions/v1/booking-payment-status", {
+      method: "OPTIONS",
+      headers: { Origin: "https://evil.example" },
+    }),
+    statusDeps,
+  );
+  expect(evilOpt.status).toBe(403);
+  expect(evilOpt.headers.get("Access-Control-Allow-Origin")).toBeNull();
+  expect(evilOpt.headers.get("Vary")).toBe("Origin");
+  expectAllSecurityHeaders(evilOpt.headers);
+
+  // POST without Origin -> omits ACAO + preserves 6/6 security headers.
+  const noOriginPost = await handleBookingPaymentStatusRequest(
+    new Request("https://example.supabase.co/functions/v1/booking-payment-status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bookingId: "not-a-uuid" }),
+    }),
+    statusDeps,
+  );
+  expect(noOriginPost.status).toBe(400);
+  expect(noOriginPost.headers.get("Access-Control-Allow-Origin")).toBeNull();
+  expectAllSecurityHeaders(noOriginPost.headers);
+
+  // Server-to-server Stripe webhook emits 6/6 security headers + Cache-Control: no-store and NO Access-Control-Allow-Origin.
+  const webhookEnv = createFakeWebhookEnv([]);
+  const webhookRes = await handleStripeWebhookRequest(
+    new Request("https://example.supabase.co/functions/v1/stripe-checkout-webhook", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://locdinwithfaith.com" },
+      body: "{}",
+    }),
+    webhookEnv.deps,
+  );
+  expect(webhookRes.status).toBe(400);
+  expect(webhookRes.headers.get("Access-Control-Allow-Origin")).toBeNull();
+  expectAllSecurityHeaders(webhookRes.headers);
 });
