@@ -1,9 +1,10 @@
--- Rollback for 20261229100000_restrict_guest_storage_uploads.sql
--- Restores the exact prior public.can_upload_to_booking function and both storage.objects
--- INSERT policies from supabase/migrations/20261227190500_harden_booking_ownership.sql.
+-- Rollback for 20261229170000_restrict_guest_storage_uploads.sql
+-- Restores the exact prior public.can_upload_to_booking function (from
+-- supabase/migrations/20261229164500_enforce_fail_closed_guest_tokens.sql) and both
+-- storage.objects INSERT policies from supabase/migrations/20261227190500_harden_booking_ownership.sql.
 -- Placed in supabase/rollbacks/ (NOT supabase/migrations/) so it is only run manually if needed.
 
--- 1. Restore prior public.can_upload_to_booking(text, text[]) from 20261227190500_harden_booking_ownership.sql.
+-- 1. Restore prior public.can_upload_to_booking(text, text[]) from 20261229164500_enforce_fail_closed_guest_tokens.sql.
 create or replace function public.can_upload_to_booking(
   p_object_name text,
   p_allowed_statuses text[] default array['pending_deposit']
@@ -44,8 +45,8 @@ begin
     return v_uid is not null and v_uid = v_booking.user_id;
   end if;
 
-  if v_booking.booking_access_token_hash is null then
-    return true;
+  if v_booking.booking_access_token_hash is null or trim(v_booking.booking_access_token_hash) = '' then
+    return false;
   end if;
 
   return v_booking.booking_access_token_expires_at is not null

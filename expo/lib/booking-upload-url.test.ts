@@ -218,7 +218,7 @@ describe("create-booking-upload-url handler", () => {
     expect(adminOk.status).toBe(200);
   });
 
-  test("enforces allowed booking statuses per bucket and preserves legacy tokenless guest compatibility", async () => {
+  test("enforces allowed booking statuses per bucket and fails closed on tokenless guest bookings", async () => {
     const tokenlessGuest: BookingUploadRecord = {
       id: BOOKING_ID,
       user_id: null,
@@ -227,12 +227,19 @@ describe("create-booking-upload-url handler", () => {
       booking_access_token_expires_at: null,
     };
 
-    // Legacy tokenless guest succeeds on pending_deposit
-    const legacyOk = await handleCreateBookingUploadUrl(
+    // Unauthenticated tokenless guest booking fails closed with 403
+    const unauthTokenless = await handleCreateBookingUploadUrl(
       { bookingId: BOOKING_ID, bucket: "deposit-proofs", filename: "legacy-proof.jpg" },
       makeDeps(tokenlessGuest),
     );
-    expect(legacyOk.status).toBe(200);
+    expect(unauthTokenless.status).toBe(403);
+
+    // Studio admin retains access on tokenless bookings
+    const adminTokenless = await handleCreateBookingUploadUrl(
+      { bookingId: BOOKING_ID, bucket: "deposit-proofs", filename: "legacy-proof.jpg" },
+      makeDeps(tokenlessGuest, { callerUserId: ADMIN_USER, isStudioAdmin: async () => true }),
+    );
+    expect(adminTokenless.status).toBe(200);
 
     // Confirmed booking rejects deposit-proofs (409) but allows hair-photos (200)
     const confirmedBooking: BookingUploadRecord = {

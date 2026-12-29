@@ -3,6 +3,7 @@
  */
 
 :root { --bar: 0px; }
+html { scroll-padding-top: 112px; scroll-padding-bottom: 84px; }
 
 /* ---------- Header (clean, balanced at 360px/390px/1440px) ---------- */
 .site-h {
@@ -13,36 +14,76 @@
   border-bottom: 1px solid var(--pink-border);
 }
 .site-h .wrap {
-  height: 68px;
-  padding-inline: 12px;
-  gap: 8px;
+  min-height: 60px;
+  padding: 6px 12px 0;
+  gap: 0 8px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
 }
-@media (min-width: 900px) {
-  .site-h .wrap { height: 76px; padding-inline: 40px; gap: 20px; }
-}
 .site-h .logo {
+  order: 1;
   flex: 1 1 auto;
   min-width: 0;
-  max-width: calc(100% - 182px);
+  max-width: calc(100% - 144px);
+  min-height: 48px;
   overflow: hidden;
   display: inline-flex;
   align-items: center;
 }
-@media (min-width: 980px) {
-  .site-h .logo { flex: 0 0 auto; max-width: none; overflow: visible; }
+.site-h .hbtns {
+  order: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  min-height: 48px;
+}
+.site-h .snav-wrap {
+  order: 3;
+  flex: 1 0 100%;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  position: relative;
+  border-top: 1px solid var(--line);
+  margin-top: 4px;
+  overflow: hidden;
 }
 .site-h .snav {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
   gap: 2px;
   align-items: center;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
 }
+.site-h .snav::-webkit-scrollbar { display: none; }
 .site-h .snav a {
   position: relative;
-  padding: 9px 11px;
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 11px;
+  display: inline-flex;
+  align-items: center;
   white-space: nowrap;
+  color: var(--muted);
   transition: color .18s ease;
+}
+.site-h .snav a:hover,
+.site-h .snav a.on,
+.site-h .snav a[aria-current="page"] {
+  color: var(--cream);
+}
+.site-h .snav a.on,
+.site-h .snav a[aria-current="page"] {
+  font-weight: 600;
 }
 .site-h .snav a::after {
   content: "";
@@ -63,11 +104,46 @@
   opacity: 1;
   transform: scaleX(1);
 }
-.site-h .hbtns {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 0 0 auto;
+.site-h .snav-chev {
+  flex: 0 0 28px;
+  width: 28px;
+  min-height: 44px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--pink-chrome);
+  background: var(--overlay-bar);
+  font-size: 20px;
+  line-height: 1;
+  padding: 0;
+  transition: color .15s ease;
+}
+.site-h .snav-chev:hover { color: var(--cream); }
+@media (min-width: 980px) {
+  html { scroll-padding-top: 84px; }
+  .site-h .wrap {
+    flex-wrap: nowrap;
+    height: 76px;
+    padding: 0 40px;
+    gap: 20px;
+  }
+  .site-h .logo {
+    order: 0;
+    flex: 0 0 auto;
+    max-width: none;
+    min-height: 0;
+    overflow: visible;
+  }
+  .site-h .snav-wrap {
+    order: 0;
+    flex: 0 1 auto;
+    width: auto;
+    border-top: 0;
+    margin-top: 0;
+  }
+  .site-h .hbtns {
+    order: 0;
+    min-height: 0;
+  }
 }
 .site-h .btn-nav {
   background: var(--pink);
@@ -160,21 +236,11 @@
 .site-acct-switch button { text-align: center; font-size: 13px; }
 .site-acct-switch button[aria-current="true"] { background: var(--pink-tint-bg); color: var(--pink-chrome); }
 .site-acct-menu .site-acct-signout { color: var(--pink-chrome); border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; margin-top: 4px; }
-.site-h .menu-btn {
-  width: 44px;
-  height: 44px;
-  flex: 0 0 44px;
-  border-radius: var(--r-pill);
-  border: 1px solid var(--pink-border);
-  color: var(--cream);
-}
 @media (max-width: 420px) {
   .site-h .wrap { padding-inline: 12px; }
   .site-h .hbtns { gap: 6px; }
   .site-h .btn-nav { padding: 0 11px; font-size: 12.5px; }
 }
-.mnav { inset: 68px 0 0 0; padding: 24px 20px; }
-.mnav a.mnav-sub { font-family: var(--sans); font-size: 16px; color: var(--pink-chrome); padding: 14px 0; }
 
 /* ---------- Switchable Flyer-Inspired Brand Logos ---------- */
 .fl-logo {

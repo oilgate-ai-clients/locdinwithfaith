@@ -1,5 +1,7 @@
--- Defensive SQL verification script for 20261227190500_harden_booking_ownership.sql
--- Run against a staging Supabase/PostgreSQL database after applying the migration.
+-- Defensive SQL verification script for 20261227190500_harden_booking_ownership.sql,
+-- 20261229164500_enforce_fail_closed_guest_tokens.sql, and
+-- 20261229170000_restrict_guest_storage_uploads.sql.
+-- Run against a staging Supabase/PostgreSQL database after applying all three migrations.
 -- Wrapped in BEGIN ... ROLLBACK so zero test data persists.
 
 begin;
@@ -21,11 +23,15 @@ declare
   v_failed_as_expected boolean := false;
   v_status text;
 begin
-  -- Seed synthetic auth users if missing so FK on bookings.user_id is satisfied.
+  -- Seed synthetic auth users and a synthetic studio admin if missing.
   insert into auth.users (id, email)
   values (v_user_a, 'user-a-test@example.com'),
          (v_user_b, 'user-b-test@example.com')
   on conflict (id) do nothing;
+
+  insert into public.studio_admins (email)
+  values ('admin-test@example.com')
+  on conflict (email) do nothing;
 
   -- Seed User A's pending booking.
   insert into public.bookings (
@@ -45,13 +51,50 @@ begin
     'Test Slot Confirmed', 20, 'confirmed', 'site_request'
   );
 
-  -- 0a. Guest booking insert WITHOUT a token (NULL/omitted) must succeed cleanly (DB-first deploy compatibility).
+  -- 0a. Non-admin guest booking insert WITHOUT a token (NULL or blank) must be rejected.
+  perform set_config('request.jwt.claims', json_build_object('role', 'anon')::text, true);
+
+  v_failed_as_expected := false;
+  begin
+    insert into public.bookings (
+      id, user_id, client_name, client_email, service_name,
+      appointment_label, deposit_amount, status, source
+    ) values (
+      gen_random_uuid(), null, 'Tokenless Guest', 'tokenless-guest@example.com', 'Retwist + Style',
+      'Test Slot Tokenless', 20, 'pending_deposit', 'site_request'
+    );
+  exception when others then
+    v_failed_as_expected := true;
+  end;
+  if not v_failed_as_expected then
+    raise exception 'FAIL: non-admin guest booking insert with NULL token hash should have been rejected';
+  end if;
+
+  v_failed_as_expected := false;
+  begin
+    insert into public.bookings (
+      id, user_id, client_name, client_email, service_name,
+      appointment_label, deposit_amount, status, source, booking_access_token_hash
+    ) values (
+      gen_random_uuid(), null, 'Blank Token Guest', 'blank-token-guest@example.com', 'Retwist + Style',
+      'Test Slot Blank Token', 20, 'pending_deposit', 'site_request', '   '
+    );
+  exception when others then
+    v_failed_as_expected := true;
+  end;
+  if not v_failed_as_expected then
+    raise exception 'FAIL: non-admin guest booking insert with blank token hash should have been rejected';
+  end if;
+
+  -- 0a-admin. Studio admin (is_studio_admin()) may still insert a tokenless calendar block.
+  perform set_config('request.jwt.claims', json_build_object('role', 'authenticated', 'email', 'admin-test@example.com')::text, true);
+
   insert into public.bookings (
     id, user_id, client_name, client_email, service_name,
     appointment_label, deposit_amount, status, source
   ) values (
-    v_booking_tokenless, null, 'Legacy Guest', 'legacy-guest@example.com', 'Retwist + Style',
-    'Test Slot Legacy', 20, 'pending_deposit', 'site_request'
+    v_booking_tokenless, null, 'Admin Block', 'admin-test@example.com', 'Retwist + Style',
+    'Test Slot Admin Block', 20, 'pending_deposit', 'site_request'
   );
 
   select booking_access_token_hash, booking_access_token_expires_at
@@ -60,10 +103,14 @@ begin
    where id = v_booking_tokenless;
 
   if v_stored_hash is not null or v_stored_expiry is not null then
-    raise exception 'FAIL: tokenless guest booking should keep NULL token hash and expiry';
+    raise exception 'FAIL: admin-created tokenless calendar block should keep NULL token hash and expiry';
   end if;
 
+  -- Reset JWT claims to anon for subsequent guest insert tests.
+  perform set_config('request.jwt.claims', json_build_object('role', 'anon')::text, true);
+
   -- 0b. Malformed non-empty guest token must still be rejected.
+  v_failed_as_expected := false;
   begin
     insert into public.bookings (
       id, user_id, client_name, client_email, service_name,
@@ -203,23 +250,37 @@ begin
     raise exception 'FAIL: guest path traversal upload was allowed';
   end if;
 
-  -- 4. Legacy/tokenless guest flow: anon direct storage uploads are rejected (must use signed upload URLs),
-  --    while 2-arg RPC calls remain compatible with pre-migration tokenless rows.
+  -- 4. Tokenless guest/admin-block bookings fail closed for unauthenticated callers.
   if public.can_upload_to_booking(v_booking_tokenless::text || '/proof.png', array['pending_deposit']) then
-    raise exception 'FAIL: anon direct deposit-proof upload on tokenless guest booking must be rejected';
+    raise exception 'FAIL: unauthenticated upload to tokenless booking should be rejected';
   end if;
 
-  if not public.attach_deposit_proof(v_booking_tokenless, v_booking_tokenless::text || '/proof.png') then
-    raise exception 'FAIL: tokenless guest 2-arg attach_deposit_proof failed';
+  if public.attach_deposit_proof(v_booking_tokenless, v_booking_tokenless::text || '/proof.png') then
+    raise exception 'FAIL: unauthenticated 2-arg attach_deposit_proof on tokenless booking should be rejected';
+  end if;
+
+  if public.attach_deposit_proof(v_booking_tokenless, v_booking_tokenless::text || '/proof.png', v_raw_token) then
+    raise exception 'FAIL: unauthenticated 3-arg attach_deposit_proof on tokenless booking should be rejected';
   end if;
 
   if public.can_upload_to_booking(v_booking_tokenless::text || '/hair-1.jpg', array['pending_deposit', 'confirmed']) then
-    raise exception 'FAIL: anon direct hair-photo upload on tokenless guest booking must be rejected';
+    raise exception 'FAIL: unauthenticated hair-photo upload to tokenless booking should be rejected';
   end if;
 
-  if not public.attach_hair_photo(v_booking_tokenless, v_booking_tokenless::text || '/hair-1.jpg') then
-    raise exception 'FAIL: tokenless guest 2-arg attach_hair_photo failed';
+  if public.attach_hair_photo(v_booking_tokenless, v_booking_tokenless::text || '/hair-1.jpg') then
+    raise exception 'FAIL: unauthenticated 2-arg attach_hair_photo on tokenless booking should be rejected';
   end if;
+
+  if public.attach_hair_photo(v_booking_tokenless, v_booking_tokenless::text || '/hair-1.jpg', v_raw_token) then
+    raise exception 'FAIL: unauthenticated 3-arg attach_hair_photo on tokenless booking should be rejected';
+  end if;
+
+  -- 4b. Studio admin retains access to tokenless bookings.
+  perform set_config('request.jwt.claims', json_build_object('sub', gen_random_uuid()::text, 'role', 'authenticated', 'email', 'admin-test@example.com')::text, true);
+  if not public.can_upload_to_booking(v_booking_tokenless::text || '/proof.png', array['pending_deposit']) then
+    raise exception 'FAIL: studio admin should retain upload access on tokenless bookings';
+  end if;
+  perform set_config('request.jwt.claims', json_build_object('role', 'anon')::text, true);
 
   -- 5. Tokenized guest authorization test as anon: direct storage uploads via can_upload_to_booking
   --    must return false (guests upload via create-booking-upload-url signed upload URLs), while
