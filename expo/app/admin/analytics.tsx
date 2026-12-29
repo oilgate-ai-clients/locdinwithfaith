@@ -68,7 +68,7 @@ export default function AnalyticsScreen() {
             stats={[
               { label: "Bookings", value: String(a.bookings) },
               { label: "Booked value", value: usd(a.booked) },
-              { label: "Deposits received", value: usd(a.collected) },
+              { label: "Payments received", value: usd(a.collected) },
               { label: "Balances still owed", value: usd(a.balanceDue) },
               { label: "Completed visits", value: String(a.completed) },
               { label: "Average booked visit", value: usd(a.averageBooked) },
@@ -84,8 +84,8 @@ export default function AnalyticsScreen() {
               <Fact label="Pending requests" value={String(o.pending.length)} />
               <Fact label="Booked this week (by appointment date)" value={usd(o.weekBooked)} />
               <Fact label="Booked this month (by appointment date)" value={usd(o.monthBooked)} />
-              <Fact label="Deposits received this week (by confirmation date)" value={usd(o.weekCollected)} />
-              <Fact label="Deposits received this month (by confirmation date)" value={usd(o.monthCollected)} />
+              <Fact label="Payments received this week (by confirmation date)" value={usd(o.weekCollected)} />
+              <Fact label="Payments received this month (by confirmation date)" value={usd(o.monthCollected)} />
               {o.unrecordedBalances ? <Fact label="Balances on completed visits with no payment record" value={usd(o.unrecordedBalances)} /> : null}
               <Fact label="Studio visits (period)" value={String(a.studio)} />
               <Fact label="Mobile visits (period)" value={String(a.mobile)} />

@@ -188,6 +188,13 @@ export function checkoutRoutes(q: Pick<Quote, "needsChoice" | "exact" | "total" 
   };
 }
 
+/** Keeps the chosen payment route aligned with what the server accepts (auto-switches to full when deposit is closed). */
+export function reconcilePaymentChoice(current: "deposit" | "full", routes: CheckoutRoutes): "deposit" | "full" {
+  if (!routes.deposit && routes.full) return "full";
+  if (current === "full" && !routes.full) return "deposit";
+  return current;
+}
+
 /** Explains why online deposit checkout is unavailable, distinguishing legacy under-$1 deposits from price coverage. */
 export function depositNoticeFor(
   q: Pick<Quote, "needsChoice" | "deposit" | "serviceMin"> | undefined,

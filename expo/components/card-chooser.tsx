@@ -351,20 +351,20 @@ export function CardLogoChooser({ activeLogoKey }: { activeLogoKey?: string }) {
   const gridW = Math.max(120, Math.floor((stageWidth - 34) / 2) - 14);
   return (
     <View nativeID="card-logo-options" testID="card-logo-options" onLayout={(e: LayoutChangeEvent) => setStageWidth(e.nativeEvent.layout.width || 393)} style={{ width: "100%", maxWidth: 520, alignSelf: "center", backgroundColor: MT.bg, borderWidth: 1, borderColor: MT.line, borderRadius: 18, overflow: "hidden" }}>
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6, paddingHorizontal: 12, paddingVertical: 5, height: 34, borderBottomWidth: 1, borderBottomColor: "rgba(210,201,188,0.55)" }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 6, paddingHorizontal: 12, paddingVertical: 5, minHeight: 48, borderBottomWidth: 1, borderBottomColor: "rgba(210,201,188,0.55)" }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
           {([["all", "All", CARD_DESIGNS.length], ["saved", "Saved", savedPairCount], ["qr", "QR", CARD_DESIGNS.length], ["decided", "Decided", decidedCount]] as Array<[FilterKey, string, number]>).map(([k, lbl, n]) => {
             const on = activeFilter === k;
             return (
-              <Pressable key={k} testID={`filter-${k}`} accessibilityRole="button" onPress={() => { setActiveFilter(k); setFrontIdx(0); setBackIdx(0); }} style={{ paddingVertical: 2, borderBottomWidth: on ? 2 : 0, borderBottomColor: MT.ink }}>
+              <Pressable key={k} testID={`filter-${k}`} accessibilityRole="button" accessibilityState={{ selected: on }} aria-selected={on} onPress={() => { setActiveFilter(k); setFrontIdx(0); setBackIdx(0); }} style={{ minHeight: 44, minWidth: 44, paddingVertical: 2, alignItems: "center", justifyContent: "center", borderBottomWidth: on ? 2 : 0, borderBottomColor: MT.ink }}>
                 <Text style={{ fontSize: 11.5, fontWeight: on ? "700" : "500", color: on ? MT.ink : MT.muted }}>{lbl}<Text style={{ fontSize: 10, opacity: 0.75, color: on ? MT.ink : MT.muted }}> {n}</Text></Text>
               </Pressable>
             );
           })}
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: "#e4ddd1", padding: 2, borderRadius: 10 }}>
-          <Pressable testID="mode-slider" accessibilityRole="button" accessibilityLabel="Slider view" onPress={() => setViewMode("slider")} style={{ width: 25, height: 22, borderRadius: 8, backgroundColor: viewMode === "slider" ? MT.ink : "transparent", alignItems: "center", justifyContent: "center" }}><SliderIcon color={viewMode === "slider" ? "#fff" : MT.muted} /></Pressable>
-          <Pressable testID="mode-grid" accessibilityRole="button" accessibilityLabel="Grid view" onPress={() => setViewMode("grid")} style={{ width: 25, height: 22, borderRadius: 8, backgroundColor: viewMode === "grid" ? MT.ink : "transparent", alignItems: "center", justifyContent: "center" }}><GridIcon color={viewMode === "grid" ? "#fff" : MT.muted} /></Pressable>
+          <Pressable testID="mode-slider" accessibilityRole="button" accessibilityLabel="Slider view" accessibilityState={{ selected: viewMode === "slider" }} aria-selected={viewMode === "slider"} onPress={() => setViewMode("slider")} style={{ minWidth: 44, minHeight: 44, borderRadius: 8, backgroundColor: viewMode === "slider" ? MT.ink : "transparent", alignItems: "center", justifyContent: "center" }}><SliderIcon color={viewMode === "slider" ? "#fff" : MT.muted} /></Pressable>
+          <Pressable testID="mode-grid" accessibilityRole="button" accessibilityLabel="Grid view" accessibilityState={{ selected: viewMode === "grid" }} aria-selected={viewMode === "grid"} onPress={() => setViewMode("grid")} style={{ minWidth: 44, minHeight: 44, borderRadius: 8, backgroundColor: viewMode === "grid" ? MT.ink : "transparent", alignItems: "center", justifyContent: "center" }}><GridIcon color={viewMode === "grid" ? "#fff" : MT.muted} /></Pressable>
         </View>
       </View>
 
@@ -382,18 +382,18 @@ export function CardLogoChooser({ activeLogoKey }: { activeLogoKey?: string }) {
               return (
                 <View key={`f-${d.id}`} style={{ width: slideW, gap: 2, opacity: active ? 1 : 0.62, transform: [{ scale: active ? 1 : 0.94 }] }}>
                   <FrontFace design={d} logo={previewLogo} w={slideW} />
-                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 2, height: 22 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 2, minHeight: 44 }}>
                     <Text numberOfLines={1} style={{ flex: 1, fontSize: 11, fontWeight: "600", color: MT.ink }}><Text style={{ color: MT.muted, fontWeight: "600" }}>{String(i + 1).padStart(2, "0")} </Text>{d.name}</Text>
-                    <Pressable testID={`fav-front-${d.id}`} accessibilityRole="button" accessibilityLabel={on ? `Remove front star for ${d.name}` : `Save front star for ${d.name}`} onPress={() => toggleFrontFav(d.id)} style={{ minWidth: 26, minHeight: 24, alignItems: "center", justifyContent: "center" }}><StarIcon on={on} /></Pressable>
+                    <Pressable testID={`fav-front-${d.id}`} accessibilityRole="button" accessibilityLabel={on ? `Remove front star for ${d.name}` : `Save front star for ${d.name}`} accessibilityState={{ selected: on }} aria-selected={on} onPress={() => toggleFrontFav(d.id)} style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}><StarIcon on={on} /></Pressable>
                   </View>
                 </View>
               );
             })}
           </ScrollView>
 
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 14, marginVertical: 2, height: 24 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 14, marginVertical: 2, minHeight: 44 }}>
             <View style={{ flex: 1 }} />
-            <Pressable testID="toggle-linked" accessibilityRole="button" onPress={() => { const next = !linked; if (next && fCur) { const m = bList.findIndex((x) => x.d.id === fCur.d.id); if (m >= 0) scrollBackTo(m); } update({ ...shortlist, linked: next }); }} style={{ height: 22, paddingHorizontal: 10, borderRadius: 999, borderWidth: 1, borderColor: linked ? MT.ink : "#c9bfb1", backgroundColor: linked ? MT.ink : MT.surface, flexDirection: "row", alignItems: "center", gap: 4 }}>
+            <Pressable testID="toggle-linked" accessibilityRole="button" accessibilityState={{ selected: linked }} aria-selected={linked} onPress={() => { const next = !linked; if (next && fCur) { const m = bList.findIndex((x) => x.d.id === fCur.d.id); if (m >= 0) scrollBackTo(m); } update({ ...shortlist, linked: next }); }} style={{ minHeight: 44, minWidth: 44, paddingHorizontal: 10, borderRadius: 999, borderWidth: 1, borderColor: linked ? MT.ink : "#c9bfb1", backgroundColor: linked ? MT.ink : MT.surface, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4 }}>
               <ChainIcon color={linked ? "#fff" : MT.ink} />
               <Text style={{ fontSize: 10, fontWeight: "600", color: linked ? "#fff" : MT.ink }}>{linked ? "Linked" : "Mix"}</Text>
             </Pressable>
@@ -409,24 +409,24 @@ export function CardLogoChooser({ activeLogoKey }: { activeLogoKey?: string }) {
               return (
                 <View key={`b-${d.id}`} style={{ width: slideW, gap: 2, opacity: active ? 1 : 0.62, transform: [{ scale: active ? 1 : 0.94 }] }}>
                   <BackFace design={d} logo={previewLogo} w={slideW} qrOn={qrOn} />
-                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 2, height: 22 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 2, minHeight: 44 }}>
                     <Text numberOfLines={1} style={{ flex: 1, fontSize: 11, fontWeight: "600", color: MT.ink }}><Text style={{ color: MT.muted, fontWeight: "600" }}>{String(i + 1).padStart(2, "0")} </Text>{d.name}</Text>
-                    <Pressable testID={`fav-back-${d.id}`} accessibilityRole="button" accessibilityLabel={on ? `Remove back star for ${d.name}` : `Save back star for ${d.name}`} onPress={() => toggleBackFav(d.id)} style={{ minWidth: 26, minHeight: 24, alignItems: "center", justifyContent: "center" }}><StarIcon on={on} /></Pressable>
+                    <Pressable testID={`fav-back-${d.id}`} accessibilityRole="button" accessibilityLabel={on ? `Remove back star for ${d.name}` : `Save back star for ${d.name}`} accessibilityState={{ selected: on }} aria-selected={on} onPress={() => toggleBackFav(d.id)} style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}><StarIcon on={on} /></Pressable>
                   </View>
                 </View>
               );
             })}
           </ScrollView>
           <View style={{ marginHorizontal: 8, marginTop: 4, marginBottom: 4, padding: 10, gap: 7, borderRadius: 18, backgroundColor: "#f7f3ec", borderWidth: 1, borderColor: MT.line }}>
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6, minHeight: 28 }}>
-              <Pressable testID="pick-btn" accessibilityRole="button" disabled={!(fCur && bCur)} onPress={togglePick} style={{ height: 28, paddingHorizontal: 10, borderRadius: 10, borderWidth: 1, borderColor: isPicked ? MT.ink : "#c9bfb1", backgroundColor: isPicked ? MT.ink : "#fff", justifyContent: "center" }}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6, minHeight: 44 }}>
+              <Pressable testID="pick-btn" accessibilityRole="button" accessibilityState={{ selected: isPicked, disabled: !(fCur && bCur) }} aria-selected={isPicked} disabled={!(fCur && bCur)} onPress={togglePick} style={{ minHeight: 44, minWidth: 44, paddingHorizontal: 10, borderRadius: 10, borderWidth: 1, borderColor: isPicked ? MT.ink : "#c9bfb1", backgroundColor: isPicked ? MT.ink : "#fff", alignItems: "center", justifyContent: "center" }}>
                 <Text style={{ fontSize: 11, fontWeight: "700", color: isPicked ? "#fff" : MT.ink }}>{pickLabel}</Text>
               </Pressable>
               <Text style={{ flex: 1, fontSize: 10.5, color: MT.muted, marginLeft: 4 }}>{syncMsg || (activeLogoKey ? `Logo: ${activeLogoKey}` : "")}</Text>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                <Pressable testID="front-prev" accessibilityRole="button" accessibilityLabel="Previous" onPress={() => go(-1)} style={{ width: 24, height: 24, alignItems: "center", justifyContent: "center" }}><Text style={{ fontSize: 16, fontWeight: "600", color: MT.ink }}>‹</Text></Pressable>
+                <Pressable testID="front-prev" accessibilityRole="button" accessibilityLabel="Previous" onPress={() => go(-1)} style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}><Text style={{ fontSize: 16, fontWeight: "600", color: MT.ink }}>‹</Text></Pressable>
                 <Text style={{ fontSize: 11.5, fontWeight: "600", color: MT.ink }}>{navLabel}</Text>
-                <Pressable testID="front-next" accessibilityRole="button" accessibilityLabel="Next" onPress={() => go(1)} style={{ width: 24, height: 24, alignItems: "center", justifyContent: "center" }}><Text style={{ fontSize: 16, fontWeight: "600", color: MT.ink }}>›</Text></Pressable>
+                <Pressable testID="front-next" accessibilityRole="button" accessibilityLabel="Next" onPress={() => go(1)} style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}><Text style={{ fontSize: 16, fontWeight: "600", color: MT.ink }}>›</Text></Pressable>
               </View>
             </View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -435,7 +435,7 @@ export function CardLogoChooser({ activeLogoKey }: { activeLogoKey?: string }) {
                 {MINI_LOGOS.map((l) => {
                   const on = previewLogo === l.id;
                   return (
-                    <Pressable key={l.id} testID={`logo-preview-${l.id}`} accessibilityRole="button" onPress={() => setPreviewLogo(l.id)} style={{ height: 24, paddingHorizontal: 8, borderRadius: 9, backgroundColor: on ? MT.ink : "transparent", flexDirection: "row", alignItems: "center", gap: 4 }}>
+                    <Pressable key={l.id} testID={`logo-preview-${l.id}`} accessibilityRole="button" accessibilityState={{ selected: on }} aria-selected={on} onPress={() => setPreviewLogo(l.id)} style={{ minHeight: 44, minWidth: 44, paddingHorizontal: 8, borderRadius: 9, backgroundColor: on ? MT.ink : "transparent", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4 }}>
                       {l.id !== "none" ? <MiniLogo id={l.id} color={on ? "#fff" : "#3a352f"} size={12} /> : null}
                       <Text style={{ fontSize: 10.5, fontWeight: "600", color: on ? "#fff" : "#3a352f" }}>{l.name}</Text>
                     </Pressable>
@@ -446,8 +446,8 @@ export function CardLogoChooser({ activeLogoKey }: { activeLogoKey?: string }) {
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <Text style={{ width: 54, fontSize: 10, fontWeight: "700", letterSpacing: 0.6, textTransform: "uppercase", color: "#3c3731" }}>QR Code</Text>
               <View style={{ flexDirection: "row", width: 128, backgroundColor: MT.track, borderRadius: 12, borderWidth: 1, borderColor: "#cfc6b8", padding: 2, gap: 2 }}>
-                <Pressable testID="qr-off" accessibilityRole="button" onPress={() => update({ ...shortlist, qrOn: false })} style={{ flex: 1, height: 24, borderRadius: 9, backgroundColor: !qrOn ? MT.ink : "transparent", alignItems: "center", justifyContent: "center" }}><Text style={{ fontSize: 11, fontWeight: "600", color: !qrOn ? "#fff" : "#3a352f" }}>Off</Text></Pressable>
-                <Pressable testID="qr-on" accessibilityRole="button" onPress={() => update({ ...shortlist, qrOn: true })} style={{ flex: 1, height: 24, borderRadius: 9, backgroundColor: qrOn ? MT.ink : "transparent", alignItems: "center", justifyContent: "center" }}><Text style={{ fontSize: 11, fontWeight: "600", color: qrOn ? "#fff" : "#3a352f" }}>On</Text></Pressable>
+                <Pressable testID="qr-off" accessibilityRole="button" accessibilityState={{ selected: !qrOn }} aria-selected={!qrOn} onPress={() => update({ ...shortlist, qrOn: false })} style={{ flex: 1, minHeight: 44, minWidth: 44, borderRadius: 9, backgroundColor: !qrOn ? MT.ink : "transparent", alignItems: "center", justifyContent: "center" }}><Text style={{ fontSize: 11, fontWeight: "600", color: !qrOn ? "#fff" : "#3a352f" }}>Off</Text></Pressable>
+                <Pressable testID="qr-on" accessibilityRole="button" accessibilityState={{ selected: qrOn }} aria-selected={qrOn} onPress={() => update({ ...shortlist, qrOn: true })} style={{ flex: 1, minHeight: 44, minWidth: 44, borderRadius: 9, backgroundColor: qrOn ? MT.ink : "transparent", alignItems: "center", justifyContent: "center" }}><Text style={{ fontSize: 11, fontWeight: "600", color: qrOn ? "#fff" : "#3a352f" }}>On</Text></Pressable>
               </View>
             </View>
           </View>
@@ -459,9 +459,9 @@ export function CardLogoChooser({ activeLogoKey }: { activeLogoKey?: string }) {
             return (
               <View key={`g-${d.id}`} style={{ width: gridW + 14, backgroundColor: MT.surface, borderWidth: 1, borderColor: MT.line, borderRadius: 14, padding: 7, gap: 6 }}>
                 <FrontFace design={d} logo={previewLogo} w={gridW} />
-                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 4, minHeight: 44 }}>
                   <Text numberOfLines={1} style={{ flex: 1, fontSize: 11, fontWeight: "600", color: MT.ink }}>{String(i + 1).padStart(2, "0")} {d.name}</Text>
-                  <Pressable onPress={() => toggleFrontFav(d.id)} style={{ minWidth: 24, minHeight: 22, alignItems: "center", justifyContent: "center" }}><StarIcon on={on} /></Pressable>
+                  <Pressable testID={`fav-grid-${d.id}`} accessibilityRole="button" accessibilityLabel={on ? `Remove grid star for ${d.name}` : `Save grid star for ${d.name}`} accessibilityState={{ selected: on }} aria-selected={on} onPress={() => toggleFrontFav(d.id)} style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}><StarIcon on={on} /></Pressable>
                 </View>
               </View>
             );

@@ -9,6 +9,18 @@
     (function () {
       var hash = location.hash || '';
       var search = location.search || '';
+      var params = new URLSearchParams(search);
+      if (params.get('ogid') === '1') {
+        var hasOgIdPkce = Boolean(params.get('code') && params.get('state'));
+        var hasOgIdError = Boolean(params.get('error') || params.get('error_code'));
+        if (hasOgIdPkce || hasOgIdError) {
+          params.set('auth_target', 'admin');
+          location.replace('/?' + params.toString());
+          return;
+        }
+        location.replace('/#admin');
+        return;
+      }
       var isAuthReturn =
         hash.indexOf('access_token=') !== -1 ||
         hash.indexOf('refresh_token=') !== -1 ||
@@ -18,9 +30,8 @@
         hash.indexOf('type=signup') !== -1 ||
         hash.indexOf('type=recovery') !== -1 ||
         hash.indexOf('type=email') !== -1 ||
-        /[?&](code|token_hash|error|ogid|authorization_id)=/i.test(search);
+        /[?&](code|token_hash|error|authorization_id)=/i.test(search);
       if (isAuthReturn) {
-        var params = new URLSearchParams(search);
         params.set('auth_target', 'admin');
         location.replace('/?' + params.toString() + hash);
         return;

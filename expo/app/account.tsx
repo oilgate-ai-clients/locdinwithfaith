@@ -15,7 +15,7 @@ import { useToast } from "@/components/ui/Toast";
 import { clientPhotoSignedUrl, dialNumber, readMyBookings, readMyClientPhotos, readMyProfile, requestChange, saveMyProfile, uploadClientPhoto } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { appointmentLabel } from "@/lib/availability";
-import { type Booking, canTipOrReview as completedVisit, isBlock, serviceParts, splitByTime, startOf, stateLabel, stateOf } from "@/lib/bookings";
+import { type Booking, canTipOrReview as completedVisit, isBlock, serviceParts, splitByTime, startOf, stateLabel, stateOf, visitKind } from "@/lib/bookings";
 import { readable } from "@/lib/layout";
 import { useStudio } from "@/lib/studio-context";
 import { type ThemeMode, useThemePreference } from "@/lib/theme";
@@ -179,7 +179,7 @@ export default function AccountScreen() {
       pathname: "/book",
       // Rebooking repeats the past visit's own location (and service, when it is still on the menu); /book no longer
       // assumes Studio for a link that doesn't say so.
-      params: { location: /mobile address:/i.test(booking.notes) ? "mobile" : "studio", ...(match ? { service: match.key } : {}) },
+      params: { location: visitKind(booking), ...(match ? { service: match.key } : {}) },
     });
   }
 

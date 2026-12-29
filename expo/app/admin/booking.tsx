@@ -13,7 +13,7 @@ import { useAdmin } from "@/lib/admin-context";
 import { dialNumber, plainError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { appointmentLabel, bookingDays, phoenixInstant, slotsForDay } from "@/lib/availability";
-import { balanceOf, clientNote, depositPaid, isBlock, mobileAddress, type Outcome, serviceParts, startOf, stateLabel, stateOf, totalOf, travelFeeOf, visitKind } from "@/lib/bookings";
+import { balanceOf, clientNote, depositOf, depositPaid, isBlock, mobileAddress, type Outcome, paymentChoiceOf, serviceParts, startOf, stateLabel, stateOf, totalOf, travelFeeOf, visitKind } from "@/lib/bookings";
 import { readable } from "@/lib/layout";
 import { durationLabel } from "@/lib/pricing";
 import { useStudio } from "@/lib/studio-context";
@@ -68,7 +68,13 @@ export default function BookingScreen() {
   const confirm = () =>
     run(async () => {
       if (admin.outcomes[booking.id]) await admin.setOutcome(booking.id, undefined);
-      await admin.patchBooking(booking.id, { status: "confirmed", confirmed_by: auth.email, confirmed_at: new Date().toISOString() });
+      const paidAmount = paymentChoiceOf(booking) === "full" ? totalOf(booking) : Number(booking.deposit_amount);
+      await admin.patchBooking(booking.id, {
+        status: "confirmed",
+        confirmed_by: auth.email,
+        confirmed_at: new Date().toISOString(),
+        amount_paid: paidAmount,
+      });
     }, "Booking confirmed");
 
   const close = (outcome: Outcome) =>
@@ -109,7 +115,11 @@ export default function BookingScreen() {
             {mobile ? <Fact label="Address" value={mobileAddress(booking) ?? "Not given"} /> : null}
             {mobile ? <Fact label="Travel fee" value={travelFeeOf(booking) !== undefined ? usd(travelFeeOf(booking) ?? 0) : "Not quoted"} /> : null}
             <Fact label="Estimated total" value={usd(totalOf(booking))} />
-            <Fact label="Deposit" value={`${usd(booking.deposit_amount)} · ${depositPaid(booking) ? "received" : "not received"}`} />
+            <Fact label="Payment mode" value={paymentChoiceOf(booking) === "full" ? "Pay in full" : "Deposit"} />
+            <Fact
+              label={paymentChoiceOf(booking) === "full" ? "Paid in full" : "Deposit"}
+              value={`${usd(depositPaid(booking) ? depositOf(booking) : paymentChoiceOf(booking) === "full" ? totalOf(booking) : booking.deposit_amount)} · ${depositPaid(booking) ? "received" : "not received"}`}
+            />
             <Fact label="Balance due" value={usd(balanceOf(booking, state))} />
             {note ? <Fact label="Client's note" value={note} /> : null}
             {booking.client_change_request ? <Fact label="Asked to change" value={booking.client_change_request} /> : null}

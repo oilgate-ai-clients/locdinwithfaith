@@ -7,12 +7,7 @@
 //   LITELLM_FREE_MODEL     (optional — defaults to gemini-3.8-flash-free; MUST match *-free allowlist)
 
 import { createClient } from "npm:@supabase/supabase-js@2.120.1";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+import { handleCorsPreflight, jsonResponse } from "../_shared/security-headers.ts";
 
 const DEFAULT_FREE_MODEL = "gemini-3.8-flash-free";
 const ALLOWED_FREE_MODELS = new Set([
@@ -38,20 +33,14 @@ const SYSTEM_PROMPT = [
   "4. Return ONLY the rewritten message text with no quotes or preamble.",
 ].join("\n");
 
-function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
-  });
-}
-
 function extractPlaceholders(text: string): string[] {
   const matches = text.match(/\{\{[a-z0-9_]+\}\}/gi) ?? [];
   return [...new Set(matches)];
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (req.method === "OPTIONS") return handleCorsPreflight(req);
+  const json = (body: unknown, status = 200) => jsonResponse(req, body, status);
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
   const authHeader = req.headers.get("Authorization") ?? "";
