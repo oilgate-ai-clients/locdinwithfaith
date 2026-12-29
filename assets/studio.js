@@ -24,6 +24,8 @@ const LOCAL_BOOKINGS_CACHE_PREFIX = 'faith_client_bookings_';
 const OGID_SUPABASE_URL = 'https://qapbcjvcslablonfpuyd.supabase.co';
 const OGID_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFhcGJjanZjc2xhYmxvbmZwdXlkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYxNTAyNDIsImV4cCI6MjExMTcyNjI0Mn0.JStGdcXfiqTfa0hmxblTsRut-oS5k_9g8gCl8SxKAYc';
 const OGID_STORAGE_KEY = 'faith_ogid_admin_session_v1';
+const OGID_PKCE_STORAGE_KEY = 'faith_ogid_pkce_state_v1';
+const OGID_PKCE_TTL_MS = 15 * 60 * 1000;
 
 const SERVICES = {
   retwist: {
@@ -266,6 +268,7 @@ let activeBooking = null; // { id, name, email, phone, service, timeLabel, depos
 let sb = null;
 let session = null;
 let ogIdSession = null;
+let activeOgIdLogoutToken = null;
 let isAdminVerified = false;
 let realSiteSchemaReady = false;
 let round5SchemaReady = false;
@@ -4072,14 +4075,95 @@ function setAdminAuthMode(mode) {
   if (pwForm) pwForm.hidden = mode !== 'password';
 }
 
-function loadOgIdSession() {
+function base64UrlEncode(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function randomBase64Url(byteLength = 32) {
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  return base64UrlEncode(bytes);
+}
+
+async function sha256Base64Url(input) {
+  const encoded = new TextEncoder().encode(String(input));
+  const digest = await crypto.subtle.digest('SHA-256', encoded);
+  return base64UrlEncode(new Uint8Array(digest));
+}
+
+function constantTimeEqual(a, b) {
+  const left = String(a || '');
+  const right = String(b || '');
+  if (!left || left.length !== right.length) return false;
+  let diff = 0;
+  for (let i = 0; i < left.length; i += 1) {
+    diff |= left.charCodeAt(i) ^ right.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function loadPendingOgIdPkce() {
   try {
-    const raw = localStorage.getItem(OGID_STORAGE_KEY);
+    const raw = sessionStorage.getItem(OGID_PKCE_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (!parsed || !parsed.access_token || !parsed.user?.email) return null;
+    if (!parsed || typeof parsed.verifier !== 'string' || typeof parsed.state !== 'string') {
+      sessionStorage.removeItem(OGID_PKCE_STORAGE_KEY);
+      return null;
+    }
+    if (!parsed.verifier || !parsed.state) {
+      sessionStorage.removeItem(OGID_PKCE_STORAGE_KEY);
+      return null;
+    }
+    const createdAt = Number(parsed.createdAt || 0);
+    if (createdAt && Date.now() - createdAt > OGID_PKCE_TTL_MS) {
+      sessionStorage.removeItem(OGID_PKCE_STORAGE_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function savePendingOgIdPkce(record) {
+  try {
+    sessionStorage.setItem(OGID_PKCE_STORAGE_KEY, JSON.stringify(record));
+  } catch { /* ignore */ }
+}
+
+function clearPendingOgIdPkce() {
+  try {
+    sessionStorage.removeItem(OGID_PKCE_STORAGE_KEY);
+    sessionStorage.removeItem('faith_ogid_oauth_pending');
+  } catch { /* ignore */ }
+}
+
+function sanitizeOgIdSession(next) {
+  if (!next || !next.access_token) return null;
+  return {
+    access_token: String(next.access_token),
+    expires_at: Number(next.expires_at) || 0,
+    user: next.user || null
+  };
+}
+
+function loadOgIdSession() {
+  try { localStorage.removeItem(OGID_STORAGE_KEY); } catch { /* ignore */ }
+  try {
+    const raw = sessionStorage.getItem(OGID_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = sanitizeOgIdSession(JSON.parse(raw));
+    if (!parsed || !parsed.access_token || !parsed.user?.email) {
+      sessionStorage.removeItem(OGID_STORAGE_KEY);
+      return null;
+    }
     if (parsed.expires_at && parsed.expires_at * 1000 < Date.now()) {
-      localStorage.removeItem(OGID_STORAGE_KEY);
+      sessionStorage.removeItem(OGID_STORAGE_KEY);
       return null;
     }
     return parsed;
@@ -4087,10 +4171,15 @@ function loadOgIdSession() {
 }
 
 function saveOgIdSession(next) {
-  ogIdSession = next || null;
+  const sanitized = sanitizeOgIdSession(next);
+  ogIdSession = sanitized;
+  if (sanitized?.access_token) {
+    activeOgIdLogoutToken = sanitized.access_token;
+  }
+  try { localStorage.removeItem(OGID_STORAGE_KEY); } catch { /* ignore */ }
   try {
-    if (next) localStorage.setItem(OGID_STORAGE_KEY, JSON.stringify(next));
-    else localStorage.removeItem(OGID_STORAGE_KEY);
+    if (sanitized) sessionStorage.setItem(OGID_STORAGE_KEY, JSON.stringify(sanitized));
+    else sessionStorage.removeItem(OGID_STORAGE_KEY);
   } catch { /* ignore */ }
 }
 
@@ -4106,13 +4195,71 @@ async function fetchOgIdUser(accessToken) {
   } catch { return null; }
 }
 
-function startOgIdOAuth() {
+async function exchangeOgIdPkceCode(code, codeVerifier) {
+  if (!code || !codeVerifier) {
+    return { ok: false, error: 'Missing OG-ID authorization code or verifier.' };
+  }
+  try {
+    const res = await fetch(`${OGID_SUPABASE_URL}/auth/v1/token?grant_type=pkce`, {
+      method: 'POST',
+      headers: { apikey: OGID_ANON_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ auth_code: code, code_verifier: codeVerifier })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.access_token) {
+      return {
+        ok: false,
+        error: data.error_description || data.msg || data.message || 'Could not verify OG-ID sign-in. Try signing in again.'
+      };
+    }
+    return {
+      ok: true,
+      access_token: data.access_token,
+      expires_in: Number(data.expires_in || 3600),
+      expires_at: data.expires_in ? Math.floor(Date.now() / 1000) + Number(data.expires_in) : (data.expires_at || 0),
+      user: data.user || null
+    };
+  } catch {
+    return { ok: false, error: 'Could not reach OG-ID sign-in verification. Try signing in again.' };
+  }
+}
+
+async function revokeOgIdSession(accessToken) {
+  const token = String(accessToken || '').trim();
+  if (!token) return;
+  try {
+    await fetch(`${OGID_SUPABASE_URL}/auth/v1/logout`, {
+      method: 'POST',
+      headers: {
+        apikey: OGID_ANON_KEY,
+        Authorization: `Bearer ${token}`
+      }
+    });
+  } catch { /* still clear local state */ }
+}
+
+async function startOgIdOAuth() {
+  if (!globalThis.crypto?.getRandomValues || !globalThis.crypto?.subtle?.digest) {
+    const statusEl = $('#signin-status');
+    if (statusEl) statusEl.textContent = 'Secure sign-in requires a browser with Web Crypto support.';
+    return;
+  }
+  const verifier = randomBase64Url(32);
+  const state = randomBase64Url(32);
+  const codeChallenge = await sha256Base64Url(verifier);
   try {
     sessionStorage.setItem('faith_auth_target', 'admin');
-    sessionStorage.setItem('faith_ogid_oauth_pending', '1');
+    sessionStorage.removeItem('faith_ogid_oauth_pending');
   } catch { /* ignore */ }
-  const redirectTo = `${location.origin}/admin/?ogid=1`;
-  location.assign(`${OGID_SUPABASE_URL}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(redirectTo)}`);
+  savePendingOgIdPkce({ verifier, state, createdAt: Date.now() });
+  const redirectTo = `${location.origin}/admin/?ogid=1&state=${encodeURIComponent(state)}`;
+  const authorizeUrl = new URL(`${OGID_SUPABASE_URL}/auth/v1/authorize`);
+  authorizeUrl.searchParams.set('provider', 'google');
+  authorizeUrl.searchParams.set('redirect_to', redirectTo);
+  authorizeUrl.searchParams.set('code_challenge', codeChallenge);
+  authorizeUrl.searchParams.set('code_challenge_method', 'S256');
+  authorizeUrl.searchParams.set('state', state);
+  location.assign(authorizeUrl.toString());
 }
 
 async function signInOgIdPassword(email, password) {
@@ -4129,7 +4276,6 @@ async function signInOgIdPassword(email, password) {
   if (!user || !user.email) return { error: 'OG-ID account email missing.' };
   const s = {
     access_token: data.access_token,
-    refresh_token: data.refresh_token || '',
     expires_at: data.expires_in ? Math.floor(Date.now() / 1000) + Number(data.expires_in) : (data.expires_at || 0),
     user
   };
@@ -4483,10 +4629,10 @@ async function ensureAdminBooted() {
 
   await ensureSupabaseClient();
   if ($('#admin-ogid-btn')) {
-    $('#admin-ogid-btn').onclick = () => {
+    $('#admin-ogid-btn').onclick = async () => {
       const statusEl = $('#signin-status');
       if (statusEl) statusEl.textContent = 'Opening OG-ID (id.oilgateai.com)…';
-      startOgIdOAuth();
+      await startOgIdOAuth();
     };
   }
 
@@ -4601,10 +4747,7 @@ async function processAuthCallbackOnBoot() {
   const rawHash = cb?.rawHash ?? location.hash ?? '';
   const rawSearch = cb?.rawSearch ?? location.search ?? '';
   const searchParamsInit = new URLSearchParams(rawSearch);
-  let isOgIdCallback = searchParamsInit.get('ogid') === '1';
-  if (!isOgIdCallback) {
-    try { isOgIdCallback = sessionStorage.getItem('faith_ogid_oauth_pending') === '1' && /access_token=|error=/i.test(rawHash); } catch { /* ignore */ }
-  }
+  const isOgIdCallback = searchParamsInit.get('ogid') === '1';
   const hasCallback = !!cb ||
     /access_token=|refresh_token=|error=|error_code=|type=(magiclink|signup|recovery|email)/i.test(rawHash) ||
     /[?&](code|token_hash|error|ogid)=/i.test(rawSearch);
@@ -4618,6 +4761,30 @@ async function processAuthCallbackOnBoot() {
     target = (rawHash.startsWith('#account') || location.hash.startsWith('#account')) ? 'account' : 'admin';
   }
   if (!['admin', 'account'].includes(target)) target = 'admin';
+
+  let pendingOgIdPkce = null;
+  if (isOgIdCallback) {
+    pendingOgIdPkce = loadPendingOgIdPkce();
+    const ogCode = searchParamsInit.get('code');
+    const ogState = searchParamsInit.get('state');
+    const ogErrCode = searchParamsInit.get('error_code') || searchParamsInit.get('error');
+    const hasValidPkceReturn = Boolean(
+      pendingOgIdPkce && ogCode && ogState && constantTimeEqual(pendingOgIdPkce.state, ogState)
+    );
+    const hasPendingError = Boolean(pendingOgIdPkce && ogErrCode);
+    if (!hasValidPkceReturn && !hasPendingError) {
+      if (pendingOgIdPkce) {
+        authCallbackError = { target: 'admin', message: 'Sign-in verification failed. Please try signing in again.' };
+      }
+      window.__FAITH_AUTH_CALLBACK__ = null;
+      clearPendingOgIdPkce();
+      try { sessionStorage.removeItem('faith_auth_target'); } catch { /* ignore */ }
+      try { history.replaceState(null, '', '/#' + target); } catch { location.hash = '#' + target; }
+      if (typeof window.FAITH_NAVIGATE === 'function') window.FAITH_NAVIGATE(target);
+      ogIdSession = loadOgIdSession();
+      return;
+    }
+  }
 
   if (hasCallback) {
     authCallbackInFlight = true;
@@ -4639,8 +4806,12 @@ async function processAuthCallbackOnBoot() {
       const cleanHashQuery = hashFragment.includes('#') ? hashFragment.slice(hashFragment.indexOf('#') + 1) : hashFragment;
       const hashParams = new URLSearchParams(cleanHashQuery);
 
-      const errCode = hashParams.get('error_code') || searchParams.get('error_code') || hashParams.get('error') || searchParams.get('error');
-      const errDesc = hashParams.get('error_description') || searchParams.get('error_description') || '';
+      const errCode = isOgIdCallback
+        ? (searchParams.get('error_code') || searchParams.get('error'))
+        : (hashParams.get('error_code') || searchParams.get('error_code') || hashParams.get('error') || searchParams.get('error'));
+      const errDesc = isOgIdCallback
+        ? (searchParams.get('error_description') || '')
+        : (hashParams.get('error_description') || searchParams.get('error_description') || '');
 
       if (errCode) {
         authCallbackError = {
@@ -4648,13 +4819,15 @@ async function processAuthCallbackOnBoot() {
           message: humanAuthError(errCode + ' ' + errDesc)
         };
       } else if (isOgIdCallback) {
-        const at = hashParams.get('access_token');
-        const rt = hashParams.get('refresh_token') || '';
-        const exp = Number(hashParams.get('expires_in') || 3600);
-        if (at) {
-          const user = await fetchOgIdUser(at);
+        const ogCode = searchParams.get('code');
+        const verifier = pendingOgIdPkce?.verifier || '';
+        clearPendingOgIdPkce();
+        const pkceRes = await exchangeOgIdPkceCode(ogCode, verifier);
+        if (pkceRes.ok && pkceRes.access_token) {
+          const user = pkceRes.user?.email ? pkceRes.user : await fetchOgIdUser(pkceRes.access_token);
           if (user && user.email) {
-            const exchanged = await exchangeOgIdToken(at);
+            activeOgIdLogoutToken = pkceRes.access_token;
+            const exchanged = await exchangeOgIdToken(pkceRes.access_token);
             if (exchanged.ok && exchanged.session) {
               session = exchanged.session;
               saveOgIdSession(null);
@@ -4669,15 +4842,16 @@ async function processAuthCallbackOnBoot() {
               authCallbackError = { target: 'admin', message: exchanged.error || 'Your Oilgate ID sign-in expired. Please sign in again.' };
             } else {
               saveOgIdSession({
-                access_token: at,
-                refresh_token: rt,
-                expires_at: Math.floor(Date.now() / 1000) + exp,
+                access_token: pkceRes.access_token,
+                expires_at: pkceRes.expires_at || (Math.floor(Date.now() / 1000) + Number(pkceRes.expires_in || 3600)),
                 user
               });
             }
           } else {
             authCallbackError = { target: 'admin', message: 'Could not verify OG-ID session. Try signing in again.' };
           }
+        } else {
+          authCallbackError = { target: 'admin', message: pkceRes.error || 'Could not verify OG-ID session. Try signing in again.' };
         }
       } else if (searchParams.get('code')) {
         const { data, error } = await client.auth.exchangeCodeForSession(searchParams.get('code'));
@@ -4700,9 +4874,9 @@ async function processAuthCallbackOnBoot() {
     } finally {
       authCallbackInFlight = false;
       window.__FAITH_AUTH_CALLBACK__ = null;
+      clearPendingOgIdPkce();
       try {
         sessionStorage.removeItem('faith_auth_target');
-        sessionStorage.removeItem('faith_ogid_oauth_pending');
       } catch { /* ignore */ }
       try { history.replaceState(null, '', '/#' + target); } catch { location.hash = '#' + target; }
       if (typeof window.FAITH_NAVIGATE === 'function') window.FAITH_NAVIGATE(target);
@@ -4816,10 +4990,17 @@ function refreshSiteAccountMenu() {
   if ($('#site-signout')) $('#site-signout').hidden = !signedIn;
 }
 async function signOutEverywhere() {
+  const ogToken = ogIdSession?.access_token || loadOgIdSession()?.access_token || activeOgIdLogoutToken || '';
+  if (ogToken) {
+    await revokeOgIdSession(ogToken);
+  }
   const client = sb || await ensureSupabaseClient();
   try { await client?.auth.signOut(); } catch { /* still clear local state below */ }
+  activeOgIdLogoutToken = null;
   session = null;
   saveOgIdSession(null);
+  clearPendingOgIdPkce();
+  try { sessionStorage.removeItem('faith_auth_target'); } catch { /* ignore */ }
   isAdminVerified = false;
   await refreshGlobalAuth();
 }
