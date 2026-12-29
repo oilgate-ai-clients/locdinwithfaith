@@ -156,11 +156,12 @@ export interface NotificationResult {
   sms: "sent" | "skipped_unconfigured" | "skipped_opt_out" | "skipped_invalid_region" | "error";
 }
 
-/** Best-effort confirmation email/SMS trigger via Edge Function. Sends bookingId, type, and optional Turnstile token; server reads recipient & opt-ins. */
+/** Best-effort confirmation email/SMS trigger via Edge Function. Sends bookingId, type, optional Turnstile token, and optional guest bookingAccessToken; server reads recipient & opt-ins. */
 export async function sendBookingNotification(input: {
   bookingId: string;
   type: "booking_received" | "booking_confirmed" | "paid_in_full" | "tip_and_review" | "reschedule";
   turnstileToken?: string;
+  bookingAccessToken?: string;
 }): Promise<NotificationResult> {
   try {
     const { data, error } = await db().functions.invoke("send-booking-notification", { body: input });
