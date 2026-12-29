@@ -107,7 +107,15 @@ test("Server menu snapshot matches the app catalog (prices, deposits, add-ons, e
       const server = SERVER_MENU.find((m) => m.name === name);
       expect(Boolean(server)).toBe(true);
       expect([server!.minPrice, server!.exactPrice ?? null, server!.deposit]).toEqual([q.total, q.exact ? q.total : null, s.deposit]);
-      expect(server!.addOns).toEqual(s.addOns.map((a) => ({ name: a.name, price: a.price })));
+      expect(server!.addOns).toEqual(
+        s.addOns.map((a) => ({
+          name: a.name,
+          price: a.price,
+          ...(a.replaces
+            ? { replaces: a.replaces.map((rk) => s.addOns.find((x) => x.key === rk)!.name) }
+            : {}),
+        })),
+      );
     }
   }
 });

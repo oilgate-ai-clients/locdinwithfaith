@@ -8,12 +8,13 @@ import { Input } from "@/components/ui/Input";
 import { SkeletonCard } from "@/components/ui/Skeleton";
 import { Text } from "@/components/ui/Text";
 import { tick } from "@/lib/haptics";
+import { formatUsd } from "@/lib/pricing";
 import { symbolProps } from "@/lib/symbols";
 import { useThemeColors } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 export function usd(amount: number): string {
-  return `$${Math.round(amount).toLocaleString("en-US")}`;
+  return formatUsd(amount);
 }
 
 export function percent(share: number): string {
