@@ -1,4 +1,4 @@
-﻿import { Image } from "expo-image";
+import { Image } from "expo-image";
 import { View } from "react-native";
 import Svg, { Circle, Ellipse, Path } from "react-native-svg";
 
@@ -105,8 +105,9 @@ function ArchIcon({ color, width = 112, height = 8 }: { color: string; width?: n
 }
 
 /** Renders any of the 24 distinct brand logo lockups cleanly for headers and the Decisions preview. */
-export function LogoMark({ logoId, height = 36, onNight = false }: { logoId: string; height?: number; onNight?: boolean }) {
-  const dark = useAppColorScheme() === "dark" || onNight;
+export function LogoMark({ logoId, height = 36, onNight }: { logoId: string; height?: number; onNight?: boolean }) {
+  const scheme = useAppColorScheme();
+  const dark = onNight ?? (scheme === "dark");
   const ink = dark ? "#FFFFFF" : "#12080D";
   const accent = dark ? "#FF6BB5" : "#9E1457";
   const soft = dark ? "#FF9ECF" : "#D63384";
