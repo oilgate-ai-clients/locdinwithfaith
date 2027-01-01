@@ -69,7 +69,7 @@ function AccountCircle() {
           onPress: () => {
             setOpen(false);
             auth.signOut().catch(() => undefined);
-            router.dismissTo("/");
+            router.replace("/sign-in");
           },
         },
         ...(auth.isAdmin

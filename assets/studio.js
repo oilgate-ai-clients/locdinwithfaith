@@ -20,6 +20,10 @@ import {
 
 const MAX_CLIENT_PHOTO_BYTES = 10 * 1024 * 1024;
 const AUTH_STORAGE_KEY = 'faith-studio-auth';
+const SUPABASE_DEFAULT_AUTH_KEY = 'sb-ibialnlmhcdinleajkud-auth-token';
+const AUTH_CLOSURE_CHANNEL_NAME = 'faith-auth-closure';
+const AUTH_SIGNOUT_TOMBSTONE_KEY = 'faith-auth-signout-at';
+const SIGNOUT_TIMEOUT_MS = 4000;
 const LOCAL_BOOKINGS_CACHE_PREFIX = 'faith_client_bookings_';
 const OGID_SUPABASE_URL = 'https://qapbcjvcslablonfpuyd.supabase.co';
 const OGID_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFhcGJjanZjc2xhYmxvbmZwdXlkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYxNTAyNDIsImV4cCI6MjExMTcyNjI0Mn0.JStGdcXfiqTfa0hmxblTsRut-oS5k_9g8gCl8SxKAYc';
@@ -231,6 +235,9 @@ document.querySelectorAll('img[data-slot]').forEach(img => {
 let currentImages = {};
 let settings = {};
 const menuChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('faith-service-menu') : null;
+const authClosureChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(AUTH_CLOSURE_CHANNEL_NAME) : null;
+let authSignOutEpoch = 0;
+let signOutInProgress = false;
 let decisionAnswers = {};
 let decisionLoadVersion = 0;
 
@@ -674,7 +681,17 @@ async function ensureSupabaseClient() {
       storageKey: AUTH_STORAGE_KEY
     }
   });
-  sb.auth.onAuthStateChange((_event, nextSession) => {
+  sb.auth.onAuthStateChange((event, nextSession) => {
+    if (event === 'SIGNED_OUT') {
+      authSignOutEpoch += 1;
+      session = null;
+      isAdminVerified = false;
+      if (!authCallbackInFlight) {
+        refreshGlobalAuth({ skipGetSession: true });
+      }
+      return;
+    }
+    if (signOutInProgress) return;
     session = nextSession || null;
     if (!authCallbackInFlight) {
       refreshGlobalAuth();
@@ -2504,6 +2521,7 @@ async function loadClientProfile() {
 }
 
 async function refreshClientAccountView() {
+  const epoch = authSignOutEpoch;
   const loading = $('#client-auth-loading');
   const outBox = $('#client-signed-out');
   const inBox = $('#client-signed-in');
@@ -2515,7 +2533,7 @@ async function refreshClientAccountView() {
     return;
   }
 
-  const signedIn = !!session?.user;
+  const signedIn = !signOutInProgress && !!session?.user;
   if (outBox) outBox.hidden = signedIn;
   if (inBox) inBox.hidden = !signedIn;
   refreshSiteAccountMenu();
@@ -2528,6 +2546,12 @@ async function refreshClientAccountView() {
 
   if (signedIn) {
     await Promise.all([loadClientProfile(), loadClientBookings(), loadClientPhotos()]);
+    if (epoch !== authSignOutEpoch || signOutInProgress) {
+      if (outBox) outBox.hidden = false;
+      if (inBox) inBox.hidden = true;
+      renderClientPhotos([]);
+      renderClientBookings([]);
+    }
   } else {
     renderClientPhotos([]);
     renderClientBookings([]);
@@ -4294,15 +4318,21 @@ async function exchangeOgIdPkceCode(code, codeVerifier) {
 async function revokeOgIdSession(accessToken) {
   const token = String(accessToken || '').trim();
   if (!token) return;
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), SIGNOUT_TIMEOUT_MS) : null;
   try {
     await fetch(`${OGID_SUPABASE_URL}/auth/v1/logout`, {
       method: 'POST',
       headers: {
         apikey: OGID_ANON_KEY,
         Authorization: `Bearer ${token}`
-      }
+      },
+      signal: ctrl ? ctrl.signal : undefined
     });
   } catch { /* still clear local state */ }
+  finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 async function startOgIdOAuth() {
@@ -4362,6 +4392,7 @@ async function exchangeOgIdToken(accessToken) {
 }
 
 async function refreshAdminView() {
+  const epoch = authSignOutEpoch;
   const loading = $('#admin-auth-loading');
   const gate = $('#admin-signin-gate');
   const app = $('#admin-app');
@@ -4383,8 +4414,8 @@ async function refreshAdminView() {
     authCallbackError = null;
   }
 
-  if (!ogIdSession) ogIdSession = loadOgIdSession();
-  const activeAuth = session || ogIdSession;
+  if (!signOutInProgress && !ogIdSession) ogIdSession = loadOgIdSession();
+  const activeAuth = signOutInProgress ? null : (session || ogIdSession);
 
   if (!activeAuth) {
     isAdminVerified = false;
@@ -4413,8 +4444,16 @@ async function refreshAdminView() {
     exchangeOgId: exchangeOgIdToken,
     fetchOgIdUser,
     clearOgIdSession: () => saveOgIdSession(null),
-    setSession: next => { session = next; }
+    setSession: next => {
+      if (epoch === authSignOutEpoch && !signOutInProgress) session = next;
+    }
   });
+  if (epoch !== authSignOutEpoch || signOutInProgress) {
+    isAdminVerified = false;
+    if (app) app.hidden = true;
+    if (gate) gate.hidden = false;
+    return;
+  }
   if (accessCheck.session) session = accessCheck.session;
   const allowed = accessCheck.allowed;
   if (signedEmail && session) signedEmail.textContent = session.user?.email || activeEmail || 'Signed in';
@@ -4422,6 +4461,7 @@ async function refreshAdminView() {
   if (allowed && session && sb) {
     try {
       const check = await sb.from('site_settings').select('key,value');
+      if (epoch !== authSignOutEpoch || signOutInProgress) return;
       if (!check.error && Array.isArray(check.data)) {
         settings = {};
         check.data.forEach(r => { settings[r.key] = r.value; });
@@ -4430,6 +4470,13 @@ async function refreshAdminView() {
             applyRound6Settings();
       }
     } catch { /* keep public settings loaded earlier */ }
+  }
+
+  if (epoch !== authSignOutEpoch || signOutInProgress) {
+    isAdminVerified = false;
+    if (app) app.hidden = true;
+    if (gate) gate.hidden = false;
+    return;
   }
 
   isAdminVerified = allowed;
@@ -4796,11 +4843,20 @@ async function ensureAdminBooted() {
 }
 
 /* ---------------- Auth Callback Processor & Global Sync ---------------- */
-async function refreshGlobalAuth() {
-  if (sb && !session) {
-    try { session = (await sb.auth.getSession()).data.session; } catch { session = null; }
+async function refreshGlobalAuth(opts = {}) {
+  const epoch = authSignOutEpoch;
+  if (!opts.skipGetSession && !signOutInProgress && sb && !session) {
+    try {
+      const nextSession = (await sb.auth.getSession()).data.session;
+      if (epoch !== authSignOutEpoch || signOutInProgress) {
+        session = null;
+        return;
+      }
+      session = nextSession;
+    } catch { session = null; }
   }
-  if (!ogIdSession) ogIdSession = loadOgIdSession();
+  if (epoch !== authSignOutEpoch || signOutInProgress) return;
+  if (!opts.skipGetSession && !ogIdSession) ogIdSession = loadOgIdSession();
   await Promise.all([
     refreshAdminView(),
     refreshClientAccountView()
@@ -5056,20 +5112,108 @@ function refreshSiteAccountMenu() {
   $$('#site-acct-menu [data-acct-admin]').forEach(b => { b.hidden = !isAdmin; });
   if ($('#site-signout')) $('#site-signout').hidden = !signedIn;
 }
-async function signOutEverywhere() {
-  const ogToken = ogIdSession?.access_token || loadOgIdSession()?.access_token || activeOgIdLogoutToken || '';
-  if (ogToken) {
-    await revokeOgIdSession(ogToken);
+function clearLocalAuthStorageKeys() {
+  for (const key of [AUTH_STORAGE_KEY, SUPABASE_DEFAULT_AUTH_KEY, OGID_STORAGE_KEY]) {
+    try { localStorage.removeItem(key); } catch { /* ignore */ }
   }
-  const client = sb || await ensureSupabaseClient();
-  try { await client?.auth.signOut(); } catch { /* still clear local state below */ }
+  clearPendingOgIdPkce();
+  try {
+    sessionStorage.removeItem(OGID_STORAGE_KEY);
+    sessionStorage.removeItem('faith_auth_target');
+  } catch { /* ignore */ }
+}
+function broadcastAuthClosure() {
+  try { authClosureChannel?.postMessage({ type: 'sign-out', at: Date.now() }); } catch { /* ignore */ }
+  try { localStorage.setItem(AUTH_SIGNOUT_TOMBSTONE_KEY, String(Date.now())); } catch { /* ignore */ }
+}
+function applyImmediateSignedOutUI() {
   activeOgIdLogoutToken = null;
   session = null;
   saveOgIdSession(null);
   clearPendingOgIdPkce();
-  try { sessionStorage.removeItem('faith_auth_target'); } catch { /* ignore */ }
   isAdminVerified = false;
-  await refreshGlobalAuth();
+  const app = $('#admin-app');
+  const gate = $('#admin-signin-gate');
+  const userBar = $('#admin-user-bar');
+  const signedEmail = $('#signed-email');
+  const notAdminBox = $('#admin-not-authorized');
+  if (app) app.hidden = true;
+  if (userBar) userBar.hidden = true;
+  if (signedEmail) signedEmail.textContent = '';
+  if ($('#admin-acct-label')) $('#admin-acct-label').textContent = 'Not signed in';
+  $('#admin-acct-btn')?.classList.remove('is-signed-in');
+  if (notAdminBox) notAdminBox.hidden = true;
+  if (gate) gate.hidden = false;
+  const outBox = $('#client-signed-out');
+  const inBox = $('#client-signed-in');
+  if (inBox) inBox.hidden = true;
+  if (outBox) outBox.hidden = false;
+  refreshSiteAccountMenu();
+}
+function handleRemoteSignOut() {
+  authSignOutEpoch += 1;
+  clearLocalAuthStorageKeys();
+  applyImmediateSignedOutUI();
+  refreshGlobalAuth({ skipGetSession: true });
+}
+authClosureChannel?.addEventListener('message', e => {
+  if (e?.data?.type === 'sign-out') handleRemoteSignOut();
+});
+window.addEventListener('storage', e => {
+  const key = e?.key;
+  if (typeof key === 'string' && key.endsWith('-code-verifier')) return;
+  if (key === null) { handleRemoteSignOut(); return; }
+  if (key === AUTH_SIGNOUT_TOMBSTONE_KEY && e.newValue) { handleRemoteSignOut(); return; }
+  if ((key === AUTH_STORAGE_KEY || key === SUPABASE_DEFAULT_AUTH_KEY) && !e.newValue) {
+    handleRemoteSignOut();
+  }
+});
+window.addEventListener('pageshow', e => {
+  if (!e?.persisted) return;
+  let hasStoredSession = false;
+  try {
+    hasStoredSession = Boolean(
+      localStorage.getItem(AUTH_STORAGE_KEY) ||
+      localStorage.getItem(SUPABASE_DEFAULT_AUTH_KEY) ||
+      loadOgIdSession()
+    );
+  } catch { hasStoredSession = false; }
+  if (!hasStoredSession) {
+    authSignOutEpoch += 1;
+    applyImmediateSignedOutUI();
+    refreshGlobalAuth({ skipGetSession: true });
+  } else {
+    refreshGlobalAuth();
+  }
+});
+async function signOutEverywhere() {
+  const ogToken = ogIdSession?.access_token || loadOgIdSession()?.access_token || activeOgIdLogoutToken || '';
+  authSignOutEpoch += 1;
+  signOutInProgress = true;
+  applyImmediateSignedOutUI();
+  clearLocalAuthStorageKeys();
+  broadcastAuthClosure();
+  try {
+    if (ogToken) {
+      await revokeOgIdSession(ogToken);
+    }
+    const client = sb;
+    if (client) {
+      await Promise.race([
+        client.auth.signOut().catch(() => undefined),
+        new Promise(resolve => setTimeout(resolve, SIGNOUT_TIMEOUT_MS))
+      ]);
+    }
+  } catch { /* still clear local state below */ }
+  finally {
+    clearLocalAuthStorageKeys();
+    activeOgIdLogoutToken = null;
+    session = null;
+    saveOgIdSession(null);
+    isAdminVerified = false;
+    signOutInProgress = false;
+    await refreshGlobalAuth({ skipGetSession: true });
+  }
 }
 function openAccountView(v) {
   if (v === 'public') { location.hash = lastPublicHash.startsWith('#admin') ? '#home' : lastPublicHash; return; }

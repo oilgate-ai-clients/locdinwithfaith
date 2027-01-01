@@ -1,10 +1,16 @@
 import type { Session } from "@supabase/supabase-js";
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
 
 import { readGoogleSignInOn, readIsAdmin } from "./api";
+import {
+  broadcastSignOutClosure,
+  clearAuthStorageFallback,
+  SIGNOUT_TIMEOUT_MS,
+  subscribeWebAuthClosure,
+} from "./auth-closure";
 import { readAuthLink } from "./auth-link";
 import { db, dbReady, subscribeDb } from "./db";
 
@@ -77,35 +83,94 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [sessionKnown, setSessionKnown] = useState(false);
   const [admin, setAdmin] = useState<{ userId: string; value: boolean } | undefined>();
+  const authEpochRef = useRef(0);
+  const signOutInFlightRef = useRef(false);
 
   useEffect(() => {
     if (!available) return;
     let live = true;
+    const epoch = authEpochRef.current;
     db()
       .auth.getSession()
       .then(({ data }) => {
-        if (!live) return;
+        if (!live || authEpochRef.current !== epoch || signOutInFlightRef.current) return;
         setSession(data.session);
         setSessionKnown(true);
       })
-      .catch(() => live && setSessionKnown(true));
-    const { data } = db().auth.onAuthStateChange((_event, next) => {
+      .catch(() => {
+        if (!live || authEpochRef.current !== epoch || signOutInFlightRef.current) return;
+        setSessionKnown(true);
+      });
+    const { data } = db().auth.onAuthStateChange((event, next) => {
+      if (event === "SIGNED_OUT") {
+        authEpochRef.current += 1;
+        setSession(null);
+        setAdmin(undefined);
+        setSessionKnown(true);
+        return;
+      }
+      if (signOutInFlightRef.current) return;
       setSession(next);
       setSessionKnown(true);
     });
+    const unsubscribeClosure = subscribeWebAuthClosure({
+      onRemoteSignOut: () => {
+        if (!live) return;
+        authEpochRef.current += 1;
+        setSession(null);
+        setAdmin(undefined);
+        setSessionKnown(true);
+        void clearAuthStorageFallback();
+      },
+      onPageShowPersisted: () => {
+        if (!live || signOutInFlightRef.current) return;
+        const checkEpoch = authEpochRef.current;
+        db()
+          .auth.getSession()
+          .then(({ data: nextData }) => {
+            if (!live || authEpochRef.current !== checkEpoch || signOutInFlightRef.current) return;
+            if (!nextData.session) {
+              authEpochRef.current += 1;
+              setSession(null);
+              setAdmin(undefined);
+            } else {
+              setSession(nextData.session);
+            }
+            setSessionKnown(true);
+          })
+          .catch(() => {
+            if (!live || authEpochRef.current !== checkEpoch) return;
+            authEpochRef.current += 1;
+            setSession(null);
+            setAdmin(undefined);
+            setSessionKnown(true);
+          });
+      },
+    });
     return () => {
       live = false;
+      unsubscribeClosure();
       data.subscription.unsubscribe();
     };
   }, [available]);
 
   const userId = session?.user.id;
   useEffect(() => {
-    if (!userId) return;
+    if (!userId) {
+      setAdmin(undefined);
+      return;
+    }
     let live = true;
+    const epoch = authEpochRef.current;
     readIsAdmin()
-      .then((value) => live && setAdmin({ userId, value }))
-      .catch(() => live && setAdmin({ userId, value: false }));
+      .then((value) => {
+        if (!live || authEpochRef.current !== epoch || signOutInFlightRef.current) return;
+        setAdmin({ userId, value });
+      })
+      .catch(() => {
+        if (!live || authEpochRef.current !== epoch || signOutInFlightRef.current) return;
+        setAdmin({ userId, value: false });
+      });
     return () => {
       live = false;
     };
@@ -129,7 +194,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return !data.session;
       },
       async signOut() {
-        await db().auth.signOut();
+        authEpochRef.current += 1;
+        signOutInFlightRef.current = true;
+        setSession(null);
+        setAdmin(undefined);
+        setSessionKnown(true);
+        broadcastSignOutClosure();
+        try {
+          await Promise.race([
+            db()
+              .auth.signOut()
+              .catch(() => undefined),
+            new Promise<void>((resolve) => setTimeout(resolve, SIGNOUT_TIMEOUT_MS)),
+          ]);
+        } catch {
+          // still clear local storage below
+        } finally {
+          await clearAuthStorageFallback();
+          signOutInFlightRef.current = false;
+        }
       },
       sendCode,
       verifyCode,
