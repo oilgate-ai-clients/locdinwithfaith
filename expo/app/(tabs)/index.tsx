@@ -9,7 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { PillButton, SectionTitle, StarRow, useTabBottomPadding } from "@/components/brand";
 import { SiteFooter } from "@/components/brand-footer";
 import { TOP_BAR_HEIGHT, TopBar } from "@/components/top-bar";
-import { SkeletonBlock } from "@/components/ui/Skeleton";
+import { SkeletonBlock, SkeletonCard } from "@/components/ui/Skeleton";
 import { Text } from "@/components/ui/Text";
 import { useAuth } from "@/lib/auth";
 import type { Service } from "@/lib/catalog";
@@ -205,9 +205,23 @@ export default function FaithScreen() {
             </View>
           ) : null}
 
-          {reviews.length ? (
+          {studio.loading && reviews.length === 0 ? (
+            <View accessibilityLabel="Loading reviews" className="gap-item px-margin">
+              <SectionTitle>From the chair</SectionTitle>
+              <SkeletonCard />
+              <SkeletonCard />
+            </View>
+          ) : studio.reviewsError || reviews.length ? (
             <View className="gap-item px-margin">
               <SectionTitle>From the chair</SectionTitle>
+              {studio.reviewsError ? (
+                <View accessibilityRole="alert" className="gap-item rounded-card bg-card p-inset">
+                  <Text className="text-[15px] leading-[21px] text-card-foreground">
+                    Reviews could not be loaded right now.
+                  </Text>
+                  <PillButton quiet label="Retry" onPress={studio.reload} className="self-start" />
+                </View>
+              ) : null}
               {reviews.map((r) => {
                 const rawRating = Number(r.rating);
                 const validRating = Number.isFinite(rawRating) && rawRating >= 1 && rawRating <= 5 ? Math.round(rawRating) : null;

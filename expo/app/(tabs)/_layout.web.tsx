@@ -3,9 +3,15 @@ import { Tabs } from "expo-router/js-tabs";
 import { useEffect } from "react";
 import { SymbolIcon as SymbolView } from "@/components/symbol-icon";
 
+import { ErrorBoundary } from "@/components/error-boundary";
 import { FloatingTabBar } from "@/components/floating-tab-bar";
 import { resolveTabQueryRoute, tabs } from "@/lib/tabs";
 import { useThemeColors } from "@/lib/theme";
+
+export { ErrorBoundary };
+export const unstable_settings = {
+  screenErrorBoundary: ErrorBoundary,
+};
 
 export default function TabsLayout() {
   const colors = useThemeColors();

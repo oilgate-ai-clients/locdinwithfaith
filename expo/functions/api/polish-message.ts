@@ -212,7 +212,7 @@ const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   "X-Frame-Options": "DENY",
   "Referrer-Policy": "no-referrer",
   "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
-  "Cache-Control": "no-store",
+  "Cache-Control": "private, no-store, no-cache, must-revalidate, max-age=0",
 };
 
 const CORS_ALLOW_HEADERS = "authorization, content-type";
@@ -562,6 +562,9 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
   try {
     payload = await request.json();
   } catch {
+    return respond({ error: "Invalid JSON body" }, 400);
+  }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     return respond({ error: "Invalid JSON body" }, 400);
   }
 

@@ -39,7 +39,7 @@ const CHECKOUT_RATE_LIMIT_WINDOW_SECONDS = 15 * 60;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ACCESS_TOKEN_RE = /^[0-9a-f]{64}$/i;
 
-Deno.serve(async (req: Request) => {
+export async function handleCreateBookingCheckoutRequest(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return handleCorsPreflight(req);
   const json = (body: unknown, status = 200) => jsonResponse(req, body, status);
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -53,6 +53,9 @@ Deno.serve(async (req: Request) => {
   try {
     payload = await req.json();
   } catch {
+    return json({ error: "Invalid JSON body" }, 400);
+  }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     return json({ error: "Invalid JSON body" }, 400);
   }
 
@@ -262,4 +265,12 @@ Deno.serve(async (req: Request) => {
       502,
     );
   }
-});
+}
+
+if (
+  typeof Deno !== "undefined" &&
+  typeof Deno.serve === "function" &&
+  (import.meta.main || typeof Deno.test !== "function")
+) {
+  Deno.serve(handleCreateBookingCheckoutRequest);
+}

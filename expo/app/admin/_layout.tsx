@@ -5,6 +5,7 @@ import { type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEve
 
 import { Loading } from "@/components/admin";
 import { PillButton } from "@/components/brand";
+import { ErrorBoundary } from "@/components/error-boundary";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { TopBar } from "@/components/top-bar";
 import { Text } from "@/components/ui/Text";
@@ -15,6 +16,11 @@ import { revealOffset } from "@/lib/reveal";
 import { symbolProps } from "@/lib/symbols";
 import { useThemeColors } from "@/lib/theme";
 import { cn } from "@/lib/utils";
+
+export { ErrorBoundary };
+export const unstable_settings = {
+  screenErrorBoundary: ErrorBoundary,
+};
 
 /** Exact locked Admin horizontal tab order. Decisions lives ONLY in the Account dropdown. */
 const AREAS = [

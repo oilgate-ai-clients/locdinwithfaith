@@ -2,6 +2,7 @@
 // Compatible with both `deno test` (via Deno.test) and `bun test`.
 
 import { sha256Hex } from "../_shared/booking-auth.ts";
+import { SECURITY_HEADERS } from "../_shared/security-headers.ts";
 import { extractClientIp, handleRequest, type SupabaseClientLike } from "./handler.ts";
 
 // Cross-runtime test registration: uses built-in Deno.test under Deno, or Bun.jest under Bun.
@@ -1153,4 +1154,32 @@ registerTest("15. Proxy IP extraction prefers cf-connecting-ip and uses rightmos
   assertEquals(res2.status, 429, "spoofed leading x-forwarded-for IP must hit the same rate-limit bucket");
   assertEquals(stub.rateLimitCounts.size, 1, "both requests must map to a single IP hash bucket");
   assertEquals(resendCalls, 1, "provider must not be called for rate-limited spoofed request");
+});
+
+registerTest("16. Non-object JSON bodies (null, array, primitives) return HTTP 400 with full security and CORS headers", async () => {
+  const stub = createStubSupabase({ bookings: [] });
+
+  for (const rawBody of ["null", "[]", '"string"', "123", "true"]) {
+    const req = new Request("https://example.supabase.co/functions/v1/send-booking-notification", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: "https://locdinwithfaith.com",
+      },
+      body: rawBody,
+    });
+    const res = await handleRequest(req, {
+      createClient: stub.createClient,
+      getEnv: baseEnv(),
+      now: () => BASE_NOW,
+    });
+    assertEquals(res.status, 400, `Expected 400 for body ${rawBody}`);
+    const data = (await res.json()) as { error?: string };
+    assertEquals(data.error, "Invalid JSON body", `Expected Invalid JSON body for ${rawBody}`);
+    assertEquals(res.headers.get("Access-Control-Allow-Origin"), "https://locdinwithfaith.com");
+    assertEquals(res.headers.get("Vary"), "Origin");
+    for (const [name, expected] of Object.entries(SECURITY_HEADERS)) {
+      assertEquals(res.headers.get(name), expected, `Header ${name} mismatch for body ${rawBody}`);
+    }
+  }
 });

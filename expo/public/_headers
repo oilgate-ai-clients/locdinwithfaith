@@ -4,6 +4,7 @@
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   X-Frame-Options: DENY
   Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0
   Content-Security-Policy: default-src 'self'; script-src 'self' https://www.googletagmanager.com https://js.stripe.com https://hooks.stripe.com https://checkout.stripe.com https://m.stripe.network https://www.paypal.com https://www.sandbox.paypal.com https://*.paypal.com https://*.paypalobjects.com https://challenges.cloudflare.com 'sha256-Ijnz4zUSPyuo8c8Lo1RinDeOnoY2dYtZTQs7SD7xhGw=' 'sha256-BqFB/pKrXNVDZj/vf4qBAvgzMfZnEF1rPZFC51WUato=' 'sha256-THF43BBSVdva9DF7hXcGeaNJXnqGpX7RDl2c6yD9jEk=' 'sha256-nPxY9tCejs61gd5i8hsdKQK9FcoVJXAlitByG/mdYtw='; frame-src 'self' https://js.stripe.com https://hooks.stripe.com https://checkout.stripe.com https://m.stripe.network https://www.paypal.com https://www.sandbox.paypal.com https://*.paypal.com https://challenges.cloudflare.com; connect-src 'self' https://ibialnlmhcdinleajkud.supabase.co https://qapbcjvcslablonfpuyd.supabase.co https://geocode.arcgis.com https://router.project-osrm.org https://www.google-analytics.com https://oilgateai.com https://api.stripe.com https://js.stripe.com https://hooks.stripe.com https://checkout.stripe.com https://m.stripe.network https://www.paypal.com https://www.sandbox.paypal.com https://*.paypal.com https://*.paypalobjects.com https://challenges.cloudflare.com; img-src 'self' data: blob: https://ibialnlmhcdinleajkud.supabase.co https://oilgateai.com https://*.stripe.com https://www.paypal.com https://www.sandbox.paypal.com https://*.paypal.com https://*.paypalobjects.com; manifest-src 'self' blob:; style-src 'self' 'unsafe-inline' https://*.paypalobjects.com; font-src 'self' data:; base-uri 'self'; form-action 'self' https://buy.stripe.com https://checkout.stripe.com https://www.paypal.com https://www.sandbox.paypal.com; frame-ancestors 'none'; object-src 'none'
 
 /admin/*
@@ -12,6 +13,7 @@
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   X-Frame-Options: DENY
   Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0
   Content-Security-Policy: default-src 'self'; script-src 'self' https://challenges.cloudflare.com 'sha256-nPxY9tCejs61gd5i8hsdKQK9FcoVJXAlitByG/mdYtw='; frame-src 'self' https://challenges.cloudflare.com; connect-src 'self' https://ibialnlmhcdinleajkud.supabase.co https://qapbcjvcslablonfpuyd.supabase.co https://challenges.cloudflare.com; img-src 'self' data: blob: https://ibialnlmhcdinleajkud.supabase.co; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'
 
 /sign-in
@@ -20,4 +22,8 @@
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   X-Frame-Options: DENY
   Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0
   Content-Security-Policy: default-src 'self'; script-src 'self' https://challenges.cloudflare.com; frame-src 'self' https://challenges.cloudflare.com; connect-src 'self' https://ibialnlmhcdinleajkud.supabase.co https://qapbcjvcslablonfpuyd.supabase.co https://challenges.cloudflare.com; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable

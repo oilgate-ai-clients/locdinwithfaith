@@ -8,12 +8,13 @@ import { Text } from "@/components/ui/Text";
 import {
   CARD_DESIGNS,
   CARD_FACTS,
-  CARD_FAMILIES,
   type CardDesign,
-  type CardFamilyFilter,
+  type CardFilterKey,
   type CardShortlist,
   EMPTY_SHORTLIST,
   type FacePalette,
+  filterCardsForSide,
+  getCardFilterCounts,
   MINI_LOGOS,
   type MiniLogoId,
   parseShortlist,
@@ -150,8 +151,9 @@ function BackFace({ design, logo, w, qrOn }: { design: CardDesign; logo: MiniLog
   const u = w / 336;
   const pal = design.backPalette;
   const hasLogo = logo !== "none";
+  const showQr = qrOn && design.qr;
   const qrSize = Math.round(58 * u);
-  const qrNode = qrOn ? (
+  const qrNode = showQr ? (
     <View style={{ alignItems: "center", gap: 3 * u, justifyContent: "center" }}>
       <QrBadge size={qrSize} fg="#12080D" bg="#FFFFFF" />
       <T font={FONT.sansSemi} size={6.8 * u} color={pal.muted} align="center">Scan to Book</T>
@@ -160,7 +162,7 @@ function BackFace({ design, logo, w, qrOn }: { design: CardDesign; logo: MiniLog
   let body: ReactNode;
   switch (design.back) {
     case "centered":
-      body = (<View style={{ flex: 1, flexDirection: "row", alignItems: "center", paddingHorizontal: 18 * u, paddingVertical: 14 * u, gap: 10 * u }}><View style={{ flex: 1, alignItems: qrOn ? "flex-start" : "center", justifyContent: "center", gap: 3 * u }}>{hasLogo ? <MiniLogo id={logo} color={pal.accent} size={14 * u} /> : null}<T font={FONT.serifItalic} size={19 * u} color={pal.ink} align={qrOn ? "left" : "center"}>{CARD_FACTS.owner}</T><Caps u={u} size={7.2} color={pal.accent} align={qrOn ? "left" : "center"}>{CARD_FACTS.area.toUpperCase()}</Caps><View style={{ height: 3 * u }} /><T font={FONT.sansSemi} size={10.2 * u} color={pal.ink}>{CARD_FACTS.phone}</T><T font={FONT.sans} size={9.2 * u} color={pal.ink}>{CARD_FACTS.instagram}</T><T font={FONT.sans} size={8.6 * u} color={pal.muted}>{CARD_FACTS.website}</T></View>{qrNode}</View>);
+      body = (<View style={{ flex: 1, flexDirection: "row", alignItems: "center", paddingHorizontal: 18 * u, paddingVertical: 14 * u, gap: 10 * u }}><View style={{ flex: 1, alignItems: showQr ? "flex-start" : "center", justifyContent: "center", gap: 3 * u }}>{hasLogo ? <MiniLogo id={logo} color={pal.accent} size={14 * u} /> : null}<T font={FONT.serifItalic} size={19 * u} color={pal.ink} align={showQr ? "left" : "center"}>{CARD_FACTS.owner}</T><Caps u={u} size={7.2} color={pal.accent} align={showQr ? "left" : "center"}>{CARD_FACTS.area.toUpperCase()}</Caps><View style={{ height: 3 * u }} /><T font={FONT.sansSemi} size={10.2 * u} color={pal.ink}>{CARD_FACTS.phone}</T><T font={FONT.sans} size={9.2 * u} color={pal.ink}>{CARD_FACTS.instagram}</T><T font={FONT.sans} size={8.6 * u} color={pal.muted}>{CARD_FACTS.website}</T></View>{qrNode}</View>);
       break;
     case "appointment":
       body = (<View style={{ flex: 1, paddingHorizontal: 18 * u, paddingVertical: 14 * u, justifyContent: "space-between" }}><View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 * u }}><View style={{ flex: 1, gap: 6 * u }}><Caps u={u} size={8} color={pal.accent} align="left">NEXT APPOINTMENT</Caps><View style={{ borderBottomWidth: 1, borderBottomColor: pal.muted, paddingBottom: 3 * u }}><T font={FONT.sans} size={8.5 * u} color={pal.muted}>Date / Time</T></View><View style={{ borderBottomWidth: 1, borderBottomColor: pal.muted, paddingBottom: 3 * u }}><T font={FONT.sans} size={8.5 * u} color={pal.muted}>Service</T></View></View>{qrNode}</View><View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 6 * u }}><T font={FONT.sansSemi} size={9 * u} color={pal.ink}>{CARD_FACTS.phone}</T><T font={FONT.sans} size={8.4 * u} color={pal.muted}>{CARD_FACTS.instagram}</T></View></View>);
@@ -172,7 +174,7 @@ function BackFace({ design, logo, w, qrOn }: { design: CardDesign; logo: MiniLog
       body = (<View style={{ flex: 1, paddingHorizontal: 18 * u, paddingVertical: 14 * u, justifyContent: "space-between" }}><View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 * u }}><View style={{ flex: 1 }}><T font={FONT.serifItalic} size={18 * u} color={pal.ink}>{CARD_FACTS.owner}</T><Caps u={u} size={7} color={pal.accent} align="left">{CARD_FACTS.role.toUpperCase()}</Caps></View>{hasLogo ? <MiniLogo id={logo} color={pal.accent} size={14 * u} /> : null}</View><View style={{ flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: 10 * u }}><View style={{ flex: 1, gap: 2 * u }}><T font={FONT.sansSemi} size={9.8 * u} color={pal.ink}>{CARD_FACTS.phone}</T><T font={FONT.sans} size={8.9 * u} color={pal.ink}>{CARD_FACTS.instagram}</T><T font={FONT.sans} size={8.4 * u} color={pal.muted}>{CARD_FACTS.website}</T><T font={FONT.sans} size={8.2 * u} color={pal.muted}>{CARD_FACTS.area}</T></View>{qrNode}</View></View>);
       break;
     case "book-cta":
-      body = (<View style={{ flex: 1, flexDirection: "row", alignItems: "center", paddingHorizontal: 18 * u, paddingVertical: 14 * u, gap: 10 * u }}><View style={{ flex: 1, alignItems: qrOn ? "flex-start" : "center", justifyContent: "center", gap: 3 * u }}><T font={FONT.serifItalic} size={23 * u} color={pal.accent}>Book Online</T><T font={FONT.sansSemi} size={10 * u} color={pal.ink}>{CARD_FACTS.website}</T><T font={FONT.sans} size={9 * u} color={pal.ink}>{CARD_FACTS.phone + " \u00B7 " + CARD_FACTS.instagram}</T><Caps u={u} size={7} color={pal.muted} align={qrOn ? "left" : "center"}>{CARD_FACTS.area.toUpperCase()}</Caps></View>{qrNode}</View>);
+      body = (<View style={{ flex: 1, flexDirection: "row", alignItems: "center", paddingHorizontal: 18 * u, paddingVertical: 14 * u, gap: 10 * u }}><View style={{ flex: 1, alignItems: showQr ? "flex-start" : "center", justifyContent: "center", gap: 3 * u }}><T font={FONT.serifItalic} size={23 * u} color={pal.accent}>Book Online</T><T font={FONT.sansSemi} size={10 * u} color={pal.ink}>{CARD_FACTS.website}</T><T font={FONT.sans} size={9 * u} color={pal.ink}>{CARD_FACTS.phone + " \u00B7 " + CARD_FACTS.instagram}</T><Caps u={u} size={7} color={pal.muted} align={showQr ? "left" : "center"}>{CARD_FACTS.area.toUpperCase()}</Caps></View>{qrNode}</View>);
       break;
     default:
       body = (<View style={{ flex: 1, flexDirection: "row", alignItems: "center", paddingHorizontal: 18 * u, paddingVertical: 14 * u, gap: 10 * u }}><View style={{ flex: 1, justifyContent: "center", gap: 2.5 * u }}><T font={FONT.serifItalic} size={18.5 * u} color={pal.ink}>{CARD_FACTS.owner}</T><Caps u={u} size={7} color={pal.accent} align="left">{CARD_FACTS.name.toUpperCase()}</Caps><View style={{ height: 3 * u }} /><T font={FONT.sansSemi} size={9.8 * u} color={pal.ink}>{CARD_FACTS.phone}</T><T font={FONT.sans} size={8.9 * u} color={pal.ink}>{CARD_FACTS.instagram}</T><T font={FONT.sans} size={8.4 * u} color={pal.muted}>{CARD_FACTS.website}</T><T font={FONT.sans} size={8.2 * u} color={pal.muted}>{CARD_FACTS.area}</T></View>{qrNode}</View>);
@@ -190,7 +192,7 @@ const MT = {
   ok: "#3a6147",
 } as const;
 
-type FilterKey = "all" | "saved" | "qr" | "decided";
+type FilterKey = CardFilterKey;
 type ViewMode = "slider" | "grid";
 
 function StarIcon({ on }: { on: boolean }) {
@@ -265,10 +267,8 @@ export function CardLogoChooser({ activeLogoKey }: { activeLogoKey?: string }) {
       if (!live) return;
       const parsed = parseShortlist(raw);
       setShortlist(parsed);
-      if (parsed.cards?.length) {
-        setPickedFront(parsed.cards[0]);
-        setPickedBack(parsed.cards[0]);
-      }
+      setPickedFront(parsed.pickedFront);
+      setPickedBack(parsed.pickedBack);
     }).catch(() => undefined);
     return () => { live = false; };
   }, []);
@@ -279,16 +279,8 @@ export function CardLogoChooser({ activeLogoKey }: { activeLogoKey?: string }) {
     AsyncStorage.setItem(SHORTLIST_STORAGE_KEY, JSON.stringify(next)).catch(() => undefined);
   }
 
-  const fList = CARD_DESIGNS.map((d, i) => ({ d, i })).filter(({ d }) => {
-    if (activeFilter === "saved") return frontFavs.includes(d.id);
-    if (activeFilter === "decided") return pickedFront === d.id;
-    return true;
-  });
-  const bList = CARD_DESIGNS.map((d, i) => ({ d, i })).filter(({ d }) => {
-    if (activeFilter === "saved") return backFavs.includes(d.id);
-    if (activeFilter === "decided") return pickedBack === d.id;
-    return true;
-  });
+  const fList = filterCardsForSide(CARD_DESIGNS, activeFilter, { favorites: frontFavs, pickedId: pickedFront });
+  const bList = filterCardsForSide(CARD_DESIGNS, activeFilter, { favorites: backFavs, pickedId: pickedBack });
 
   const safeFIdx = fList.length ? Math.min(frontIdx, fList.length - 1) : 0;
   const safeBIdx = bList.length ? Math.min(backIdx, bList.length - 1) : 0;
@@ -323,11 +315,11 @@ export function CardLogoChooser({ activeLogoKey }: { activeLogoKey?: string }) {
     if (isPicked) {
       setPickedFront("");
       setPickedBack("");
-      update({ ...shortlist, cards: [] });
+      update({ ...shortlist, cards: [], pickedFront: "", pickedBack: "" });
     } else {
       setPickedFront(fCur.d.id);
       setPickedBack(bCur.d.id);
-      update({ ...shortlist, cards: [fCur.d.id] });
+      update({ ...shortlist, cards: [fCur.d.id], pickedFront: fCur.d.id, pickedBack: bCur.d.id });
     }
   };
 
@@ -346,17 +338,21 @@ export function CardLogoChooser({ activeLogoKey }: { activeLogoKey?: string }) {
       : `F${String(fCur.i + 1).padStart(2, "0")} + B${String(bCur.i + 1).padStart(2, "0")}`)
     : "—";
   const pickLabel = isPicked ? "✓ Picked" : (fCur && bCur && fCur.d.id !== bCur.d.id ? "Pick Pair" : "Pick Card");
-  const savedPairCount = frontFavs.length + backFavs.length;
-  const decidedCount = pickedFront || pickedBack ? 1 : 0;
+  const filterCounts = getCardFilterCounts(CARD_DESIGNS, {
+    frontFavorites: frontFavs,
+    backFavorites: backFavs,
+    pickedFront,
+    pickedBack,
+  });
   const gridW = Math.max(120, Math.floor((stageWidth - 34) / 2) - 14);
   return (
     <View nativeID="card-logo-options" testID="card-logo-options" onLayout={(e: LayoutChangeEvent) => setStageWidth(e.nativeEvent.layout.width || 393)} style={{ width: "100%", maxWidth: 520, alignSelf: "center", backgroundColor: MT.bg, borderWidth: 1, borderColor: MT.line, borderRadius: 18, overflow: "hidden" }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 6, paddingHorizontal: 12, paddingVertical: 5, minHeight: 48, borderBottomWidth: 1, borderBottomColor: "rgba(210,201,188,0.55)" }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-          {([["all", "All", CARD_DESIGNS.length], ["saved", "Saved", savedPairCount], ["qr", "QR", CARD_DESIGNS.length], ["decided", "Decided", decidedCount]] as Array<[FilterKey, string, number]>).map(([k, lbl, n]) => {
+          {([["all", "All", filterCounts.all], ["saved", "Saved", filterCounts.saved], ["qr", "QR", filterCounts.qr], ["decided", "Decided", filterCounts.decided]] as Array<[FilterKey, string, number]>).map(([k, lbl, n]) => {
             const on = activeFilter === k;
             return (
-              <Pressable key={k} testID={`filter-${k}`} accessibilityRole="button" accessibilityState={{ selected: on }} aria-selected={on} onPress={() => { setActiveFilter(k); setFrontIdx(0); setBackIdx(0); }} style={{ minHeight: 44, minWidth: 44, paddingVertical: 2, alignItems: "center", justifyContent: "center", borderBottomWidth: on ? 2 : 0, borderBottomColor: MT.ink }}>
+              <Pressable key={k} testID={`filter-${k}`} accessibilityRole="button" accessibilityState={{ selected: on }} aria-selected={on} onPress={() => { setActiveFilter(k); setFrontIdx(0); setBackIdx(0); frontScrollRef.current?.scrollTo({ x: 0, animated: false }); backScrollRef.current?.scrollTo({ x: 0, animated: false }); }} style={{ minHeight: 44, minWidth: 44, paddingVertical: 2, alignItems: "center", justifyContent: "center", borderBottomWidth: on ? 2 : 0, borderBottomColor: MT.ink }}>
                 <Text style={{ fontSize: 11.5, fontWeight: on ? "700" : "500", color: on ? MT.ink : MT.muted }}>{lbl}<Text style={{ fontSize: 10, opacity: 0.75, color: on ? MT.ink : MT.muted }}> {n}</Text></Text>
               </Pressable>
             );
