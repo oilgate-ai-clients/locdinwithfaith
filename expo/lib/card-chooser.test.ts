@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import {
   CARD_DESIGNS,
   EMPTY_SHORTLIST,
+  filterCardsForGrid,
   filterCardsForSide,
   getCardFilterCounts,
   parseShortlist,
@@ -81,6 +82,80 @@ describe("card-chooser QR filtering and counts", () => {
     });
     expect(counts.saved).toBe(3);
     expect(counts.decided).toBe(1);
+  });
+
+  test("filterCardsForGrid includes back-only saved stars and preserves CARD_DESIGNS order and indices", () => {
+    const second = CARD_DESIGNS[1]!;
+    const fifth = CARD_DESIGNS[4]!;
+
+    const backOnly = filterCardsForGrid(CARD_DESIGNS, "saved", {
+      frontFavorites: [],
+      backFavorites: [fifth.id, second.id],
+      pickedFront: "",
+      pickedBack: "",
+    });
+
+    expect(backOnly.map((x) => x.d.id)).toEqual([second.id, fifth.id]);
+    expect(backOnly.map((x) => x.i)).toEqual([1, 4]);
+  });
+
+  test("filterCardsForGrid deduplicates designs starred on both front and back", () => {
+    const first = CARD_DESIGNS[0]!;
+    const third = CARD_DESIGNS[2]!;
+    const sixth = CARD_DESIGNS[5]!;
+
+    const unioned = filterCardsForGrid(CARD_DESIGNS, "saved", {
+      frontFavorites: [third.id, first.id],
+      backFavorites: [sixth.id, third.id],
+      pickedFront: "",
+      pickedBack: "",
+    });
+
+    expect(unioned.map((x) => x.d.id)).toEqual([first.id, third.id, sixth.id]);
+    expect(unioned.map((x) => x.i)).toEqual([0, 2, 5]);
+  });
+
+  test("filterCardsForGrid includes mixed decided pairs and deduplicates matching pairs", () => {
+    const first = CARD_DESIGNS[0]!;
+    const fourth = CARD_DESIGNS[3]!;
+
+    const mixed = filterCardsForGrid(CARD_DESIGNS, "decided", {
+      frontFavorites: [],
+      backFavorites: [],
+      pickedFront: fourth.id,
+      pickedBack: first.id,
+    });
+    expect(mixed.map((x) => x.d.id)).toEqual([first.id, fourth.id]);
+    expect(mixed.map((x) => x.i)).toEqual([0, 3]);
+
+    const same = filterCardsForGrid(CARD_DESIGNS, "decided", {
+      frontFavorites: [],
+      backFavorites: [],
+      pickedFront: fourth.id,
+      pickedBack: fourth.id,
+    });
+    expect(same.map((x) => x.d.id)).toEqual([fourth.id]);
+    expect(same.map((x) => x.i)).toEqual([3]);
+  });
+
+  test("filterCardsForGrid handles empty saved/decided filters and matches filterCardsForSide for all and qr", () => {
+    const emptyOpts = {
+      frontFavorites: [],
+      backFavorites: [],
+      pickedFront: "",
+      pickedBack: "",
+    };
+
+    expect(filterCardsForGrid(CARD_DESIGNS, "saved", emptyOpts)).toEqual([]);
+    expect(filterCardsForGrid(CARD_DESIGNS, "decided", emptyOpts)).toEqual([]);
+
+    const allGrid = filterCardsForGrid(CARD_DESIGNS, "all", emptyOpts);
+    const allSide = filterCardsForSide(CARD_DESIGNS, "all", { favorites: [], pickedId: "" });
+    expect(allGrid).toEqual(allSide);
+
+    const qrGrid = filterCardsForGrid(CARD_DESIGNS, "qr", emptyOpts);
+    const qrSide = filterCardsForSide(CARD_DESIGNS, "qr", { favorites: [], pickedId: "" });
+    expect(qrGrid).toEqual(qrSide);
   });
 });
 

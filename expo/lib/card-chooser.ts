@@ -198,6 +198,35 @@ export function filterCardsForSide(
     });
 }
 
+export function filterCardsForGrid(
+  designs: readonly CardDesign[],
+  filter: CardFilterKey,
+  opts: {
+    frontFavorites: readonly string[];
+    backFavorites: readonly string[];
+    pickedFront: string;
+    pickedBack: string;
+  },
+): IndexedCardDesign[] {
+  if (filter === "all" || filter === "qr") {
+    return filterCardsForSide(designs, filter, { favorites: opts.frontFavorites, pickedId: opts.pickedFront });
+  }
+  return designs
+    .map((d, i) => ({ d, i }))
+    .filter(({ d }) => {
+      if (filter === "saved") {
+        return opts.frontFavorites.includes(d.id) || opts.backFavorites.includes(d.id);
+      }
+      if (filter === "decided") {
+        return (
+          (Boolean(opts.pickedFront) && opts.pickedFront === d.id) ||
+          (Boolean(opts.pickedBack) && opts.pickedBack === d.id)
+        );
+      }
+      return true;
+    });
+}
+
 export interface CardFilterCounts {
   all: number;
   saved: number;
