@@ -41,6 +41,7 @@ export default function ReviewsScreen() {
   const [filter, setFilter] = useState<Filter>("approved");
   const [replying, setReplying] = useState<string | undefined>();
   const [reply, setReply] = useState("");
+  const [savingReply, setSavingReply] = useState(false);
 
   const all = reviews.data ?? [];
   const groups: Record<Filter, ReviewRow[]> = {
@@ -50,12 +51,14 @@ export default function ReviewsScreen() {
     hidden: all.filter((r) => r.status === "rejected"),
   };
 
-  async function attempt(action: () => Promise<void>, done: string) {
+  async function attempt(action: () => Promise<void>, done: string): Promise<boolean> {
     try {
       await action();
       toast.show({ message: done, symbol: "checkmark.circle" });
+      return true;
     } catch {
       toast.show({ message: "That could not be saved. Try again.", symbol: "exclamationmark.triangle" });
+      return false;
     }
   }
 
@@ -67,6 +70,17 @@ export default function ReviewsScreen() {
 
   const setMeta = (id: string, patch: { featured?: boolean; reply?: string }, done: string) =>
     attempt(() => admin.saveSetting({ [SETTING.reviewMeta]: JSON.stringify({ ...meta, [id]: { ...meta[id], ...patch } }) }), done);
+
+  async function saveReply(id: string) {
+    if (savingReply) return;
+    setSavingReply(true);
+    try {
+      const ok = await setMeta(id, { reply: reply.trim() }, "Reply saved");
+      if (ok) setReplying(undefined);
+    } finally {
+      setSavingReply(false);
+    }
+  }
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
@@ -103,8 +117,8 @@ export default function ReviewsScreen() {
                 <View className="gap-stack">
                   <Field label="Your reply" value={reply} onChangeText={setReply} multiline className="min-h-[72px]" textAlignVertical="top" maxLength={600} />
                   <View className="flex-row gap-stack">
-                    <Button onPress={() => { setMeta(r.id, { reply: reply.trim() }, "Reply saved"); setReplying(undefined); }}>Save reply</Button>
-                    <Button variant="ghost" onPress={() => setReplying(undefined)}>Cancel</Button>
+                    <Button disabled={savingReply} onPress={() => saveReply(r.id)}>{savingReply ? "Saving..." : "Save reply"}</Button>
+                    <Button variant="ghost" disabled={savingReply} onPress={() => setReplying(undefined)}>Cancel</Button>
                   </View>
                 </View>
               ) : (

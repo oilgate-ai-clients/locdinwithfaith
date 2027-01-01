@@ -41,19 +41,22 @@ export default function PhotosScreen() {
   const [open, setOpen] = useState<string | undefined>();
   const [draft, setDraft] = useState({ caption: "", instagram: "", service: "" });
   const [adding, setAdding] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
 
   const portfolio = portfolioFrom(admin.settings, images.data ?? []);
   const serviceOptions = [{ label: "None", value: "" }, ...studio.menu.filter((m) => m.active && m.key !== "mobile").map((m) => ({ label: m.name, value: m.key }))];
 
-  async function persist(next: PortfolioPhoto[], done: string) {
+  async function persist(next: PortfolioPhoto[], done: string): Promise<boolean> {
     setProblem(undefined);
     try {
       await admin.saveSetting({ [SETTING.portfolio]: JSON.stringify(next) });
       images.reload();
       toast.show({ message: done, symbol: "checkmark.circle" });
+      return true;
     } catch {
       setProblem("That could not be saved. Check your connection and try again.");
+      return false;
     }
   }
 
@@ -96,11 +99,23 @@ export default function PhotosScreen() {
     }
   }
 
-  function saveDraft(photo: PortfolioPhoto) {
+  async function saveDraft(photo: PortfolioPhoto) {
+    if (saving) return;
     const link = draft.instagram.trim();
-    if (link && !/^https:\/\/(www\.)?instagram\.com\//i.test(link)) return setProblem("Paste the post's link from Instagram, starting with https://www.instagram.com/");
-    setOpen(undefined);
-    return persist(portfolio.map((p) => (p.slot === photo.slot ? { ...p, caption: draft.caption.trim(), instagram: link, service: draft.service } : p)), "Photo details saved");
+    if (link && !/^https:\/\/(www\.)?instagram\.com\//i.test(link)) {
+      setProblem("Paste the post's link from Instagram, starting with https://www.instagram.com/");
+      return;
+    }
+    setSaving(true);
+    try {
+      const ok = await persist(
+        portfolio.map((p) => (p.slot === photo.slot ? { ...p, caption: draft.caption.trim(), instagram: link, service: draft.service } : p)),
+        "Photo details saved",
+      );
+      if (ok) setOpen(undefined);
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -150,8 +165,8 @@ export default function PhotosScreen() {
                         </View>
                         <Field label="Instagram post link (optional)" value={draft.instagram} onChangeText={(t) => setDraft({ ...draft, instagram: t })} autoCapitalize="none" keyboardType="url" placeholder={`https://www.instagram.com/${studio.business.instagram}/`} />
                         <View className="flex-row gap-stack">
-                          <Button onPress={() => saveDraft(p)}>Save details</Button>
-                          <Button variant="ghost" onPress={() => setOpen(undefined)}>Cancel</Button>
+                          <Button disabled={saving} onPress={() => saveDraft(p)}>{saving ? "Saving..." : "Save details"}</Button>
+                          <Button variant="ghost" disabled={saving} onPress={() => setOpen(undefined)}>Cancel</Button>
                         </View>
                       </View>
                     ) : (
