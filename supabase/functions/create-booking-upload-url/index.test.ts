@@ -53,6 +53,7 @@ interface StubUser {
   id: string;
   email?: string | null;
   email_confirmed_at?: string | null;
+  app_metadata?: Record<string, unknown> | null;
 }
 
 function makeDeps(opts: {
@@ -568,4 +569,78 @@ registerTest("enforces strict origin CORS and 6/6 security headers + Cache-Contr
   assertEquals(localhostAllowed.status, 204);
   assertEquals(localhostAllowed.headers.get("Access-Control-Allow-Origin"), "http://localhost:8081");
   assertAllSecurityHeaders(localhostAllowed.headers, "OPTIONS localhost dev");
+});
+
+registerTest("authorizes verified OG-ID crew:owner app_metadata and caller-scoped is_studio_admin RPC without studio_admins row", async () => {
+  const userBooking: StubBooking = {
+    id: BOOKING_ID,
+    user_id: USER_A,
+    status: "pending_deposit",
+    booking_access_token_hash: null,
+    booking_access_token_expires_at: null,
+  };
+  const usersByJwt: Record<string, StubUser> = {
+    "jwt-crew-owner": {
+      id: ADMIN_USER,
+      email: "owner@example.test",
+      email_confirmed_at: "2026-12-30T00:00:00Z",
+      app_metadata: {
+        ogid_crew_owner: true,
+        ogid_studio_slug: "locdinwithfaith",
+      },
+    },
+    "jwt-revoked-owner": {
+      id: UNCONFIRMED_ADMIN_USER,
+      email: "former-owner@example.test",
+      email_confirmed_at: "2026-12-30T00:00:00Z",
+      app_metadata: {
+        ogid_crew_owner: false,
+        ogid_studio_slug: "locdinwithfaith",
+      },
+    },
+  };
+
+  // Verified crew:owner with empty studio_admins gets HTTP 200.
+  const crewOwner = makeDeps({ booking: userBooking, usersByJwt, adminEmails: [] });
+  const ownerRes = await handleRequest(
+    postReq({ bookingId: BOOKING_ID, bucket: "hair-photos", fileExt: "jpg" }, "Bearer jwt-crew-owner"),
+    crewOwner.deps,
+  );
+  assertEquals(ownerRes.status, 200);
+  assertEquals(crewOwner.signedCalls.length, 1);
+
+  // Revoked crew:owner with empty studio_admins gets HTTP 403.
+  const revoked = makeDeps({ booking: userBooking, usersByJwt, adminEmails: [] });
+  const revokedRes = await handleRequest(
+    postReq({ bookingId: BOOKING_ID, bucket: "hair-photos", fileExt: "jpg" }, "Bearer jwt-revoked-owner"),
+    revoked.deps,
+  );
+  assertEquals(revokedRes.status, 403);
+  assertEquals(revoked.signedCalls.length, 0);
+
+  // Caller-scoped is_studio_admin RPC returning true authorizes with empty studio_admins.
+  const rpcRun = makeDeps({
+    booking: userBooking,
+    usersByJwt: {
+      "jwt-rpc-admin": {
+        id: ADMIN_USER,
+        email: "rpc-owner@example.test",
+        email_confirmed_at: "2026-12-30T00:00:00Z",
+      },
+    },
+    adminEmails: [],
+    extraEnv: { SUPABASE_ANON_KEY: "test-anon-key" },
+  });
+  rpcRun.deps.createCallerClient = () => ({
+    async rpc(fn: string) {
+      if (fn === "is_studio_admin") return { data: true, error: null };
+      return { data: null, error: { message: "unknown" } };
+    },
+  });
+  const rpcRes = await handleRequest(
+    postReq({ bookingId: BOOKING_ID, bucket: "hair-photos", fileExt: "jpg" }, "Bearer jwt-rpc-admin"),
+    rpcRun.deps,
+  );
+  assertEquals(rpcRes.status, 200);
+  assertEquals(rpcRun.signedCalls.length, 1);
 });

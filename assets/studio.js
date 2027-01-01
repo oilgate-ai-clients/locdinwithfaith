@@ -29,7 +29,7 @@ const OGID_SUPABASE_URL = 'https://qapbcjvcslablonfpuyd.supabase.co';
 const OGID_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFhcGJjanZjc2xhYmxvbmZwdXlkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYxNTAyNDIsImV4cCI6MjExMTcyNjI0Mn0.JStGdcXfiqTfa0hmxblTsRut-oS5k_9g8gCl8SxKAYc';
 const OGID_STORAGE_KEY = 'faith_ogid_admin_session_v1';
 const OGID_PKCE_STORAGE_KEY = 'faith_ogid_pkce_state_v1';
-const OGID_PKCE_TTL_MS = 15 * 60 * 1000;
+const OGID_PKCE_TTL_MS = 5 * 60 * 1000;
 
 const SERVICES = {
   retwist: {
@@ -4407,40 +4407,53 @@ function constantTimeEqual(a, b) {
   return diff === 0;
 }
 
-function loadPendingOgIdPkce() {
+function readPendingOgIdPkceFrom(store) {
   try {
-    const raw = sessionStorage.getItem(OGID_PKCE_STORAGE_KEY);
+    const raw = store.getItem(OGID_PKCE_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed.verifier !== 'string' || typeof parsed.state !== 'string') {
-      sessionStorage.removeItem(OGID_PKCE_STORAGE_KEY);
+    if (!parsed || typeof parsed.verifier !== 'string' || !parsed.verifier) {
+      store.removeItem(OGID_PKCE_STORAGE_KEY);
       return null;
     }
-    if (!parsed.verifier || !parsed.state) {
-      sessionStorage.removeItem(OGID_PKCE_STORAGE_KEY);
+    if (parsed.state !== undefined && typeof parsed.state !== 'string') {
+      store.removeItem(OGID_PKCE_STORAGE_KEY);
       return null;
     }
     const createdAt = Number(parsed.createdAt || 0);
-    if (createdAt && Date.now() - createdAt > OGID_PKCE_TTL_MS) {
-      sessionStorage.removeItem(OGID_PKCE_STORAGE_KEY);
+    if (!Number.isFinite(createdAt) || createdAt <= 0 || Date.now() - createdAt > OGID_PKCE_TTL_MS) {
+      store.removeItem(OGID_PKCE_STORAGE_KEY);
       return null;
     }
-    return parsed;
+    return { ...parsed, createdAt };
   } catch {
+    try { store.removeItem(OGID_PKCE_STORAGE_KEY); } catch { /* ignore */ }
     return null;
   }
 }
 
+function loadPendingOgIdPkce() {
+  const fromSession = readPendingOgIdPkceFrom(sessionStorage);
+  const fromLocal = readPendingOgIdPkceFrom(localStorage);
+  if (fromSession && fromLocal) {
+    return fromLocal.createdAt >= fromSession.createdAt ? fromLocal : fromSession;
+  }
+  return fromLocal || fromSession || null;
+}
+
 function savePendingOgIdPkce(record) {
-  try {
-    sessionStorage.setItem(OGID_PKCE_STORAGE_KEY, JSON.stringify(record));
-  } catch { /* ignore */ }
+  const serialized = JSON.stringify(record);
+  try { sessionStorage.setItem(OGID_PKCE_STORAGE_KEY, serialized); } catch { /* ignore */ }
+  try { localStorage.setItem(OGID_PKCE_STORAGE_KEY, serialized); } catch { /* ignore */ }
 }
 
 function clearPendingOgIdPkce() {
   try {
     sessionStorage.removeItem(OGID_PKCE_STORAGE_KEY);
     sessionStorage.removeItem('faith_ogid_oauth_pending');
+  } catch { /* ignore */ }
+  try {
+    localStorage.removeItem(OGID_PKCE_STORAGE_KEY);
   } catch { /* ignore */ }
 }
 
@@ -4559,13 +4572,12 @@ async function startOgIdOAuth() {
     sessionStorage.removeItem('faith_ogid_oauth_pending');
   } catch { /* ignore */ }
   savePendingOgIdPkce({ verifier, state, createdAt: Date.now() });
-  const redirectTo = `${location.origin}/admin/?ogid=1&state=${encodeURIComponent(state)}`;
+  const redirectTo = `${location.origin}/admin/?ogid=1`;
   const authorizeUrl = new URL(`${OGID_SUPABASE_URL}/auth/v1/authorize`);
   authorizeUrl.searchParams.set('provider', 'google');
   authorizeUrl.searchParams.set('redirect_to', redirectTo);
   authorizeUrl.searchParams.set('code_challenge', codeChallenge);
-  authorizeUrl.searchParams.set('code_challenge_method', 'S256');
-  authorizeUrl.searchParams.set('state', state);
+  authorizeUrl.searchParams.set('code_challenge_method', 's256');
   location.assign(authorizeUrl.toString());
 }
 
@@ -5099,10 +5111,14 @@ async function processAuthCallbackOnBoot() {
   if (isOgIdCallback) {
     pendingOgIdPkce = loadPendingOgIdPkce();
     const ogCode = searchParamsInit.get('code');
-    const ogState = searchParamsInit.get('state');
+    const hasStateParam = searchParamsInit.has('state');
+    const ogState = hasStateParam ? searchParamsInit.get('state') : null;
     const ogErrCode = searchParamsInit.get('error_code') || searchParamsInit.get('error');
+    const stateValid = !hasStateParam || Boolean(
+      ogState && pendingOgIdPkce?.state && constantTimeEqual(pendingOgIdPkce.state, ogState)
+    );
     const hasValidPkceReturn = Boolean(
-      pendingOgIdPkce && ogCode && ogState && constantTimeEqual(pendingOgIdPkce.state, ogState)
+      pendingOgIdPkce && ogCode && stateValid
     );
     const hasPendingError = Boolean(pendingOgIdPkce && ogErrCode);
     if (!hasValidPkceReturn && !hasPendingError) {

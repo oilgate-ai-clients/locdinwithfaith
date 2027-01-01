@@ -322,6 +322,50 @@ export async function clientPhotoSignedUrl(path: string): Promise<string> {
 
 // ---- Sign-in ------------------------------------------------------------------------------------------------------
 
+export {
+  buildOgIdAuthorizeUrl,
+  DEFAULT_OGID_ANON_KEY,
+  DEFAULT_OGID_SUPABASE_URL,
+  exchangeOgIdPkceCode,
+  parseOgIdCallbackUrl,
+  signInOgIdWithPassword,
+} from "./ogid";
+
+export interface OgIdStudioExchange {
+  tokenHash: string;
+  type: "magiclink";
+  email: string;
+}
+
+/**
+ * Exchanges a verified OG-ID access token via `ogid-admin-session`, which checks live OG-ID
+ * `crew:owner` membership, syncs verified owner claims, and returns a one-time magiclink token_hash.
+ */
+export async function exchangeOgIdTokenForStudioSession(ogIdAccessToken: string): Promise<OgIdStudioExchange> {
+  const token = ogIdAccessToken.trim();
+  if (!token) throw new Error("Oilgate ID sign-in expired or is missing.");
+  const { data, error } = await db().functions.invoke("ogid-admin-session", {
+    body: { access_token: token },
+  });
+  if (error) {
+    const context = (error as { context?: { json?: () => Promise<unknown> } }).context;
+    const payload =
+      typeof context?.json === "function"
+        ? ((await context.json().catch(() => null)) as { code?: string; error?: string } | null)
+        : null;
+    throw new Error(payload?.error || payload?.code || error.message || "Not authorized for Studio Admin.");
+  }
+  const body = data as { token_hash?: string; type?: string; email?: string; error?: string } | null;
+  if (!body?.token_hash || !body?.email) {
+    throw new Error(body?.error || "Could not create studio session.");
+  }
+  return {
+    tokenHash: body.token_hash,
+    type: "magiclink",
+    email: body.email,
+  };
+}
+
 let googleOn: boolean | undefined;
 
 /** Whether the studio's Supabase project has Google sign-in switched on. Asked from its public auth settings. */
