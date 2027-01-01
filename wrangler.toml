@@ -1,0 +1,19 @@
+# Cloudflare Pages configuration for Loc'd In with Faith.
+# Declares the Workers AI binding required by expo/functions/api/polish-message.ts
+# and non-secret runtime variables.
+#
+# Configure secrets (e.g. SUPABASE_SERVICE_ROLE_KEY) in Cloudflare Pages Secrets,
+# never in this file. Dev-only flags such as ALLOW_LOCALHOST_CORS must remain unset
+# in production.
+
+name = "locdinwithfaith"
+compatibility_date = "2026-01-01"
+pages_build_output_dir = "expo/dist"
+
+[ai]
+binding = "AI"
+
+[vars]
+AI_MODEL = "@cf/meta/llama-3.1-8b-instruct"
+SITE_URL = "https://locdinwithfaith.oilgateai.com"
+SUPABASE_URL = "https://ibialnlmhcdinleajkud.supabase.co"

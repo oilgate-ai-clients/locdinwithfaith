@@ -1,0 +1,393 @@
+{
+  "version": 1,
+  "project": "locdinwithfaith",
+  "description": "Manifest of all runtime environment variables and server bindings read by production code across Supabase Edge Functions, Cloudflare Pages Functions, and Expo client builds. Never store secret values in this file.",
+  "targets": {
+    "supabase-edge": [
+      {
+        "name": "SUPABASE_URL",
+        "kind": "env",
+        "required": true,
+        "secret": false,
+        "default": "https://ibialnlmhcdinleajkud.supabase.co",
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "supabase/functions/booking-payment-status/handler.ts",
+          "supabase/functions/create-booking-checkout/index.ts",
+          "supabase/functions/create-booking-upload-url/handler.ts",
+          "supabase/functions/create-booking-upload-url/index.ts",
+          "supabase/functions/ogid-admin-session/index.ts",
+          "supabase/functions/send-booking-notification/handler.ts",
+          "supabase/functions/stripe-checkout-webhook/handler.ts"
+        ],
+        "description": "Supabase project URL injected automatically into Edge Functions."
+      },
+      {
+        "name": "SUPABASE_ANON_KEY",
+        "kind": "env",
+        "required": true,
+        "secret": false,
+        "default": null,
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "supabase/functions/send-booking-notification/handler.ts"
+        ],
+        "description": "Supabase anon/publishable key used to verify caller JWTs against rpc/is_studio_admin."
+      },
+      {
+        "name": "SUPABASE_SERVICE_ROLE_KEY",
+        "kind": "env",
+        "required": true,
+        "secret": true,
+        "default": null,
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "supabase/functions/booking-payment-status/handler.ts",
+          "supabase/functions/create-booking-checkout/index.ts",
+          "supabase/functions/create-booking-upload-url/handler.ts",
+          "supabase/functions/create-booking-upload-url/index.ts",
+          "supabase/functions/ogid-admin-session/index.ts",
+          "supabase/functions/send-booking-notification/handler.ts",
+          "supabase/functions/stripe-checkout-webhook/handler.ts"
+        ],
+        "description": "Supabase service-role key injected as an Edge Function secret for server-side database, auth admin, and storage operations."
+      },
+      {
+        "name": "OGID_SUPABASE_URL",
+        "kind": "env",
+        "required": false,
+        "secret": false,
+        "default": "https://qapbcjvcslablonfpuyd.supabase.co",
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "supabase/functions/ogid-admin-session/index.ts"
+        ],
+        "description": "OG-ID Supabase auth server URL used to verify admin OG-ID access tokens."
+      },
+      {
+        "name": "OGID_ANON_KEY",
+        "kind": "env",
+        "required": false,
+        "secret": false,
+        "default": null,
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "supabase/functions/ogid-admin-session/index.ts"
+        ],
+        "description": "Public OG-ID Supabase anon key override (falls back to DEFAULT_OGID_ANON_KEY in _shared/ogid-session.ts)."
+      },
+      {
+        "name": "STRIPE_SECRET_KEY",
+        "kind": "env",
+        "required": false,
+        "secret": true,
+        "default": null,
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "supabase/functions/create-booking-checkout/index.ts"
+        ],
+        "description": "Stripe secret key for creating Checkout sessions. Returns pending_setup when unset."
+      },
+      {
+        "name": "STRIPE_WEBHOOK_SECRET",
+        "kind": "env",
+        "required": true,
+        "secret": true,
+        "default": null,
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "supabase/functions/stripe-checkout-webhook/handler.ts"
+        ],
+        "description": "Stripe webhook signing secret for HMAC-SHA256 verification on checkout.session.completed events."
+      },
+      {
+        "name": "TURNSTILE_SECRET_KEY",
+        "kind": "env",
+        "required": true,
+        "secret": true,
+        "default": null,
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "supabase/functions/send-booking-notification/handler.ts"
+        ],
+        "description": "Cloudflare Turnstile server secret key required in production for public booking_received notifications."
+      },
+      {
+        "name": "RESEND_API_KEY",
+        "kind": "env",
+        "required": false,
+        "secret": true,
+        "default": null,
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "supabase/functions/send-booking-notification/handler.ts"
+        ],
+        "description": "Resend API key for outbound studio booking email notifications."
+      },
+      {
+        "name": "FROM_EMAIL",
+        "kind": "env",
+        "required": false,
+        "secret": false,
+        "default": "Loc'd In with Faith <bookings@locdinwithfaith.oilgateai.com>",
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "supabase/functions/send-booking-notification/handler.ts"
+        ],
+        "description": "Verified sender address used for Resend booking notification emails."
+      },
+      {
+        "name": "TWILIO_ACCOUNT_SID",
+        "kind": "env",
+        "required": false,
+        "secret": true,
+        "default": null,
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "supabase/functions/send-booking-notification/handler.ts"
+        ],
+        "description": "Twilio Account SID for optional outbound SMS notifications."
+      },
+      {
+        "name": "TWILIO_AUTH_TOKEN",
+        "kind": "env",
+        "required": false,
+        "secret": true,
+        "default": null,
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "supabase/functions/send-booking-notification/handler.ts"
+        ],
+        "description": "Twilio Auth Token for optional outbound SMS notifications."
+      },
+      {
+        "name": "TWILIO_FROM_NUMBER",
+        "kind": "env",
+        "required": false,
+        "secret": false,
+        "default": null,
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "supabase/functions/send-booking-notification/handler.ts"
+        ],
+        "description": "Twilio E.164 sender phone number for optional outbound SMS notifications."
+      },
+      {
+        "name": "SITE_URL",
+        "kind": "env",
+        "required": false,
+        "secret": false,
+        "default": "https://locdinwithfaith.oilgateai.com",
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "supabase/functions/_shared/security-headers.ts",
+          "supabase/functions/create-booking-checkout/index.ts",
+          "supabase/functions/send-booking-notification/handler.ts"
+        ],
+        "description": "Canonical public site origin used for Stripe redirect allowlisting, email links, and CORS allowlist fallback."
+      },
+      {
+        "name": "ALLOWED_ORIGINS",
+        "kind": "env",
+        "required": false,
+        "secret": false,
+        "default": "https://locdinwithfaith.oilgateai.com,https://locdinwithfaith.com,https://www.locdinwithfaith.com,https://oilgate-ai-clients.github.io",
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "supabase/functions/_shared/security-headers.ts"
+        ],
+        "description": "Optional comma-separated CORS origin allowlist override for Edge Functions."
+      },
+      {
+        "name": "ALLOW_UNVERIFIED_TURNSTILE",
+        "kind": "env",
+        "required": false,
+        "secret": false,
+        "default": null,
+        "devOnly": true,
+        "forbiddenInProduction": true,
+        "sources": [
+          "supabase/functions/send-booking-notification/handler.ts"
+        ],
+        "description": "Development-only bypass for Turnstile verification. Must remain unset in production."
+      },
+      {
+        "name": "ALLOW_LOCALHOST_CORS",
+        "kind": "env",
+        "required": false,
+        "secret": false,
+        "default": null,
+        "devOnly": true,
+        "forbiddenInProduction": true,
+        "sources": [
+          "supabase/functions/_shared/security-headers.ts"
+        ],
+        "description": "Development-only flag permitting http://localhost and http://127.0.0.1 CORS origins. Must remain unset in production."
+      }
+    ],
+    "cloudflare-pages": [
+      {
+        "name": "AI",
+        "kind": "binding",
+        "required": true,
+        "secret": false,
+        "default": null,
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "expo/functions/api/polish-message.ts"
+        ],
+        "description": "Cloudflare Workers AI binding declared in wrangler.toml ([ai] binding = \"AI\") for POST /api/polish-message."
+      },
+      {
+        "name": "AI_MODEL",
+        "kind": "env",
+        "required": false,
+        "secret": false,
+        "default": "@cf/meta/llama-3.1-8b-instruct",
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "expo/functions/api/polish-message.ts"
+        ],
+        "description": "Allowlisted Cloudflare Workers AI model identifier for admin message polishing."
+      },
+      {
+        "name": "SUPABASE_URL",
+        "kind": "env",
+        "required": false,
+        "secret": false,
+        "default": "https://ibialnlmhcdinleajkud.supabase.co",
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "expo/functions/api/polish-message.ts"
+        ],
+        "description": "Allowlisted Supabase project URL used for admin session verification and rate-limit RPC."
+      },
+      {
+        "name": "SUPABASE_ANON_KEY",
+        "kind": "env",
+        "required": false,
+        "secret": false,
+        "default": null,
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "expo/functions/api/polish-message.ts"
+        ],
+        "description": "Supabase public publishable/anon key override for rpc/is_studio_admin verification."
+      },
+      {
+        "name": "SUPABASE_SERVICE_ROLE_KEY",
+        "kind": "env",
+        "required": false,
+        "secret": true,
+        "default": null,
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "expo/functions/api/polish-message.ts"
+        ],
+        "description": "Optional Cloudflare Pages secret enabling shared Supabase sliding-window rate-limit RPC (falls back to isolate memory when unset)."
+      },
+      {
+        "name": "SITE_URL",
+        "kind": "env",
+        "required": false,
+        "secret": false,
+        "default": "https://locdinwithfaith.oilgateai.com",
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "expo/functions/api/polish-message.ts"
+        ],
+        "description": "Canonical site URL appended to the default CORS origin allowlist."
+      },
+      {
+        "name": "ALLOWED_ORIGINS",
+        "kind": "env",
+        "required": false,
+        "secret": false,
+        "default": "https://locdinwithfaith.oilgateai.com,https://locdinwithfaith.com,https://www.locdinwithfaith.com,https://oilgate-ai-clients.github.io",
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "expo/functions/api/polish-message.ts"
+        ],
+        "description": "Optional comma-separated CORS origin allowlist override for Cloudflare Pages Functions."
+      },
+      {
+        "name": "ALLOW_LOCALHOST_CORS",
+        "kind": "env",
+        "required": false,
+        "secret": false,
+        "default": null,
+        "devOnly": true,
+        "forbiddenInProduction": true,
+        "sources": [
+          "expo/functions/api/polish-message.ts"
+        ],
+        "description": "Development-only flag permitting http://localhost and http://127.0.0.1 CORS origins. Must remain unset in production."
+      }
+    ],
+    "expo-build": [
+      {
+        "name": "EXPO_PUBLIC_SUPABASE_URL",
+        "kind": "env",
+        "required": false,
+        "secret": false,
+        "default": "https://ibialnlmhcdinleajkud.supabase.co",
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "expo/integrations/supabase/client.ts",
+          "expo/lib/api.ts"
+        ],
+        "description": "Public Supabase project URL bundled into Expo web/native client builds."
+      },
+      {
+        "name": "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
+        "kind": "env",
+        "required": false,
+        "secret": false,
+        "default": null,
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "expo/integrations/supabase/client.ts",
+          "expo/lib/api.ts"
+        ],
+        "description": "Public Supabase publishable key bundled into Expo client builds (never a service-role or secret key)."
+      },
+      {
+        "name": "EXPO_PUBLIC_TURNSTILE_SITE_KEY",
+        "kind": "env",
+        "required": true,
+        "secret": false,
+        "default": null,
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "expo/app/book.tsx"
+        ],
+        "description": "Public Cloudflare Turnstile site key required in production web builds to challenge public booking requests."
+      }
+    ]
+  }
+}
