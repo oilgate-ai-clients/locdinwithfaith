@@ -11,7 +11,7 @@
       var search = location.search || '';
       var params = new URLSearchParams(search);
       if (params.get('ogid') === '1') {
-        var hasOgIdPkce = Boolean(params.get('code') && params.get('state'));
+        var hasOgIdPkce = Boolean(params.get('code'));
         var hasOgIdError = Boolean(params.get('error') || params.get('error_code'));
         if (hasOgIdPkce || hasOgIdError) {
           params.set('auth_target', 'admin');

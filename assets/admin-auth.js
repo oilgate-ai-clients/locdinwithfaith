@@ -91,13 +91,16 @@ export async function exchangeOgIdForStudioSession({
 
   if (supabaseUrl && supabaseAnonKey && typeof fetchImpl === 'function') {
     try {
+      const headers = {
+        apikey: supabaseAnonKey,
+        'Content-Type': 'application/json'
+      };
+      if (!String(supabaseAnonKey).startsWith('sb_publishable_')) {
+        headers.Authorization = `Bearer ${supabaseAnonKey}`;
+      }
       const res = await fetchImpl(`${String(supabaseUrl).replace(/\/+$/, '')}/functions/v1/ogid-admin-session`, {
         method: 'POST',
-        headers: {
-          apikey: supabaseAnonKey,
-          Authorization: `Bearer ${supabaseAnonKey}`,
-          'Content-Type': 'application/json'
-        },
+        headers,
         body: JSON.stringify({ access_token: token })
       });
       status = res.status;

@@ -281,21 +281,21 @@ async function openInterceptedPage(chrome, { baseUrl, onExternalRequest }) {
   return { page, externalRequests };
 }
 
-test('admin/index.html rejects fragment-only OG-ID links while preserving PKCE and non-OG-ID auth returns', () => {
+test('admin/index.html forwards code-only GoTrue callbacks, rejects fragment-only OG-ID links, and matches _headers CSP hash', () => {
   const unsolicited = runAdminRedirectScript({
     search: '?ogid=1',
     hash: '#access_token=inert-test-access-token&refresh_token=inert-test-refresh-token&expires_in=3600',
   });
   assert.equal(unsolicited, '/#admin', 'Unsolicited ?ogid=1#access_token=... must redirect cleanly to /#admin');
 
-  const pkceReturn = runAdminRedirectScript({
-    search: '?ogid=1&code=test-code-123&state=test-state-456',
+  const codeOnlyReturn = runAdminRedirectScript({
+    search: '?ogid=1&code=11111111-2222-3333-4444-555555555555',
     hash: '#access_token=should-be-dropped',
   });
   assert.equal(
-    pkceReturn,
-    '/?ogid=1&code=test-code-123&state=test-state-456&auth_target=admin',
-    'PKCE ?ogid=1&code=...&state=... must forward to root without hash fragments'
+    codeOnlyReturn,
+    '/?ogid=1&code=11111111-2222-3333-4444-555555555555&auth_target=admin',
+    'Real GoTrue code-only ?ogid=1&code=<uuid> must forward to root without requiring state or preserving hash fragments'
   );
 
   const magicLinkReturn = runAdminRedirectScript({
@@ -307,9 +307,28 @@ test('admin/index.html rejects fragment-only OG-ID links while preserving PKCE a
     '/?auth_target=admin#access_token=studio-magic&refresh_token=studio-rt&type=magiclink',
     'Non-OG-ID admin magic-link returns must still forward to root'
   );
+
+  const html = fs.readFileSync(path.join(ROOT, 'admin/index.html'), 'utf8');
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/i);
+  assert.ok(scriptMatch, 'admin/index.html must contain inline redirect script');
+  const expectedHash = `'sha256-${crypto.createHash('sha256').update(scriptMatch[1], 'utf8').digest('base64')}'`;
+
+  for (const relHeaders of ['_headers', 'expo/public/_headers']) {
+    const rawHeaders = fs.readFileSync(path.join(ROOT, relHeaders), 'utf8');
+    const cspLines = rawHeaders.split(/\r?\n/).filter((l) => l.trim().startsWith('Content-Security-Policy:'));
+    assert.ok(cspLines.length >= 2, `${relHeaders} must define CSP headers for /* and /admin/*`);
+    assert.ok(
+      cspLines[0].includes(expectedHash),
+      `${relHeaders} /* CSP must include exact admin/index.html script hash ${expectedHash}`
+    );
+    assert.ok(
+      cspLines[1].includes(expectedHash),
+      `${relHeaders} /admin/* CSP must include exact admin/index.html script hash ${expectedHash}`
+    );
+  }
 });
 
-test('Studio Admin OG-ID client enforces PKCE + state, rejects unsolicited callbacks, avoids localStorage, and calls OG-ID logout', async () => {
+test('Studio Admin OG-ID client supports GoTrue code-only PKCE, dual-store Custom Tab recovery, state fail-closed, cold start, and gateway headers', async () => {
   const { server, baseUrl } = await startStaticServer();
   const chrome = await launchChrome();
 
@@ -349,12 +368,13 @@ test('Studio Admin OG-ID client enforces PKCE + state, rejects unsolicited callb
       }
     }
 
-    // 2. startOgIdOAuth() emits PKCE S256 code_challenge + state, and valid PKCE return exchanges code + revokes on sign-out
+    // 2. startOgIdOAuth() emits lowercase s256 + dual-store PKCE, rejects empty/mismatched state, and completes code-only + Custom Tab callbacks
     {
       let capturedAuthorizeUrl = null;
       const { page, externalRequests } = await openInterceptedPage(chrome, {
         baseUrl,
         onExternalRequest(req) {
+          if (req.method === 'OPTIONS') return null;
           if (req.url.includes(`${OGID_HOST}/auth/v1/authorize`)) {
             capturedAuthorizeUrl = req.url;
             return { status: 200, contentType: 'text/html; charset=utf-8', body: '<!doctype html><title>Mock OG-ID</title>' };
@@ -405,30 +425,56 @@ test('Studio Admin OG-ID client enforces PKCE + state, rejects unsolicited callb
         const parsedAuth = new URL(capturedAuthorizeUrl);
         const codeChallenge = parsedAuth.searchParams.get('code_challenge');
         const codeChallengeMethod = parsedAuth.searchParams.get('code_challenge_method');
-        const stateParam = parsedAuth.searchParams.get('state');
         const redirectTo = new URL(parsedAuth.searchParams.get('redirect_to'));
 
         assert.ok(codeChallenge && codeChallenge.length >= 43, 'Authorize URL must include PKCE code_challenge');
-        assert.equal(codeChallengeMethod, 'S256', 'Authorize URL must use code_challenge_method=S256');
-        assert.ok(stateParam && stateParam.length >= 32, 'Authorize URL must include cryptographic state parameter');
+        assert.equal(codeChallengeMethod, 's256', 'Authorize URL must use lowercase code_challenge_method=s256');
+        assert.equal(parsedAuth.searchParams.has('state'), false, 'Authorize URL must not rely on GoTrue echoing state');
         assert.equal(redirectTo.pathname, '/admin/', 'redirect_to must target /admin/');
         assert.equal(redirectTo.searchParams.get('ogid'), '1', 'redirect_to must preserve ogid=1');
-        assert.equal(redirectTo.searchParams.get('state'), stateParam, 'redirect_to must carry the same state nonce');
+        assert.equal(redirectTo.searchParams.has('state'), false, 'redirect_to must not embed state');
 
-        // Navigate back to origin to inspect sessionStorage PKCE state
+        // Navigate back to origin to inspect dual-store PKCE state
         await page.send('Page.navigate', { url: `${baseUrl}/#admin` });
         await page.waitFor(`document.documentElement.dataset.faithReady === 'true'`);
-        const pendingPkceRaw = await page.evaluate(`sessionStorage.getItem('faith_ogid_pkce_state_v1')`);
-        assert.ok(pendingPkceRaw, 'Pending PKCE verifier and state must be stored in sessionStorage');
-        const pendingPkce = JSON.parse(pendingPkceRaw);
-        assert.equal(pendingPkce.state, stateParam, 'Stored PKCE state must match authorize URL state');
+        const sessionPkceRaw = await page.evaluate(`sessionStorage.getItem('faith_ogid_pkce_state_v1')`);
+        const localPkceRaw = await page.evaluate(`localStorage.getItem('faith_ogid_pkce_state_v1')`);
+        assert.ok(sessionPkceRaw, 'Pending PKCE record must be stored in sessionStorage');
+        assert.ok(localPkceRaw, 'Pending PKCE record must be mirrored in localStorage for mobile Custom Tabs');
+        const pendingPkce = JSON.parse(sessionPkceRaw);
+        assert.deepEqual(JSON.parse(localPkceRaw), pendingPkce, 'Dual-stored PKCE records must match');
         assert.equal(
           sha256Base64UrlNode(pendingPkce.verifier),
           codeChallenge,
           'code_challenge must be S256(code_verifier)'
         );
 
-        // 2b. Mismatched state must be rejected with zero token exchange calls
+        // 2a. Present-but-empty state (?ogid=1&code=...&state=) must be rejected and clear both stores
+        await page.send('Page.navigate', {
+          url: `${baseUrl}/admin/?ogid=1&code=empty-state-code&state=`,
+        });
+        await page.waitFor(`document.documentElement.dataset.faithReady === 'true'`);
+        assert.equal(
+          externalRequests.find((r) => r.url.includes(`${OGID_HOST}/auth/v1/token?grant_type=pkce`)),
+          undefined,
+          'Present-but-empty state must not exchange PKCE code'
+        );
+        assert.equal(
+          await page.evaluate(`sessionStorage.getItem('faith_ogid_pkce_state_v1')`),
+          null,
+          'Rejected empty-state callback must clear sessionStorage PKCE record'
+        );
+        assert.equal(
+          await page.evaluate(`localStorage.getItem('faith_ogid_pkce_state_v1')`),
+          null,
+          'Rejected empty-state callback must clear localStorage PKCE record'
+        );
+
+        // 2b. Mismatched state must be rejected with zero token exchange calls and clear both stores
+        await page.evaluate(`
+          sessionStorage.setItem('faith_ogid_pkce_state_v1', ${JSON.stringify(JSON.stringify(pendingPkce))});
+          localStorage.setItem('faith_ogid_pkce_state_v1', ${JSON.stringify(JSON.stringify(pendingPkce))});
+        `);
         await page.send('Page.navigate', {
           url: `${baseUrl}/admin/?ogid=1&code=bad-state-code&state=wrong-state-value`,
         });
@@ -438,13 +484,41 @@ test('Studio Admin OG-ID client enforces PKCE + state, rejects unsolicited callb
           undefined,
           'Mismatched state must not exchange PKCE code'
         );
-
-        // 2c. Re-seed matching PKCE state and complete valid PKCE return
-        await page.evaluate(
-          `sessionStorage.setItem('faith_ogid_pkce_state_v1', ${JSON.stringify(JSON.stringify(pendingPkce))})`
+        assert.equal(
+          await page.evaluate(`localStorage.getItem('faith_ogid_pkce_state_v1')`),
+          null,
+          'Rejected mismatched-state callback must clear localStorage PKCE record'
         );
+
+        // 2c. Expired (> 5 min) PKCE record must be rejected
+        const expiredPkce = { ...pendingPkce, createdAt: Date.now() - (5 * 60 * 1000 + 5000) };
+        await page.evaluate(`
+          sessionStorage.setItem('faith_ogid_pkce_state_v1', ${JSON.stringify(JSON.stringify(expiredPkce))});
+          localStorage.setItem('faith_ogid_pkce_state_v1', ${JSON.stringify(JSON.stringify(expiredPkce))});
+        `);
         await page.send('Page.navigate', {
-          url: `${baseUrl}/admin/?ogid=1&code=valid-pkce-code&state=${encodeURIComponent(pendingPkce.state)}`,
+          url: `${baseUrl}/admin/?ogid=1&code=expired-pkce-code`,
+        });
+        await page.waitFor(`document.documentElement.dataset.faithReady === 'true'`);
+        assert.equal(
+          externalRequests.find((r) => r.url.includes(`${OGID_HOST}/auth/v1/token?grant_type=pkce`)),
+          undefined,
+          'Expired (> 5 min) PKCE record must not exchange code'
+        );
+
+        // 2d. Mobile Custom Tab recovery: sessionStorage cleared (or stale), fresh localStorage record wins on real GoTrue code-only callback
+        const freshLocalPkce = { ...pendingPkce, createdAt: Date.now() };
+        const staleSessionPkce = {
+          verifier: 'stale-session-verifier-must-not-win',
+          state: 'stale-state',
+          createdAt: Date.now() - 60_000,
+        };
+        await page.evaluate(`
+          sessionStorage.setItem('faith_ogid_pkce_state_v1', ${JSON.stringify(JSON.stringify(staleSessionPkce))});
+          localStorage.setItem('faith_ogid_pkce_state_v1', ${JSON.stringify(JSON.stringify(freshLocalPkce))});
+        `);
+        await page.send('Page.navigate', {
+          url: `${baseUrl}/admin/?ogid=1&code=valid-code-only-uuid`,
         });
         await page.waitFor(`document.documentElement.dataset.faithReady === 'true'`);
         await page.waitFor(`!document.getElementById('admin-user-bar')?.hidden`);
@@ -452,10 +526,38 @@ test('Studio Admin OG-ID client enforces PKCE + state, rejects unsolicited callb
         const pkceTokenCall = externalRequests.find(
           (r) => r.method === 'POST' && r.url.includes(`${OGID_HOST}/auth/v1/token?grant_type=pkce`)
         );
-        assert.ok(pkceTokenCall, 'Valid PKCE callback must POST to OG-ID /auth/v1/token?grant_type=pkce');
+        assert.ok(pkceTokenCall, 'Real GoTrue code-only callback must POST to OG-ID /auth/v1/token?grant_type=pkce');
         const pkceBody = JSON.parse(pkceTokenCall.postData || '{}');
-        assert.equal(pkceBody.auth_code, 'valid-pkce-code');
-        assert.equal(pkceBody.code_verifier, pendingPkce.verifier);
+        assert.equal(pkceBody.auth_code, 'valid-code-only-uuid');
+        assert.equal(
+          pkceBody.code_verifier,
+          freshLocalPkce.verifier,
+          'Callback must pick newest valid PKCE record across sessionStorage and localStorage'
+        );
+
+        // Verify both PKCE stores were deleted immediately upon consumption
+        assert.equal(
+          await page.evaluate(`sessionStorage.getItem('faith_ogid_pkce_state_v1')`),
+          null,
+          'sessionStorage PKCE record must be deleted on consumption'
+        );
+        assert.equal(
+          await page.evaluate(`localStorage.getItem('faith_ogid_pkce_state_v1')`),
+          null,
+          'localStorage PKCE record must be deleted on consumption'
+        );
+
+        // Verify gateway request omitted Authorization: Bearer sb_publishable_...
+        const exchangeCall = externalRequests.find(
+          (r) => r.method === 'POST' && r.url.includes('/functions/v1/ogid-admin-session')
+        );
+        assert.ok(exchangeCall, 'Code exchange must attempt /functions/v1/ogid-admin-session');
+        const exchangeAuthHeader = exchangeCall.headers.Authorization || exchangeCall.headers.authorization || '';
+        assert.equal(
+          exchangeAuthHeader,
+          '',
+          'ogid-admin-session must omit Authorization: Bearer sb_publishable_... header'
+        );
 
         const localStored = await page.evaluate(`localStorage.getItem('faith_ogid_admin_session_v1')`);
         assert.equal(localStored, null, 'OG-ID session must NEVER be persisted to localStorage');
@@ -466,8 +568,32 @@ test('Studio Admin OG-ID client enforces PKCE + state, rejects unsolicited callb
         assert.equal(sessionStored.access_token, 'inert-pkce-access-token');
         assert.equal('refresh_token' in sessionStored, false, 'refresh_token must never be stored in browser storage');
 
-        // 3. Sign out must invoke POST OG-ID /auth/v1/logout with Bearer token + apikey and clear all storage
+        // 2e. Mobile Custom Tab recovery with completely empty sessionStorage
         await page.evaluate(`
+          sessionStorage.clear();
+          localStorage.setItem('faith_ogid_pkce_state_v1', ${JSON.stringify(JSON.stringify({ ...pendingPkce, createdAt: Date.now() }))});
+        `);
+        const beforeSecondCount = externalRequests.filter(
+          (r) => r.method === 'POST' && r.url.includes(`${OGID_HOST}/auth/v1/token?grant_type=pkce`)
+        ).length;
+        await page.send('Page.navigate', {
+          url: `${baseUrl}/admin/?ogid=1&code=custom-tab-code-only-uuid`,
+        });
+        await page.waitFor(`document.documentElement.dataset.faithReady === 'true'`);
+        await page.waitFor(`!document.getElementById('admin-user-bar')?.hidden`);
+        const afterSecondCalls = externalRequests.filter(
+          (r) => r.method === 'POST' && r.url.includes(`${OGID_HOST}/auth/v1/token?grant_type=pkce`)
+        );
+        assert.equal(afterSecondCalls.length, beforeSecondCount + 1, 'Cleared sessionStorage Custom Tab callback must recover verifier from localStorage');
+        assert.equal(
+          await page.evaluate(`localStorage.getItem('faith_ogid_pkce_state_v1')`),
+          null,
+          'localStorage PKCE record must be cleared after Custom Tab consumption'
+        );
+
+        // 3. Sign out must invoke POST OG-ID /auth/v1/logout with Bearer token + apikey and clear all storage (including localStorage PKCE)
+        await page.evaluate(`
+          localStorage.setItem('faith_ogid_pkce_state_v1', ${JSON.stringify(JSON.stringify({ ...pendingPkce, createdAt: Date.now() }))});
           document.getElementById('admin-acct-btn').click();
           document.getElementById('signout').click();
         `);
@@ -484,10 +610,32 @@ test('Studio Admin OG-ID client enforces PKCE + state, rejects unsolicited callb
 
         const afterLocal = await page.evaluate(`localStorage.getItem('faith_ogid_admin_session_v1')`);
         const afterSession = await page.evaluate(`sessionStorage.getItem('faith_ogid_admin_session_v1')`);
-        const afterPkce = await page.evaluate(`sessionStorage.getItem('faith_ogid_pkce_state_v1')`);
+        const afterPkceSession = await page.evaluate(`sessionStorage.getItem('faith_ogid_pkce_state_v1')`);
+        const afterPkceLocal = await page.evaluate(`localStorage.getItem('faith_ogid_pkce_state_v1')`);
         assert.equal(afterLocal, null, 'localStorage must be empty after sign-out');
         assert.equal(afterSession, null, 'sessionStorage OG-ID session must be cleared after sign-out');
-        assert.equal(afterPkce, null, 'sessionStorage PKCE state must be cleared after sign-out');
+        assert.equal(afterPkceSession, null, 'sessionStorage PKCE state must be cleared after sign-out');
+        assert.equal(afterPkceLocal, null, 'localStorage PKCE state must be cleared after sign-out');
+
+        // 4. Cold-start boot with empty sessionStorage must not read any legacy localStorage OG-ID token
+        await page.evaluate(`
+          sessionStorage.clear();
+          localStorage.setItem('faith_ogid_admin_session_v1', JSON.stringify({ access_token: 'legacy-token', user: { email: 'admin@example.test' } }));
+        `);
+        await page.send('Page.navigate', { url: 'about:blank' });
+        await new Promise((r) => setTimeout(r, 100));
+        await page.send('Page.navigate', { url: `${baseUrl}/#admin` });
+        await page.waitFor(`document.documentElement.dataset.faithReady === 'true'`);
+        assert.equal(
+          await page.evaluate(`localStorage.getItem('faith_ogid_admin_session_v1')`),
+          null,
+          'Cold-start boot must purge any legacy localStorage OG-ID session'
+        );
+        assert.equal(
+          await page.evaluate(`document.getElementById('admin-user-bar')?.hidden`),
+          true,
+          'Cold-start boot with empty sessionStorage must remain signed out without a valid Supabase session'
+        );
       } finally {
         await page.close();
       }
