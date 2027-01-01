@@ -123,7 +123,7 @@ export function mountStudioDashboard(api) {
   const clientsPanel = document.createElement('div');
   clientsPanel.id = 'admin-panel-clients';
   clientsPanel.className = 'admin-panel';
-  clientsPanel.innerHTML = `<div class="admin-card"><div class="overview-heading"><div><small>CLIENT RELATIONSHIPS</small><h2>Your clients</h2></div><span id="crm-count"></span></div><div class="crm-tools"><label>Search clients<input type="search" id="crm-search" placeholder="Name, email or phone"></label><label>Show<select id="crm-filter"><option value="all">All clients</option><option value="upcoming">Upcoming appointment</option><option value="pending">Pending deposit</option><option value="hair">Needs hair photo</option><option value="repeat">Repeat clients</option></select></label></div><p id="crm-status" role="status"></p><div class="crm-layout"><div id="crm-list"></div><div id="crm-detail" aria-live="polite"></div></div></div>`;
+  clientsPanel.innerHTML = `<div class="admin-card"><div class="overview-heading"><div><small>CLIENT RELATIONSHIPS</small><h2>Your clients</h2></div><span id="crm-count"></span></div><div class="crm-tools"><label>Search clients<input type="search" id="crm-search" placeholder="Name, email or phone"></label><label>Show<select id="crm-filter"><option value="all">All clients</option><option value="upcoming">Upcoming appointment</option><option value="pending">Pending deposit</option><option value="hair">Needs hair photo</option><option value="repeat">Repeat clients</option></select></label></div><p id="crm-status" role="status"></p><div id="crm-error"></div><div class="crm-layout"><div id="crm-list"></div><div id="crm-detail" aria-live="polite"></div></div></div>`;
 
   const analyticsPanel = document.createElement('div');
   analyticsPanel.id = 'admin-panel-analytics';
@@ -175,6 +175,11 @@ export function mountStudioDashboard(api) {
 
   let state, metrics, selected, rangeDays = 'all';
   const filterByRange = rows => rangeDays === 'all' ? rows : rows.filter(r => new Date(r.appointment_time).getTime() >= Date.now() - Number(rangeDays) * 86400000);
+  const errorAlertBanner = (messages, action) => {
+    const clean = messages.filter(Boolean);
+    if (!clean.length) return '';
+    return `<div class="slots-empty-state slots-error-state" role="alert" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-radius:10px;border:1px solid var(--line2);max-width:100%;box-sizing:border-box;margin:10px 0"><p style="margin:0;flex:1 1 200px;min-width:0;font-size:13.5px;line-height:1.45">${esc(clean.join(' '))}</p><button type="button" class="btn-admin-ghost" data-action="${action}">Retry</button></div>`;
+  };
 
   function renderClients() {
     if (!metrics) return;
@@ -182,6 +187,8 @@ export function mountStudioDashboard(api) {
     const clients = metrics.clients.filter(c => `${c.name} ${c.email} ${c.phone}`.toLowerCase().includes(search)).filter(c => filter === 'all' || filter === 'upcoming' && c.next || filter === 'pending' && c.rows.some(r => r.status === 'pending_deposit') || filter === 'hair' && c.next && !c.next.hair_photo_paths?.length || filter === 'repeat' && c.visits >= 2);
     root.querySelector('#crm-count').textContent = `${metrics.clients.length} clients`;
     root.querySelector('#crm-status').textContent = `${clients.length} matching clients · ${state.status}`;
+    const crmErr = root.querySelector('#crm-error');
+    if (crmErr) crmErr.innerHTML = errorAlertBanner([state.profilesError, state.bookingsError], 'retry-clients');
     root.querySelector('#crm-list').innerHTML = clients.length ? clients.map(c => `<button type="button" class="crm-row ${selected === c.key ? 'selected' : ''}" data-action="client" data-id="${esc(c.key)}"><span><b>${esc(c.name)}</b><small>${esc(c.email || c.phone || 'No contact details')}</small><small>${esc(date(c.next))}</small></span><span class="crm-row-meta">${c.visits} visits<small>${c.rows.some(r => r.status === 'pending_deposit') ? 'Deposit pending' : 'No pending deposit'}</small><small>${c.next ? c.next.hair_photo_paths?.length ? 'Hair photo received' : 'Hair photo needed' : 'No upcoming photo needed'}</small></span></button>`).join('') : '<p class="overview-empty">No clients match. Clear search or choose All clients.</p>';
     const client = metrics.clients.find(c => c.key === selected), detail = root.querySelector('#crm-detail');
     detail.innerHTML = client ? `<h3>${esc(client.name)}</h3><p>${esc(client.email)}<br>${esc(client.phone)}</p><h4>Booking history · ${client.rows.length}</h4>${client.rows.length ? client.rows.map(r => `<article class="crm-history"><b>${esc(r.service_name)}</b><p>${esc(date(r))} · ${esc(r.status.replaceAll('_', ' '))}</p><p>Deposit ${money(Number(r.deposit_amount) || 0)} · ${r.hair_photo_paths?.length ? 'Hair photo received' : 'Hair photo not received'}</p><div class="overview-actions">${r.hair_photo_paths?.length ? button('Hair photo', 'hair', r.id) : ''}${r.status === 'pending_deposit' ? button('Mark deposit paid', 'approve', r.id) : ''}${button('Draft reminder', 'reminder', r.id)}</div><div class="crm-thumbnails" data-thumbnails="${esc(r.id)}"></div></article>`).join('') : '<p>No bookings yet.</p>'}` : '<p class="overview-empty">Select a client to inspect bookings, payment status, and hair photos.</p>';
@@ -219,7 +226,8 @@ export function mountStudioDashboard(api) {
       .filter(p => p !== null && Number.isFinite(Number(p)));
     const monthlyRevenue = pricedMonthly.reduce((n, p) => n + Number(p), 0);
 
-    home.innerHTML = `<div class="overview-heading"><div><small>DAILY OPERATIONS</small><h1>Studio Overview</h1><p>${esc(state.status)}</p></div><div class="overview-actions">${button('Open Analytics', 'analytics')}${button('View Clients', 'clients')}</div></div>
+    const overviewErr = errorAlertBanner([state.bookingsError, state.profilesError], 'retry-overview');
+    home.innerHTML = `<div class="overview-heading"><div><small>DAILY OPERATIONS</small><h1>Studio Overview</h1><p>${esc(state.status)}</p></div><div class="overview-actions">${button('Open Analytics', 'analytics')}${button('View Clients', 'clients')}</div></div>${overviewErr}
       <div class="overview-metrics" aria-live="polite">${metric('Upcoming Bookings', m.upcoming.length, `${m.ready} of ${m.upcoming.length} hair photos ready`, true)}${metric('Est. Monthly Revenue', money(monthlyRevenue), `${monthly.length} confirmed · avg ticket ${money(pricedMonthly.length ? monthlyRevenue / pricedMonthly.length : 0)}${monthly.length > pricedMonthly.length ? ' · ' + (monthly.length - pricedMonthly.length) + ' consult totals pending' : ''}`)}${metric('Pending Deposits', money(m.outstanding), `${m.pending.length} awaiting payment`)}${metric('Deposits Collected', money(m.collected), `${m.paid.length} paid bookings`)}${metric('Repeat Client Rate', `${m.clients.length ? Math.round(m.repeat / m.clients.length * 100) : 0}%`, `${m.repeat} returning · ${m.clients.length} total clients`)}${metric('Studio Rating', m.rating === null ? '—' : `${m.rating.toFixed(1)} ★`, `${m.ratingCount} published reviews`)}</div>
       <div class="overview-grid"><section class="admin-card"><h2>Upcoming schedule</h2><p>Next confirmed &amp; pending appointments</p>${nextFive.length ? nextFive.map(r => `<article class="queue-row"><div><b>${esc(r.client_name)} · ${esc(r.service_name)}</b><small>${esc(date(r))} · ${r.status === 'pending_deposit' ? 'Pending deposit' : 'Confirmed'} · ${r.hair_photo_paths?.length ? 'Hair photo ready' : 'Needs hair photo'}</small></div><div class="overview-actions">${r.hair_photo_paths?.length ? button('Hair photo', 'hair', r.id) : ''}${r.status === 'pending_deposit' ? button('Mark paid', 'approve', r.id) : ''}</div></article>`).join('') : '<p class="overview-empty">No upcoming appointments yet.</p>'}</section>
       <section class="admin-card"><h2>Action queue</h2><p>Pending deposits &amp; reviews needing your OK</p><div class="deposit-pipeline" aria-label="${m.paid.length} paid and ${m.pending.length} pending"><span style="width:${confirmPct}%"></span></div><div class="pipeline-legend"><b>Paid ${m.paid.length} · ${money(m.collected)}</b><span>Pending ${m.pending.length} · ${money(m.outstanding)}</span></div>${m.pending.map(r => `<article class="queue-row"><div><b>${esc(r.client_name)}</b><small>${money(Number(r.deposit_amount) || 0)} deposit · ${esc(date(r))}</small></div><div class="overview-actions">${r.hair_photo_paths?.length ? button('Hair photo', 'hair', r.id) : ''}${button('Mark deposit paid', 'approve', r.id)}</div></article>`).join('') || '<p class="overview-empty">All deposits are up to date.</p>'}<div class="queue-row"><div><b>${pendingReviews.length} pending reviews</b><small>Review before publishing</small></div>${button('Open reviews', 'reviews')}</div><div class="overview-actions" style="margin-top:12px">${button('All deposits', 'deposits')}${button('Full Analytics', 'analytics')}</div></section></div>`;
@@ -247,6 +255,19 @@ export function mountStudioDashboard(api) {
   root.addEventListener('click', async event => {
     const b = event.target.closest('[data-action]'); if (!b) return;
     const action = b.dataset.action;
+    if (action === 'retry-overview' || action === 'retry-clients') {
+      if (b.disabled) return;
+      b.disabled = true;
+      try {
+        await Promise.all([
+          state?.bookingsError ? api.retryBookings?.() : null,
+          state?.profilesError ? api.retryProfiles?.() : null
+        ]);
+      } finally {
+        if (b.isConnected) b.disabled = false;
+      }
+      return;
+    }
     if (action === 'range') { rangeDays = b.dataset.id; renderOverview(); return; }
     if (action === 'client') { selected = b.dataset.id; renderClients(); return; }
     if (action === 'setup') { api.setTab('settings'); return; }

@@ -259,6 +259,8 @@ let reviewsListAdmin = [];
 let clientPhotosAdmin = [];
 let clientProfilesAdmin = [];
 let overviewLoadState = 'Loading studio records…';
+let adminBookingsError = null;
+let adminProfilesError = null;
 let dashboard;
 let publicReviews = [...VERIFIED_IMPORTED_REVIEWS];
 let reviewAdminFilter = 'all';
@@ -286,6 +288,95 @@ let round6Ready = false;         // round6-ux.sql applied (hair photos, services
 /* ---------------- Helpers ---------------- */
 function escapeHtml(str) {
   return String(str ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function buildFetchErrorBox(message, onRetry, options = {}) {
+  const { buttonClass = 'btn btn-dark btn-sm', retryLabel = 'Retry' } = options;
+  const box = document.createElement('div');
+  box.className = 'slots-empty-state slots-error-state';
+  box.setAttribute('role', 'alert');
+  box.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-radius:10px;border:1px solid var(--line2, rgba(255,255,255,0.28));max-width:100%;box-sizing:border-box;margin:8px 0;';
+  const p = document.createElement('p');
+  p.style.cssText = 'margin:0;flex:1 1 200px;min-width:0;font-size:13.5px;line-height:1.45;';
+  p.textContent = message;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = buttonClass;
+  btn.setAttribute('data-retry-action', '');
+  btn.textContent = retryLabel;
+  btn.onclick = async () => {
+    if (btn.disabled || typeof onRetry !== 'function') return;
+    btn.disabled = true;
+    try {
+      await onRetry();
+    } finally {
+      if (btn.isConnected) btn.disabled = false;
+    }
+  };
+  box.append(p, btn);
+  return box;
+}
+
+function clearFetchError(target) {
+  if (!target) return;
+  if (target.tagName === 'P') {
+    const next = target.nextElementSibling;
+    if (next && next.hasAttribute('data-fetch-error-for')) next.remove();
+    return;
+  }
+  target.querySelectorAll(':scope > .slots-error-state').forEach(el => el.remove());
+}
+
+function renderFetchError(target, message, onRetry, options = {}) {
+  if (!target) return null;
+  const box = buildFetchErrorBox(message, onRetry, options);
+  if (target.tagName === 'P') {
+    target.textContent = '';
+    clearFetchError(target);
+    box.setAttribute('data-fetch-error-for', target.id || 'status');
+    target.insertAdjacentElement('afterend', box);
+    return box;
+  }
+  target.replaceChildren(box);
+  return box;
+}
+
+async function runGuardedMutation({
+  buttons = [],
+  statusEl = null,
+  pendingText = '',
+  errorPrefix = '',
+  fallbackError = 'Something went wrong. Please try again.',
+  run
+}) {
+  const btns = (Array.isArray(buttons) ? buttons : [buttons]).filter(Boolean);
+  if (btns.some(b => b.disabled)) return { ok: false, skipped: true };
+  btns.forEach(b => { b.disabled = true; });
+  if (statusEl) {
+    statusEl.classList?.remove('err', 'ok');
+    statusEl.setAttribute('role', 'status');
+    if (pendingText) statusEl.textContent = pendingText;
+  }
+  try {
+    const result = await run();
+    if (result && typeof result === 'object' && result.error) {
+      throw result.error;
+    }
+    return { ok: true, result };
+  } catch (err) {
+    if (statusEl) {
+      const detail = err && typeof err.message === 'string' && err.message.trim()
+        ? err.message.trim()
+        : fallbackError;
+      statusEl.textContent = errorPrefix ? `${errorPrefix}: ${detail}` : detail;
+      statusEl.setAttribute('role', 'alert');
+      statusEl.classList?.remove('ok');
+      statusEl.classList?.add('err');
+    }
+    return { ok: false, error: err };
+  } finally {
+    btns.forEach(b => { b.disabled = false; });
+  }
 }
 
 function isSafeHttpUrl(raw) {
@@ -2243,14 +2334,22 @@ function renderClientPhotos(rows = [], note = '') {
     const del = document.createElement('button');
     del.type = 'button';
     del.textContent = 'Remove';
-    del.onclick = async () => {
-      del.disabled = true;
-      await sb.from('client_photos').delete().eq('id', item.id);
-      if (item.storage_path) {
-        try { await sb.storage.from('client-photos').remove([item.storage_path]); } catch { /* ignore */ }
+    del.onclick = () => runGuardedMutation({
+      buttons: [del],
+      statusEl: $('#client-upload-status'),
+      pendingText: 'Removing photo…',
+      errorPrefix: 'Could not remove photo',
+      run: async () => {
+        const { error } = await sb.from('client_photos').delete().eq('id', item.id);
+        if (error) throw error;
+        if (item.storage_path) {
+          try { await sb.storage.from('client-photos').remove([item.storage_path]); } catch { /* ignore */ }
+        }
+        const st = $('#client-upload-status');
+        if (st) st.textContent = '';
+        await loadClientPhotos();
       }
-      loadClientPhotos();
-    };
+    });
     cap.append(txt, del);
     fig.append(media, cap);
     return fig;
@@ -2272,7 +2371,11 @@ async function loadClientPhotos() {
     })));
     renderClientPhotos(rows);
   } catch {
-    renderClientPhotos([], 'Could not load photos right now.');
+    renderFetchError(
+      $('#client-photo-grid'),
+      'Could not load your photos right now. Check your connection and try again.',
+      () => loadClientPhotos()
+    );
   }
 }
 
@@ -2449,14 +2552,26 @@ async function loadClientBookings() {
     }
     const { data, error } = res;
     if (error) throw error;
+    clearFetchError($('#client-bookings-status'));
     const rows = data || [];
     renderClientBookings(rows, rows.length ? 'Live appointment status synced to your account.' : '');
     return;
   } catch {
     if (localRows.length) {
-      renderClientBookings(localRows, 'Showing requests placed from this browser while account booking history finishes syncing.');
+      renderClientBookings(localRows, '');
+      renderFetchError(
+        $('#client-bookings-status'),
+        'Could not refresh your booking history. Showing requests saved in this browser.',
+        () => loadClientBookings()
+      );
     } else {
-      renderClientBookings([], 'Your booking history is temporarily unavailable. Please try again later.');
+      clearFetchError($('#client-bookings-status'));
+      renderClientBookings([], '');
+      renderFetchError(
+        $('#client-appointments-list'),
+        'Could not load your booking history. Check your connection and try again.',
+        () => loadClientBookings()
+      );
     }
   }
 }
@@ -2479,6 +2594,7 @@ async function loadClientProfile() {
   // Also prefill booking contact form if currently blank
   if ($('#book-email') && !$('#book-email').value && session.user.email) $('#book-email').value = session.user.email;
 
+  clearFetchError(statusEl);
   try {
     const { data, error } = await sb
       .from('client_profiles')
@@ -2486,6 +2602,7 @@ async function loadClientProfile() {
       .eq('user_id', session.user.id)
       .maybeSingle();
     if (error) throw error;
+    clearFetchError(statusEl);
     if (data) {
       if (nameInput) nameInput.value = data.full_name || '';
       if (phoneInput) phoneInput.value = data.phone || '';
@@ -2496,10 +2613,12 @@ async function loadClientProfile() {
       if ($('#book-name') && !$('#book-name').value && data.full_name) $('#book-name').value = data.full_name;
       if ($('#book-phone') && !$('#book-phone').value && data.phone) $('#book-phone').value = data.phone;
     }
-  } catch (err) {
-    if (statusEl && /PGRST205|Could not find the table/i.test(err?.message || '')) {
-      statusEl.textContent = 'Your profile is temporarily unavailable. Please try again later.';
-    }
+  } catch {
+    renderFetchError(
+      statusEl,
+      'Could not load your profile right now. Check your connection and try again.',
+      () => loadClientProfile()
+    );
   }
 }
 
@@ -2875,7 +2994,9 @@ function renderOnboarding() {
 function renderAdminHome() {
   dashboard?.render({ rows: getAllDepositRows(), profiles: clientProfilesAdmin,
     reviews: [...reviewsListAdmin, ...VERIFIED_IMPORTED_REVIEWS.filter(r => !reviewsListAdmin.some(a => a.source_ref === r.source_ref))],
-    status: overviewLoadState });
+    status: overviewLoadState,
+    bookingsError: adminBookingsError,
+    profilesError: adminProfilesError });
   const bSet = getBookingSettings();
   const customPhotoCount = Object.keys(currentImages).length;
   const hasPhotos = customPhotoCount > 0;
@@ -2997,6 +3118,7 @@ async function loadAdminBookings() {
   try {
     const data = await allAdminRecords('bookings');
     bookingsList = data || [];
+    adminBookingsError = null;
     overviewLoadState = 'Studio records · all dates';
     bookingsList.sort((a, b) => {
       if (a.status !== b.status) return a.status === 'pending_deposit' ? -1 : 1;
@@ -3005,9 +3127,10 @@ async function loadAdminBookings() {
       return a.status === 'pending_deposit' ? ta - tb : tb - ta;
     });
     renderAdminHome();
-  } catch (err) {
+  } catch {
     bookingsList = [];
-    overviewLoadState = 'Bookings unavailable right now. Reload Studio Admin to retry; totals may be incomplete.';
+    adminBookingsError = 'Bookings unavailable right now. Totals may be incomplete.';
+    overviewLoadState = 'Bookings unavailable right now.';
     renderAdminHome();
   }
 }
@@ -3049,7 +3172,13 @@ async function loadAdminClientPhotos() {
       return card;
     }));
   } catch {
-    if (st) st.textContent = 'Could not load client photos.';
+    if (st) st.textContent = '';
+    renderFetchError(
+      list,
+      'Could not load client photos right now. Check your connection and try again.',
+      () => loadAdminClientPhotos(),
+      { buttonClass: 'btn-admin-ghost' }
+    );
   }
 }
 
@@ -3081,19 +3210,37 @@ async function openHairPhotos(row) {
   $('#proof-dialog-title').textContent = 'Hair photo (before)';
   img.hidden = true;
   img.src = '';
+  clearFetchError(st);
   st.textContent = 'Loading private hair photo…';
-  if (typeof dlg.showModal === 'function') dlg.showModal(); else dlg.setAttribute('open', 'open');
+  if (!dlg.open) {
+    if (typeof dlg.showModal === 'function') dlg.showModal(); else dlg.setAttribute('open', 'open');
+  }
   const paths = row.hair_photo_paths || [];
   const gallery = $('#proof-dialog-thumbs');
   if (gallery) gallery.replaceChildren();
   const urls = [];
-  for (const p of paths) {
-    if (String(p).startsWith('data:image/')) { urls.push(p); continue; }
-    if (!sb) continue;
-    const { data } = await sb.storage.from('hair-photos').createSignedUrl(p, 300);
-    if (data?.signedUrl) urls.push(data.signedUrl);
+  let loadFailed = false;
+  try {
+    for (const p of paths) {
+      if (String(p).startsWith('data:image/')) { urls.push(p); continue; }
+      if (!sb) continue;
+      const { data, error } = await sb.storage.from('hair-photos').createSignedUrl(p, 300);
+      if (error) throw error;
+      if (data?.signedUrl) urls.push(data.signedUrl);
+    }
+  } catch {
+    loadFailed = true;
   }
-  if (!urls.length) { st.textContent = 'Could not load the hair photo.'; return; }
+  if (loadFailed || !urls.length) {
+    renderFetchError(
+      st,
+      'Could not load the hair photo. Check your connection and try again.',
+      () => openHairPhotos(row),
+      { buttonClass: 'btn-admin-ghost' }
+    );
+    return;
+  }
+  clearFetchError(st);
   const show = u => { img.src = u; img.hidden = false; };
   show(urls[0]);
   st.textContent = `${row.client_name || row.client_email} · ${row.service_name} · ${urls.length} photo${urls.length === 1 ? '' : 's'}`;
@@ -3113,7 +3260,11 @@ async function loadAdminReviews() {
   const list = $('#admin-reviews-list');
   const st = $('#admin-reviews-status');
   if (!sb || !session || !isAdminVerified || !list) return;
-  if (st) st.textContent = 'Loading reviews…';
+  if (st) {
+    st.setAttribute('role', 'status');
+    st.classList.remove('err');
+    st.textContent = 'Loading reviews…';
+  }
   try {
     const data = await allAdminRecords('reviews');
     reviewsListAdmin = data || [];
@@ -3126,10 +3277,15 @@ async function loadAdminReviews() {
     if (st) st.textContent = `${pend} pending moderation · ${reviewsListAdmin.filter(r => r.status === 'approved').length} approved`;
     renderAdminReviewsList();
     renderAdminHome();
-  } catch (err) {
+  } catch {
     reviewsListAdmin = [];
-    if (st) st.textContent = 'Review moderation is temporarily unavailable.';
-    list.innerHTML = '<p style="color:var(--muted)">Your two verified GlossGenius reviews are still displayed. New reviews will appear here when review moderation is available.</p>';
+    if (st) st.textContent = '';
+    renderFetchError(
+      list,
+      'Could not load client reviews right now. Check your connection and try again.',
+      () => loadAdminReviews(),
+      { buttonClass: 'btn-admin-ghost' }
+    );
     renderAdminHome();
   }
 }
@@ -3159,20 +3315,28 @@ function renderAdminReviewsList() {
     const actions = document.createElement('div');
     actions.className = 'dep-row-actions';
 
+    const rowButtons = () => [...actions.querySelectorAll('button')];
+
     if (row.status !== 'approved') {
       const appBtn = document.createElement('button');
       appBtn.type = 'button';
       appBtn.className = 'btn-admin-primary';
       appBtn.textContent = 'Approve & Publish';
-      appBtn.onclick = async () => {
-        appBtn.disabled = true;
-        await sb.from('reviews').update({
-          status: 'approved',
-          reviewed_by: session.user.email || 'admin',
-          reviewed_at: new Date().toISOString()
-        }).eq('id', row.id);
-        await Promise.all([loadAdminReviews(), loadPublicReviews().then(renderPublicReviews)]);
-      };
+      appBtn.onclick = () => runGuardedMutation({
+        buttons: rowButtons(),
+        statusEl: $('#admin-reviews-status'),
+        pendingText: 'Publishing review…',
+        errorPrefix: 'Could not approve review',
+        run: async () => {
+          const { error } = await sb.from('reviews').update({
+            status: 'approved',
+            reviewed_by: session.user.email || 'admin',
+            reviewed_at: new Date().toISOString()
+          }).eq('id', row.id);
+          if (error) throw error;
+          await Promise.all([loadAdminReviews(), loadPublicReviews().then(renderPublicReviews)]);
+        }
+      });
       actions.append(appBtn);
     }
 
@@ -3181,15 +3345,21 @@ function renderAdminReviewsList() {
       rejBtn.type = 'button';
       rejBtn.className = 'btn-admin-ghost';
       rejBtn.textContent = 'Hide';
-      rejBtn.onclick = async () => {
-        rejBtn.disabled = true;
-        await sb.from('reviews').update({
-          status: 'rejected',
-          reviewed_by: session.user.email || 'admin',
-          reviewed_at: new Date().toISOString()
-        }).eq('id', row.id);
-        await Promise.all([loadAdminReviews(), loadPublicReviews().then(renderPublicReviews)]);
-      };
+      rejBtn.onclick = () => runGuardedMutation({
+        buttons: rowButtons(),
+        statusEl: $('#admin-reviews-status'),
+        pendingText: 'Hiding review…',
+        errorPrefix: 'Could not hide review',
+        run: async () => {
+          const { error } = await sb.from('reviews').update({
+            status: 'rejected',
+            reviewed_by: session.user.email || 'admin',
+            reviewed_at: new Date().toISOString()
+          }).eq('id', row.id);
+          if (error) throw error;
+          await Promise.all([loadAdminReviews(), loadPublicReviews().then(renderPublicReviews)]);
+        }
+      });
       actions.append(rejBtn);
     }
 
@@ -3197,11 +3367,17 @@ function renderAdminReviewsList() {
     delBtn.type = 'button';
     delBtn.className = 'btn-admin-ghost';
     delBtn.textContent = 'Delete';
-    delBtn.onclick = async () => {
-      delBtn.disabled = true;
-      await sb.from('reviews').delete().eq('id', row.id);
-      await Promise.all([loadAdminReviews(), loadPublicReviews().then(renderPublicReviews)]);
-    };
+    delBtn.onclick = () => runGuardedMutation({
+      buttons: rowButtons(),
+      statusEl: $('#admin-reviews-status'),
+      pendingText: 'Deleting review…',
+      errorPrefix: 'Could not delete review',
+      run: async () => {
+        const { error } = await sb.from('reviews').delete().eq('id', row.id);
+        if (error) throw error;
+        await Promise.all([loadAdminReviews(), loadPublicReviews().then(renderPublicReviews)]);
+      }
+    });
     actions.append(delBtn);
 
     card.append(actions);
@@ -3415,21 +3591,43 @@ async function saveDecisionRow(questionKey, payload, statusSelector) {
   return true;
 }
 
+function getAdminDecisionsErrorContainer() {
+  let errBox = $('#admin-decisions-error');
+  if (errBox) return errBox;
+  const prog = $('#admin-decisions-progress');
+  const bar = prog?.closest('.dep-filter-bar');
+  if (!bar) return null;
+  errBox = document.createElement('div');
+  errBox.id = 'admin-decisions-error';
+  bar.insertAdjacentElement('afterend', errBox);
+  return errBox;
+}
+
 async function loadAdminDecisions() {
   const version = ++decisionLoadVersion;
   if (!sb || !session || !isAdminVerified) return;
+  const errBox = getAdminDecisionsErrorContainer();
   try {
     const { data, error } = await sb.from('decision_answers').select('question_key,answer');
     if (version !== decisionLoadVersion) return;
     if (error) throw error;
+    if (errBox) errBox.replaceChildren();
     decisionAnswers = {};
     (data || []).forEach(r => { decisionAnswers[r.question_key] = r.answer || {}; });
+    hydrateDecisionForms();
+    renderAdminHome();
   } catch {
     if (version !== decisionLoadVersion) return;
-    decisionAnswers = {};
+    if (errBox) {
+      renderFetchError(
+        errBox,
+        'Could not load saved studio decisions. Your current answers were kept. Check your connection and try again.',
+        () => loadAdminDecisions(),
+        { buttonClass: 'btn-admin-ghost' }
+      );
+    }
+    renderAdminHome();
   }
-  hydrateDecisionForms();
-  renderAdminHome();
 }
 
 /* ---------------- Admin Settings & Photos ---------------- */
@@ -3941,42 +4139,55 @@ async function savePhotoEditor() {
   const st = $('#pe-status');
   const slot = pe.target;
   if (!pe.img || !slot) return;
-  {
-    if (!canEditPhotosLive()) { st.textContent = 'Sign in as studio admin to save live.'; return; }
-    st.textContent = 'Saving photo to the live site…';
-    const c = renderCrop(1400);
-    let blob = null;
-    try { blob = await new Promise(res => c.toBlob(res, 'image/webp', 0.86)); } catch { blob = null; }
-    if (!blob) { st.textContent = 'This photo can’t be processed here. Upload it from your device instead.'; return; }
-    const path = `${slot}-${Date.now()}.webp`;
-    const up = await sb.storage.from('site-images').upload(path, blob, { contentType: 'image/webp', upsert: true });
-    if (up.error) { st.textContent = 'Not saved: ' + up.error.message; return; }
-    const url = sb.storage.from('site-images').getPublicUrl(path).data.publicUrl;
-    const { error } = await sb.from('site_images').upsert({ slot, url, updated_at: new Date().toISOString() });
-    if (error) { st.textContent = 'Not saved: ' + error.message; return; }
-    currentImages[slot] = url;
-  }
-  applySlots();
-  renderSlots();
-  renderAdminHome();
-  $('#photo-editor').close();
-  showPeToast(`${LABELS[slot] || slot} updated.`);
+  if (!canEditPhotosLive()) { st.textContent = 'Sign in as studio admin to save live.'; return; }
+  await runGuardedMutation({
+    buttons: [$('#pe-save'), $('#pe-reset')],
+    statusEl: st,
+    pendingText: 'Saving photo to the live site…',
+    errorPrefix: 'Not saved',
+    run: async () => {
+      const c = renderCrop(1400);
+      let blob = null;
+      try { blob = await new Promise(res => c.toBlob(res, 'image/webp', 0.86)); } catch { blob = null; }
+      if (!blob) throw new Error('This photo can’t be processed here. Upload it from your device instead.');
+      const path = `${slot}-${Date.now()}.webp`;
+      const up = await sb.storage.from('site-images').upload(path, blob, { contentType: 'image/webp', upsert: true });
+      if (up.error) throw up.error;
+      const url = sb.storage.from('site-images').getPublicUrl(path).data.publicUrl;
+      const { error } = await sb.from('site_images').upsert({ slot, url, updated_at: new Date().toISOString() });
+      if (error) throw error;
+      currentImages[slot] = url;
+      applySlots();
+      renderSlots();
+      renderAdminHome();
+      if (st) st.textContent = '';
+      $('#photo-editor').close();
+      showPeToast(`${LABELS[slot] || slot} updated.`);
+    }
+  });
 }
 
 async function resetPhotoSlot() {
   const slot = pe.target;
   const st = $('#pe-status');
-  {
-    if (!canEditPhotosLive()) { st.textContent = 'Sign in as studio admin to restore live photos.'; return; }
-    st.textContent = 'Restoring original photo…';
-    const { error } = await sb.from('site_images').delete().eq('slot', slot);
-    if (error) { st.textContent = 'Not restored: ' + error.message; return; }
-    delete currentImages[slot];
-  }
-  applySlots();
-  renderSlots();
-  renderAdminHome();
-  $('#photo-editor').close();
+  if (!slot) return;
+  if (!canEditPhotosLive()) { st.textContent = 'Sign in as studio admin to restore live photos.'; return; }
+  await runGuardedMutation({
+    buttons: [$('#pe-reset'), $('#pe-save')],
+    statusEl: st,
+    pendingText: 'Restoring original photo…',
+    errorPrefix: 'Not restored',
+    run: async () => {
+      const { error } = await sb.from('site_images').delete().eq('slot', slot);
+      if (error) throw error;
+      delete currentImages[slot];
+      applySlots();
+      renderSlots();
+      renderAdminHome();
+      if (st) st.textContent = '';
+      $('#photo-editor').close();
+    }
+  });
 }
 
 function showPeToast(text) {
@@ -5112,12 +5323,19 @@ async function syncRouteState() {
 
 async function loadAdminProfiles() {
   if (!sb || !session || !isAdminVerified) return;
-  try { clientProfilesAdmin = await allAdminRecords('client_profiles'); }
-  catch { clientProfilesAdmin = []; overviewLoadState += ' · Client profiles unavailable; showing booking contacts.'; }
+  try {
+    clientProfilesAdmin = await allAdminRecords('client_profiles');
+    adminProfilesError = null;
+  } catch {
+    clientProfilesAdmin = [];
+    adminProfilesError = 'Client profiles unavailable right now. Showing booking contacts until profiles reload.';
+  }
   renderAdminHome();
 }
 
 dashboard = mountStudioDashboard({ setTab: setAdminTab,
+  retryBookings: loadAdminBookings,
+  retryProfiles: loadAdminProfiles,
   hours: getHoursWindow,
   approve: async row => { const ok = await setDepositStatus(row, true); renderAdminHome(); return ok; },
   hair: openHairPhotos,
