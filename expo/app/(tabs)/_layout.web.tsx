@@ -1,12 +1,23 @@
+import { router, useGlobalSearchParams } from "expo-router";
 import { Tabs } from "expo-router/js-tabs";
+import { useEffect } from "react";
 import { SymbolIcon as SymbolView } from "@/components/symbol-icon";
 
 import { FloatingTabBar } from "@/components/floating-tab-bar";
-import { tabs } from "@/lib/tabs";
+import { resolveTabQueryRoute, tabs } from "@/lib/tabs";
 import { useThemeColors } from "@/lib/theme";
 
 export default function TabsLayout() {
   const colors = useThemeColors();
+  const { tab } = useGlobalSearchParams<{ tab?: string | string[] }>();
+
+  useEffect(() => {
+    const target = resolveTabQueryRoute(tab);
+    if (target) {
+      router.replace(target);
+    }
+  }, [tab]);
+
   return (
     <Tabs screenOptions={{ headerShown: false, tabBarActiveTintColor: colors.primary }} tabBar={(props) => <FloatingTabBar {...props} />}>
       {tabs.map((tab) => (
