@@ -18,6 +18,7 @@ const SENSITIVE_AUTH_PARAMS = new Set([
   "expires_at",
   "token_type",
   "code",
+  "state",
   "token_hash",
   "type",
   "error",
@@ -42,7 +43,7 @@ function pairs(part: string): Map<string, string> {
 }
 
 /** Reads both the part after `?` and the part after `#`; Supabase uses either, depending on the kind of link. */
-export function readAuthLink(url: string): AuthLink {
+export function readAuthLink(url: string, options?: { expectedState?: string }): AuthLink {
   const hashAt = url.indexOf("#");
   const beforeHash = hashAt < 0 ? url : url.slice(0, hashAt);
   const queryAt = beforeHash.indexOf("?");
@@ -55,7 +56,16 @@ export function readAuthLink(url: string): AuthLink {
   const type = EMAIL_LINK_TYPES.find((t) => t === values.get("type"));
   if (tokenHash && type) return { kind: "hash", tokenHash, type };
   const code = values.get("code");
-  if (code) return { kind: "code", code };
+  if (code) {
+    if (values.has("state")) {
+      const state = (values.get("state") ?? "").trim();
+      if (!state) return { kind: "problem", code: "invalid_state" };
+      if (options?.expectedState !== undefined && state !== options.expectedState) {
+        return { kind: "problem", code: "invalid_state" };
+      }
+    }
+    return { kind: "code", code };
+  }
   return { kind: "none" };
 }
 

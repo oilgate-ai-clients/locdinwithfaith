@@ -202,6 +202,49 @@ describe("ogid-admin-session server exchange handler", () => {
 });
 
 describe("admin-auth distinguishes expired sign-in from gateway refusal", () => {
+  test("exchangeOgIdForStudioSession omits Authorization header for sb_publishable_ keys and sends it for legacy JWT keys", async () => {
+    const sb = createMockSupabase({ adminEmails: ["stylist@example.com"], dbMigrated: true });
+    const capturedHeaders: Array<Record<string, string>> = [];
+
+    const makeFetch = () =>
+      (async (_url: string | URL | Request, init?: RequestInit) => {
+        capturedHeaders.push((init?.headers as Record<string, string>) ?? {});
+        return new Response(
+          JSON.stringify({ token_hash: "hash:stylist@example.com", type: "magiclink" }),
+          { status: 200 },
+        );
+      }) as typeof fetch;
+
+    const pubRes = await exchangeOgIdForStudioSession({
+      sb,
+      ogIdAccessToken: "valid-ogid-token",
+      supabaseUrl: "https://studio.supabase.co",
+      supabaseAnonKey: "sb_publishable_synthetic_public_key_1234",
+      fetchImpl: makeFetch(),
+    });
+    expect(pubRes.ok).toBe(true);
+    expect(capturedHeaders[0].apikey).toBe("sb_publishable_synthetic_public_key_1234");
+    expect(capturedHeaders[0].Authorization).toBeUndefined();
+
+    const jwtRes = await exchangeOgIdForStudioSession({
+      sb,
+      ogIdAccessToken: "valid-ogid-token",
+      supabaseUrl: "https://studio.supabase.co",
+      supabaseAnonKey: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.legacy-anon",
+      fetchImpl: makeFetch(),
+    });
+    expect(jwtRes.ok).toBe(true);
+    expect(capturedHeaders[1].apikey).toBe("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.legacy-anon");
+    expect(capturedHeaders[1].Authorization).toBe("Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.legacy-anon");
+  });
+
+  test("supabase/config.toml pins verify_jwt = false for ogid-admin-session", () => {
+    const configPath = path.join(REPO_ROOT, "supabase/config.toml");
+    expect(fs.existsSync(configPath)).toBe(true);
+    const configText = fs.readFileSync(configPath, "utf8");
+    expect(configText).toMatch(/\[functions\.ogid-admin-session\][\s\S]*?verify_jwt\s*=\s*false/);
+  });
+
   test("exchangeOgIdForStudioSession reports expired sign-in for application 401", async () => {
     const sb = createMockSupabase({ adminEmails: ["stylist@example.com"], dbMigrated: true });
     const expiredRes = await exchangeOgIdForStudioSession({

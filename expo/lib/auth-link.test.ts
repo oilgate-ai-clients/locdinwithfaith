@@ -18,8 +18,18 @@ test("an expired or refused link is reported as a problem, never as a sign-in", 
 
 test("a PKCE code or a token hash in the address is recognised", () => {
   expect(readAuthLink("https://app.example/sign-in?code=abc-123")).toEqual({ kind: "code", code: "abc-123" });
+  expect(readAuthLink("https://app.example/sign-in?code=abc-123", { expectedState: "expected-nonce" })).toEqual({ kind: "code", code: "abc-123" });
   expect(readAuthLink("https://app.example/sign-in?token_hash=h4sh&type=magiclink")).toEqual({ kind: "hash", tokenHash: "h4sh", type: "magiclink" });
   expect(readAuthLink("https://app.example/sign-in?token_hash=h4sh&type=nonsense")).toEqual({ kind: "none" });
+});
+
+test("present-but-empty or mismatched state on a code callback is rejected as invalid_state", () => {
+  expect(readAuthLink("https://app.example/sign-in?code=test&state=")).toEqual({ kind: "problem", code: "invalid_state" });
+  expect(readAuthLink("https://app.example/sign-in?code=test&state")).toEqual({ kind: "problem", code: "invalid_state" });
+  expect(readAuthLink("https://app.example/sign-in?code=test&state=%20%20")).toEqual({ kind: "problem", code: "invalid_state" });
+  expect(readAuthLink("https://app.example/sign-in#code=test&state=")).toEqual({ kind: "problem", code: "invalid_state" });
+  expect(readAuthLink("https://app.example/sign-in?code=test&state=wrong", { expectedState: "right" })).toEqual({ kind: "problem", code: "invalid_state" });
+  expect(readAuthLink("https://app.example/sign-in?code=test&state=right", { expectedState: "right" })).toEqual({ kind: "code", code: "test" });
 });
 
 test("stripAuthCallbackParams clears sensitive callback params while keeping unrelated params", () => {
