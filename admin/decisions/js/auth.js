@@ -39,8 +39,29 @@
     'faith-studio-auth',
     'sb-ibialnlmhcdinleajkud-auth-token'
   ];
+  const AUTH_CLOSURE_CHANNEL_NAME = 'faith-auth-closure';
+  const AUTH_SIGNOUT_TOMBSTONE_KEY = 'faith-auth-signout-at';
+  const LOGOUT_TIMEOUT_MS = 4000;
 
   let verifiedCache = null;
+  let authEpoch = 0;
+
+  function broadcastClosure() {
+    try {
+      if (typeof BroadcastChannel === 'function') {
+        const ch = new BroadcastChannel(AUTH_CLOSURE_CHANNEL_NAME);
+        ch.postMessage({ type: 'sign-out', at: Date.now() });
+        ch.close();
+      }
+    } catch {
+      // ignore channel errors
+    }
+    try {
+      localStorage.setItem(AUTH_SIGNOUT_TOMBSTONE_KEY, String(Date.now()));
+    } catch {
+      // ignore storage errors
+    }
+  }
 
   function readStoredSession() {
     for (const storageKey of AUTH_STORAGE_KEYS) {
@@ -80,12 +101,13 @@
   }
 
   async function verifyStudioAdmin() {
+    const epoch = authEpoch;
     const sess = readStoredSession();
     if (!sess) {
       verifiedCache = null;
       return { state: 'signed-out', profile: null };
     }
-    if (verifiedCache && verifiedCache.accessToken === sess.accessToken) {
+    if (verifiedCache && verifiedCache.accessToken === sess.accessToken && verifiedCache.epoch === epoch) {
       return verifiedCache.result;
     }
     try {
@@ -99,6 +121,10 @@
         },
         body: '{}'
       });
+      if (epoch !== authEpoch) {
+        verifiedCache = null;
+        return { state: 'signed-out', profile: null };
+      }
       if (res.status === 401) {
         verifiedCache = null;
         return { state: 'signed-out', profile: null };
@@ -112,14 +138,22 @@
         return { state: 'error', profile: null, reason: 'access_check_http_' + res.status };
       }
       const allowed = (await res.json()) === true;
+      if (epoch !== authEpoch) {
+        verifiedCache = null;
+        return { state: 'signed-out', profile: null };
+      }
       if (!allowed) {
         verifiedCache = null;
         return { state: 'denied', profile: null };
       }
       const result = { state: 'open', profile: buildProfile(sess.user) };
-      verifiedCache = { accessToken: sess.accessToken, result };
+      verifiedCache = { accessToken: sess.accessToken, epoch, result };
       return result;
     } catch {
+      if (epoch !== authEpoch) {
+        verifiedCache = null;
+        return { state: 'signed-out', profile: null };
+      }
       verifiedCache = null;
       return { state: 'error', profile: null, reason: 'access_check_network_error' };
     }
@@ -139,11 +173,16 @@
       const sess = readStoredSession();
       return sess ? sess.accessToken : null;
     },
+    invalidate: () => {
+      authEpoch += 1;
+      verifiedCache = null;
+    },
     consumeCallback: () => null,
     checkAccess: async () => verifyStudioAdmin(),
     startSignIn: () => ({ ok: false, error: 'admin_sign_in_required', url: '/admin/' }),
     handleRedirect: async () => ({ ok: false, error: 'admin_sign_in_required' }),
     signOut: async () => {
+      authEpoch += 1;
       const sess = readStoredSession();
       verifiedCache = null;
       for (const storageKey of AUTH_STORAGE_KEYS) {
@@ -153,17 +192,23 @@
           // ignore storage errors
         }
       }
+      broadcastClosure();
       if (sess && sess.accessToken) {
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), LOGOUT_TIMEOUT_MS) : null;
         try {
           await fetch(`${SUPABASE_URL}/auth/v1/logout`, {
             method: 'POST',
             headers: {
               apikey: SUPABASE_KEY,
               Authorization: `Bearer ${sess.accessToken}`
-            }
+            },
+            signal: ctrl ? ctrl.signal : undefined
           });
         } catch {
-          // ignore network errors on sign-out
+          // ignore network errors or timeout on sign-out
+        } finally {
+          if (timer) clearTimeout(timer);
         }
       }
     },

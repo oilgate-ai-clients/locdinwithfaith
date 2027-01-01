@@ -28,6 +28,7 @@ const IC_SZ='<svg viewBox="0 0 18 18" width="14" height="14" aria-hidden="true">
 const IC_LK='<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M6.5 9.5l3-3M5 7l-1.5 1.5a2.8 2.8 0 004 4L9 11M11 9l1.5-1.5a2.8 2.8 0 00-4-4L7 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
 
 let pack=null,profile=null,acct=null,saveTimer=null,syncMsg='',activeFilter='all',viewMode='slider',linked=true;
+let bootEpoch=0;
 let frontIdx=0,backIdx=0,scrollTickF=null,scrollTickB=null,syncingScroll=false,markScrollLeft=0,markRailTouched=false;
 let state={shortlist:[],preview:{logo:'none',az:false,qr:false},decisions:{}};
 
@@ -99,7 +100,8 @@ function viewChecking(msg){clearCheckTimer();page(`<section class="center" aria-
 function viewDenied(){clearCheckTimer();page(`<section class="center"><h1>No Access</h1><p>This OG-ID account hasn't been given access to ${esc(cfg.brand||"Decisions")} Decisions. If you think it should have, ask the person who invited you.</p><button type="button" class="primary" id="denied-out">Sign Out</button></section>`,false);document.getElementById('denied-out').onclick=doSignOut;}
 function viewNotReady(reason){clearCheckTimer();const detail=reason?` (${esc(reason)})`:'';page(`<section class="center"><h1>Couldn't Load Decisions</h1><p>Decisions couldn't finish loading right now${detail}. Please try again or sign out and back in.</p><button type="button" class="primary" id="nr-retry">Try Again</button><p class="fine"><button type="button" class="acct-item" id="nr-out">Sign Out</button></p></section>`,false);document.getElementById('nr-retry').onclick=()=>boot();document.getElementById('nr-out').onclick=doSignOut;}
 function viewSignedOut(){clearCheckTimer();page(`<section class="center"><h1>Signed Out</h1><p>You're signed out on this device. Your saved choices stay linked to your OG-ID account.</p><a class="primary" href="#/sign-in">Sign In Again</a></section>`,false);}
-async function doSignOut(){await A.signOut();pack=null;profile=null;acct=null;history.replaceState(null,'',location.pathname+'#/signed-out');viewSignedOut();say('Signed out');}
+function closeProtectedView(toSignedOut){bootEpoch+=1;if(A&&typeof A.invalidate==='function')A.invalidate();clearTimeout(saveTimer);saveTimer=null;pack=null;profile=null;acct=null;if(toSignedOut){history.replaceState(null,'',location.pathname+'#/signed-out');viewSignedOut();}else{viewSignIn();}}
+async function doSignOut(){closeProtectedView(true);say('Signed out');await A.signOut();}
 
 async function loadPack(){
   const g=async(f)=>{const r=await A.api('/content/'+f);if(!r.ok){const e=new Error('content');e.status=r.status;throw e;}return r;};
@@ -336,6 +338,7 @@ function bindUI(fList,bList){
   attach(tb,'back',bList,tf,fList);
 }
 async function boot(){
+  const myEpoch=++bootEpoch;
   try{
     const cb=(A&&typeof A.consumeCallback==="function")?A.consumeCallback():null;
     if(cb&&!cb.ok){viewSignIn(cb.error==='unexpected_sign_in'?'Please start sign-in from this page.':'Sign-in could not be completed. Please try again.');return;}
@@ -343,22 +346,48 @@ async function boot(){
     if(!hasTok){viewSignIn();return;}
     viewChecking('One moment while we confirm your OG-ID.');
     const r=(A&&typeof A.checkAccess==="function")?await A.checkAccess():{state:"open",profile:(A&&typeof A.getProfile==="function"?A.getProfile():{})};
+    if(myEpoch!==bootEpoch)return;
     if(r.state==='signed-out'){clearCheckTimer();viewSignIn();return;}
     if(r.state==='denied'){clearCheckTimer();viewDenied();return;}
     if(r.state!=='open'){viewNotReady(r.reason||'access_check_failed');return;}
     profile=r.profile||{};
     acct=await acctHash(profile.email||profile.name);
+    if(myEpoch!==bootEpoch)return;
     setCheckStep('Loading card options.');
-    try{pack=await loadPack();}catch(e){if(e&&e.status===401){clearCheckTimer();viewSignIn();}else if(e&&e.status===403){clearCheckTimer();viewDenied();}else{viewNotReady(e&&e.name==='AbortError'?'content_timeout':(e&&e.status?'content_http_'+e.status:'content_error'));}return;}
+    try{pack=await loadPack();}catch(e){if(myEpoch!==bootEpoch)return;if(e&&e.status===401){clearCheckTimer();viewSignIn();}else if(e&&e.status===403){clearCheckTimer();viewDenied();}else{viewNotReady(e&&e.name==='AbortError'?'content_timeout':(e&&e.status?'content_http_'+e.status:'content_error'));}return;}
+    if(myEpoch!==bootEpoch)return;
     setCheckStep('Loading your saved picks.');
     await loadState();
+    if(myEpoch!==bootEpoch)return;
     clearCheckTimer();
     renderUI();
   }catch(e){
+    if(myEpoch!==bootEpoch)return;
     console.error('boot failed',e);
     viewNotReady(e&&e.message?String(e.message).slice(0,60):'unexpected_error');
   }
 }
+const AUTH_CLOSURE_CHANNEL_NAME='faith-auth-closure';
+const AUTH_SIGNOUT_TOMBSTONE_KEY='faith-auth-signout-at';
+const AUTH_EXACT_SESSION_KEYS=['faith-studio-auth','sb-ibialnlmhcdinleajkud-auth-token'];
+if(typeof BroadcastChannel==='function'){
+  try{
+    const authClosureCh=new BroadcastChannel(AUTH_CLOSURE_CHANNEL_NAME);
+    authClosureCh.addEventListener('message',(e)=>{if(e&&e.data&&e.data.type==='sign-out')closeProtectedView(true);});
+  }catch{}
+}
+window.addEventListener('storage',(e)=>{
+  const key=e?e.key:undefined;
+  if(typeof key==='string'&&key.endsWith('-code-verifier'))return;
+  if(key===null){closeProtectedView(true);return;}
+  if(key===AUTH_SIGNOUT_TOMBSTONE_KEY&&e.newValue){closeProtectedView(true);return;}
+  if(AUTH_EXACT_SESSION_KEYS.includes(key)&&!e.newValue){closeProtectedView(true);}
+});
+window.addEventListener('pageshow',(e)=>{
+  if(!e||!e.persisted)return;
+  const hasTok=A&&typeof A.token==='function'?A.token():null;
+  if(!hasTok){closeProtectedView(false);}else{boot();}
+});
 window.addEventListener('resize',()=>{const mr=document.querySelector('.seg-marks.dial-rail');if(mr)updateMarkChevrons(mr);});
 window.addEventListener('hashchange',()=>{if(location.hash==='#/sign-in'&&!(A&&typeof A.token==="function"&&A.token()))viewSignIn();});
 boot();
