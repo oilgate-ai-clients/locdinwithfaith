@@ -1,10 +1,19 @@
 import type { Session } from "@supabase/supabase-js";
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
+import * as Crypto from "expo-crypto";
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
 
-import { readGoogleSignInOn, readIsAdmin } from "./api";
+import {
+  buildOgIdAuthorizeUrl,
+  exchangeOgIdPkceCode,
+  exchangeOgIdTokenForStudioSession,
+  parseOgIdCallbackUrl,
+  readGoogleSignInOn,
+  readIsAdmin,
+  signInOgIdWithPassword,
+} from "./api";
 import { readAuthLink } from "./auth-link";
 import { db, dbReady, subscribeDb } from "./db";
 
@@ -26,6 +35,10 @@ interface Auth {
   verifyCode: (email: string, code: string) => Promise<void>;
   /** Returns false when the person closed Google's window. Throws GOOGLE_OFF when the studio has not switched it on. */
   signInWithGoogle: () => Promise<boolean>;
+  /** Signs in a verified OG-ID crew:owner via OAuth PKCE and exchanges for a studio admin session. */
+  signInWithOgId: () => Promise<boolean>;
+  /** Signs in a verified OG-ID crew:owner with OG-ID email/password and exchanges for a studio admin session. */
+  signInWithOgIdPassword: (email: string, password: string) => Promise<void>;
   /** Finishes a sign-in from the address an emailed link or Google came back on. False when it carries none. */
   finishLink: (url: string) => Promise<boolean>;
 }
@@ -70,13 +83,56 @@ async function signInWithGoogle(): Promise<boolean> {
   return finishLink(result.url);
 }
 
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+async function createPkcePair(): Promise<{ codeVerifier: string; codeChallenge: string }> {
+  const randomBytes = await Crypto.getRandomBytesAsync(32);
+  const codeVerifier = bytesToBase64Url(randomBytes);
+  const digestBase64 = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, codeVerifier, {
+    encoding: Crypto.CryptoEncoding.BASE64,
+  });
+  const codeChallenge = digestBase64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  return { codeVerifier, codeChallenge };
+}
+
+async function establishOgIdStudioSession(ogIdAccessToken: string): Promise<void> {
+  const exchanged = await exchangeOgIdTokenForStudioSession(ogIdAccessToken);
+  const { error } = await db().auth.verifyOtp({
+    token_hash: exchanged.tokenHash,
+    type: exchanged.type,
+  });
+  if (error) throw error;
+}
+
+async function signInWithOgId(): Promise<boolean> {
+  const redirectTo = returnAddress();
+  const { codeVerifier, codeChallenge } = await createPkcePair();
+  const authorizeUrl = buildOgIdAuthorizeUrl({ redirectTo, codeChallenge });
+  const result = await WebBrowser.openAuthSessionAsync(authorizeUrl, redirectTo);
+  if (result.type !== "success") return false;
+  const callback = parseOgIdCallbackUrl(result.url);
+  if (!callback.ok) throw new Error(callback.code);
+  const ogIdAccessToken = await exchangeOgIdPkceCode(callback.code, codeVerifier);
+  await establishOgIdStudioSession(ogIdAccessToken);
+  return true;
+}
+
+async function signInWithOgIdPassword(email: string, password: string): Promise<void> {
+  const ogIdAccessToken = await signInOgIdWithPassword(email, password);
+  await establishOgIdStudioSession(ogIdAccessToken);
+}
+
 const AuthContext = createContext<Auth | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const available = useSyncExternalStore(subscribeDb, dbReady, dbReady);
   const [session, setSession] = useState<Session | null>(null);
   const [sessionKnown, setSessionKnown] = useState(false);
-  const [admin, setAdmin] = useState<{ userId: string; value: boolean } | undefined>();
+  const [admin, setAdmin] = useState<{ sessionKey: string; value: boolean } | undefined>();
 
   useEffect(() => {
     if (!available) return;
@@ -100,25 +156,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [available]);
 
   const userId = session?.user.id;
+  const sessionKey = userId ? `${userId}:${session?.access_token ?? ""}` : undefined;
   useEffect(() => {
-    if (!userId) return;
+    if (!sessionKey) return;
     let live = true;
     readIsAdmin()
-      .then((value) => live && setAdmin({ userId, value }))
-      .catch(() => live && setAdmin({ userId, value: false }));
+      .then((value) => live && setAdmin({ sessionKey, value }))
+      .catch(() => live && setAdmin({ sessionKey, value: false }));
     return () => {
       live = false;
     };
-  }, [userId]);
+  }, [sessionKey]);
 
   const value = useMemo<Auth>(() => {
-    const adminKnown = !userId || admin?.userId === userId;
+    const adminKnown = !sessionKey || admin?.sessionKey === sessionKey;
     return {
       available,
       loading: available && (!sessionKnown || !adminKnown),
       session,
       email: session?.user.email ?? "",
-      isAdmin: Boolean(userId && admin?.userId === userId && admin.value),
+      isAdmin: Boolean(sessionKey && admin?.sessionKey === sessionKey && admin.value),
       async signIn(email, password) {
         const { error } = await db().auth.signInWithPassword({ email: email.trim(), password });
         if (error) throw error;
@@ -134,9 +191,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       sendCode,
       verifyCode,
       signInWithGoogle,
+      signInWithOgId,
+      signInWithOgIdPassword,
       finishLink,
     };
-  }, [available, sessionKnown, session, userId, admin]);
+  }, [available, sessionKnown, session, sessionKey, admin]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

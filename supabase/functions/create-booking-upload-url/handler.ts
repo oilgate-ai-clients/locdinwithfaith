@@ -6,6 +6,7 @@ import {
   extractBearerToken,
   type BookingAuthRecord,
 } from "../_shared/booking-auth.ts";
+import { isVerifiedCrewOwnerUser, type StudioAuthUserLike } from "../_shared/ogid-session.ts";
 import { handleCorsPreflight, jsonResponse } from "../_shared/security-headers.ts";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -25,7 +26,14 @@ interface BookingUploadRow extends BookingAuthRecord {
 export interface UploadSupabaseClientLike {
   auth: {
     getUser: (jwt: string) => Promise<{
-      data: { user: { id: string; email?: string | null } | null };
+      data: {
+        user: {
+          id: string;
+          email?: string | null;
+          email_confirmed_at?: string | null;
+          app_metadata?: Record<string, unknown> | null;
+        } | null;
+      };
       error: { message?: string } | null;
     }>;
   };
@@ -126,11 +134,13 @@ export async function handleRequest(req: Request, deps: HandlerDeps): Promise<Re
 
   let callerUserId: string | null = null;
   let callerEmail: string | null = null;
+  let callerUser: StudioAuthUserLike | null = null;
   const bearerJwt = extractBearerToken(req.headers.get("Authorization"));
   if (bearerJwt) {
     const { data: authData, error: authErr } = await adminClient.auth.getUser(bearerJwt);
     if (!authErr && authData?.user?.id) {
       callerUserId = authData.user.id;
+      callerUser = authData.user;
       callerEmail = typeof authData.user.email === "string" ? authData.user.email.trim().toLowerCase() : null;
     }
   }
@@ -144,8 +154,8 @@ export async function handleRequest(req: Request, deps: HandlerDeps): Promise<Re
   });
 
   if (!authCheck.ok) {
-    let isAdmin = false;
-    if (callerEmail) {
+    let isAdmin = isVerifiedCrewOwnerUser(callerUser);
+    if (!isAdmin && callerEmail) {
       const adminLookup = await adminClient
         .from("studio_admins")
         .select("email")

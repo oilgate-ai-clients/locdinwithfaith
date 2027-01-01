@@ -129,8 +129,8 @@ export async function handleRequest(req: Request, deps: NotificationDeps): Promi
     const authHeader = req.headers.get("Authorization") ?? "";
     if (!authHeader.startsWith("Bearer ")) return json({ error: "Admin authentication required" }, 401);
     const caller = deps.createClient(supabaseUrl, supabaseAnonKey, { global: { headers: { Authorization: authHeader } } });
-    const { data: isAdmin } = await caller.rpc("is_studio_admin");
-    if (!isAdmin) return json({ error: "Studio admin access required" }, 403);
+    const { data: isAdmin, error: isAdminErr } = await caller.rpc("is_studio_admin");
+    if (isAdminErr || isAdmin !== true) return json({ error: "Studio admin access required" }, 403);
   }
 
   const adminClient = deps.createClient(supabaseUrl, serviceKey);
@@ -150,8 +150,8 @@ export async function handleRequest(req: Request, deps: NotificationDeps): Promi
       const caller = deps.createClient(supabaseUrl, supabaseAnonKey, {
         global: { headers: { Authorization: `Bearer ${bearerJwt}` } },
       });
-      const { data: isAdmin } = await caller.rpc("is_studio_admin");
-      if (isAdmin) isStudioAdmin = true;
+      const { data: isAdmin, error: isAdminErr } = await caller.rpc("is_studio_admin");
+      if (!isAdminErr && isAdmin === true) isStudioAdmin = true;
     }
 
     if (!isStudioAdmin) {

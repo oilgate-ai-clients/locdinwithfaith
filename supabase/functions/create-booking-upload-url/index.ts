@@ -14,6 +14,7 @@ import {
   type BookingUploadRecord,
   type CreateSignedUploadUrlPayload,
 } from "../_shared/booking-upload-url.ts";
+import { isVerifiedCrewOwnerUser, type StudioAuthUserLike } from "../_shared/ogid-session.ts";
 import { checkSlidingWindowRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts";
 
 import { buildEdgeHeaders, handleCorsPreflight, jsonResponse } from "../_shared/security-headers.ts";
@@ -62,11 +63,14 @@ Deno.serve(async (req: Request) => {
 
   let callerUserId: string | null = null;
   let callerConfirmedEmail: string | null = null;
+  let callerUser: StudioAuthUserLike | null = null;
+  const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
   const bearerJwt = extractBearerToken(req.headers.get("Authorization"));
   if (bearerJwt) {
     const { data: authData, error: authErr } = await adminClient.auth.getUser(bearerJwt);
     if (!authErr && authData?.user?.id) {
       callerUserId = authData.user.id;
+      callerUser = authData.user as unknown as StudioAuthUserLike;
       if (authData.user.email && authData.user.email_confirmed_at) {
         callerConfirmedEmail = authData.user.email.trim().toLowerCase();
       }
@@ -104,6 +108,16 @@ Deno.serve(async (req: Request) => {
       return { booking: booking as BookingUploadRecord };
     },
     isStudioAdmin: async () => {
+      if (!bearerJwt || !callerUserId) return false;
+      if (supabaseAnonKey) {
+        const callerClient = createClient(supabaseUrl, supabaseAnonKey, {
+          global: { headers: { Authorization: `Bearer ${bearerJwt}` } },
+          auth: { persistSession: false, autoRefreshToken: false },
+        });
+        const { data: isAdmin, error: rpcErr } = await callerClient.rpc("is_studio_admin");
+        if (!rpcErr && isAdmin === true) return true;
+      }
+      if (isVerifiedCrewOwnerUser(callerUser)) return true;
       if (!callerConfirmedEmail) return false;
       const { data, error } = await adminClient.from("studio_admins").select("email");
       if (error || !data) return false;
