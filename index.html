@@ -1830,7 +1830,16 @@
       showScreen(window.__FAITH_AUTH_CALLBACK__.target);
       return;
     }
-    const raw = (location.hash || '#home').slice(1);
+    const hash = location.hash || '';
+    if (!hash || hash === '#') {
+      const queryTab = (new URLSearchParams(location.search || '').get('tab') || '').trim().toLowerCase();
+      const target = PUBLIC_SCREENS.includes(queryTab) && document.getElementById(queryTab)?.matches('.screen')
+        ? queryTab
+        : 'home';
+      showScreen(target);
+      return;
+    }
+    const raw = hash.slice(1);
     if (raw.includes('access_token=') || raw.includes('error_code=') || raw.includes('type=magiclink') || raw.includes('type=email')) {
       let t = 'admin';
       try { t = sessionStorage.getItem('faith_auth_target') || 'admin'; } catch {}
