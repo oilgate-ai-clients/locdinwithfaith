@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/Button";
 import { Text } from "@/components/ui/Text";
 import { useToast } from "@/components/ui/Toast";
 import { useAdmin } from "@/lib/admin-context";
+import { combineLoadState, retryFailedSources } from "@/lib/admin-load-state";
 import { clientPhotoSignedUrl, deleteClientPhoto, deleteSiteImage, readClientPhotos, readSiteImages, saveSiteImage, uploadSitePhoto } from "@/lib/api";
 import { useWideStyle } from "@/lib/layout";
 import { gallery } from "@/lib/photos";
@@ -43,10 +44,12 @@ export default function PhotosScreen() {
   const [adding, setAdding] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
 
+  const portfolioLoad = combineLoadState(images, admin);
   const portfolio = portfolioFrom(admin.settings, images.data ?? []);
   const serviceOptions = [{ label: "None", value: "" }, ...studio.menu.filter((m) => m.active && m.key !== "mobile").map((m) => ({ label: m.name, value: m.key }))];
 
   async function persist(next: PortfolioPhoto[], done: string) {
+    if (portfolioLoad.blocked) return;
     setProblem(undefined);
     try {
       await admin.saveSetting({ [SETTING.portfolio]: JSON.stringify(next) });
@@ -58,6 +61,7 @@ export default function PhotosScreen() {
   }
 
   async function add() {
+    if (portfolioLoad.blocked) return;
     setProblem(undefined);
     try {
       const picked = await pickPhoto();
@@ -78,6 +82,7 @@ export default function PhotosScreen() {
   }
 
   async function setHidden(photo: PortfolioPhoto, hidden: boolean) {
+    if (portfolioLoad.blocked) return;
     try {
       if (hidden) await deleteSiteImage(photo.slot);
       else await saveSiteImage(photo.slot, photo.url);
@@ -88,6 +93,7 @@ export default function PhotosScreen() {
   }
 
   async function remove(photo: PortfolioPhoto) {
+    if (portfolioLoad.blocked) return;
     try {
       await deleteSiteImage(photo.slot);
       await persist(portfolio.filter((p) => p.slot !== photo.slot), "Photo removed");
@@ -97,6 +103,7 @@ export default function PhotosScreen() {
   }
 
   function saveDraft(photo: PortfolioPhoto) {
+    if (portfolioLoad.blocked) return;
     const link = draft.instagram.trim();
     if (link && !/^https:\/\/(www\.)?instagram\.com\//i.test(link)) return setProblem("Paste the post's link from Instagram, starting with https://www.instagram.com/");
     setOpen(undefined);
@@ -117,14 +124,14 @@ export default function PhotosScreen() {
         <Problem>{problem}</Problem>
         {tab === "portfolio" ? (
           <>
-            <PillButton label={adding ? "Adding photo…" : "Add a photo to live gallery"} disabled={adding || !canPickPhoto} onPress={add} />
+            <PillButton label={adding ? "Adding photo…" : "Add a photo to live gallery"} disabled={adding || !canPickPhoto || portfolioLoad.blocked} onPress={add} />
             {canPickPhoto ? null : <Text className="text-[13px] leading-[18px] text-muted-foreground">Adding photos needs the newest version of this app on your phone.</Text>}
 
             <Group title="Uploaded live photos">
-              {images.loading || admin.loading ? (
+              {portfolioLoad.loading ? (
                 <Loading />
-              ) : images.failed ? (
-                <LoadFailed what="The portfolio" onRetry={images.reload} />
+              ) : portfolioLoad.failed ? (
+                <LoadFailed what="The portfolio" onRetry={() => retryFailedSources(images, admin)} />
               ) : portfolio.length ? (
                 portfolio.map((p, i) => (
                   <Panel key={p.slot} className="gap-stack py-item">
