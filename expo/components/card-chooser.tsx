@@ -13,6 +13,7 @@ import {
   type CardShortlist,
   EMPTY_SHORTLIST,
   type FacePalette,
+  filterCardsForGrid,
   filterCardsForSide,
   getCardFilterCounts,
   MINI_LOGOS,
@@ -281,6 +282,12 @@ export function CardLogoChooser({ activeLogoKey }: { activeLogoKey?: string }) {
 
   const fList = filterCardsForSide(CARD_DESIGNS, activeFilter, { favorites: frontFavs, pickedId: pickedFront });
   const bList = filterCardsForSide(CARD_DESIGNS, activeFilter, { favorites: backFavs, pickedId: pickedBack });
+  const gList = filterCardsForGrid(CARD_DESIGNS, activeFilter, {
+    frontFavorites: frontFavs,
+    backFavorites: backFavs,
+    pickedFront,
+    pickedBack,
+  });
 
   const safeFIdx = fList.length ? Math.min(frontIdx, fList.length - 1) : 0;
   const safeBIdx = bList.length ? Math.min(backIdx, bList.length - 1) : 0;
@@ -450,14 +457,21 @@ export function CardLogoChooser({ activeLogoKey }: { activeLogoKey?: string }) {
         </View>
       ) : (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, padding: 10 }}>
-          {fList.map(({ d, i }) => {
-            const on = frontFavs.includes(d.id);
+          {gList.map(({ d, i }) => {
+            const frontOn = frontFavs.includes(d.id);
+            const backOn = backFavs.includes(d.id);
+            const showBackOnly = activeFilter === "saved" && !frontOn && backOn;
+            const on = showBackOnly ? backOn : frontOn;
             return (
               <View key={`g-${d.id}`} style={{ width: gridW + 14, backgroundColor: MT.surface, borderWidth: 1, borderColor: MT.line, borderRadius: 14, padding: 7, gap: 6 }}>
-                <FrontFace design={d} logo={previewLogo} w={gridW} />
+                {showBackOnly ? (
+                  <BackFace design={d} logo={previewLogo} w={gridW} qrOn={qrOn} />
+                ) : (
+                  <FrontFace design={d} logo={previewLogo} w={gridW} />
+                )}
                 <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 4, minHeight: 44 }}>
                   <Text numberOfLines={1} style={{ flex: 1, fontSize: 11, fontWeight: "600", color: MT.ink }}>{String(i + 1).padStart(2, "0")} {d.name}</Text>
-                  <Pressable testID={`fav-grid-${d.id}`} accessibilityRole="button" accessibilityLabel={on ? `Remove grid star for ${d.name}` : `Save grid star for ${d.name}`} accessibilityState={{ selected: on }} aria-selected={on} onPress={() => toggleFrontFav(d.id)} style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}><StarIcon on={on} /></Pressable>
+                  <Pressable testID={`fav-grid-${d.id}`} accessibilityRole="button" accessibilityLabel={on ? `Remove grid star for ${d.name}` : `Save grid star for ${d.name}`} accessibilityState={{ selected: on }} aria-selected={on} onPress={() => (showBackOnly ? toggleBackFav(d.id) : toggleFrontFav(d.id))} style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}><StarIcon on={on} /></Pressable>
                 </View>
               </View>
             );

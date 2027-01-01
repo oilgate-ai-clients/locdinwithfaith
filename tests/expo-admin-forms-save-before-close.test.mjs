@@ -51,7 +51,7 @@ test('photos.tsx persist returns Promise<boolean> and saveDraft awaits persist b
   );
 
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-  const buildHarness = ({ saveSettingImpl, initialDraft, initialSaving = false }) => {
+  const buildHarness = ({ saveSettingImpl, initialDraft, initialSaving = false, blocked = false }) => {
     let open = 'portfolio_1';
     let saving = initialSaving;
     let problem = undefined;
@@ -60,6 +60,7 @@ test('photos.tsx persist returns Promise<boolean> and saveDraft awaits persist b
     let reloadCount = 0;
     let saveSettingCalls = 0;
     const draft = { ...initialDraft };
+    const portfolioLoad = { loading: false, failed: false, blocked };
     const portfolio = [
       {
         slot: 'portfolio_1',
@@ -76,6 +77,7 @@ test('photos.tsx persist returns Promise<boolean> and saveDraft awaits persist b
     const persistFn = new AsyncFunction(
       'next',
       'done',
+      'portfolioLoad',
       'setProblem',
       'admin',
       'SETTING',
@@ -87,6 +89,7 @@ test('photos.tsx persist returns Promise<boolean> and saveDraft awaits persist b
     const saveDraftFn = new AsyncFunction(
       'photo',
       'saving',
+      'portfolioLoad',
       'setSaving',
       'draft',
       'setProblem',
@@ -124,9 +127,9 @@ test('photos.tsx persist returns Promise<boolean> and saveDraft awaits persist b
       savingHistory.push(v);
     };
 
-    const persist = (next, done) => persistFn(next, done, setProblem, admin, SETTING, images, toast);
+    const persist = (next, done) => persistFn(next, done, portfolioLoad, setProblem, admin, SETTING, images, toast);
     const saveDraft = (photo = portfolio[0]) =>
-      saveDraftFn(photo, saving, setSaving, draft, setProblem, setOpen, persist, portfolio);
+      saveDraftFn(photo, saving, portfolioLoad, setSaving, draft, setProblem, setOpen, persist, portfolio);
 
     return {
       saveDraft,
@@ -250,19 +253,21 @@ test('reviews.tsx attempt/setMeta returns Promise<boolean> and saveReply awaits 
   );
 
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-  const buildHarness = ({ saveSettingImpl, initialReply = 'Thank you so much!' }) => {
+  const buildHarness = ({ saveSettingImpl, initialReply = 'Thank you so much!', blocked = false }) => {
     let replying = 'rev_1';
     let savingReply = false;
     const toasts = [];
     let saveSettingCalls = 0;
     const reply = initialReply;
     const meta = {};
+    const reviewsLoad = { loading: false, failed: false, blocked };
     const SETTING = { reviewMeta: 'review_meta_json' };
 
     const attemptFn = new AsyncFunction('action', 'done', 'toast', attemptBody);
     const saveReplyFn = new AsyncFunction(
       'id',
       'savingReply',
+      'reviewsLoad',
       'setSavingReply',
       'setMeta',
       'reply',
@@ -295,7 +300,7 @@ test('reviews.tsx attempt/setMeta returns Promise<boolean> and saveReply awaits 
     };
 
     const saveReply = (id = 'rev_1') =>
-      saveReplyFn(id, savingReply, setSavingReply, setMeta, reply, setReplying);
+      saveReplyFn(id, savingReply, reviewsLoad, setSavingReply, setMeta, reply, setReplying);
 
     return {
       saveReply,

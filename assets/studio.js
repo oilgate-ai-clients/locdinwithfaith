@@ -250,8 +250,12 @@ async function saveSettingsRows(rows) {
     return { ok: false, test: false, msg: 'Use your studio email and password to save changes.' };
   }
   if (!sb || !session || !isAdminVerified) return { ok: false, test: false, msg: 'Sign in as studio admin to save to the live site.' };
-  const { error } = await sb.from('site_settings').upsert(rows);
-  if (error) return { ok: false, test: false, msg: error.message };
+  try {
+    const res = await sb.from('site_settings').upsert(rows);
+    if (res?.error) return { ok: false, test: false, msg: 'Check your connection and try again.' };
+  } catch {
+    return { ok: false, test: false, msg: 'Check your connection and try again.' };
+  }
   rows.forEach(r => { settings[r.key] = r.value; });
   if (rows.some(r => r.key === 'services_json')) menuChannel?.postMessage('saved');
   return { ok: true, test: false };
@@ -2511,18 +2515,32 @@ function renderClientBookings(rows = [], note = '') {
         wrap.onsubmit = async ev => {
           ev.preventDefault();
           const inp = wrap.querySelector('input');
+          const submitBtn = wrap.querySelector('button[type="submit"]');
           const msgEl = wrap.querySelector('.proof-status');
           const txt = inp?.value.trim() || '';
           if (txt.length < 3) return;
-          const { data, error } = await sb.rpc('request_client_booking_change', {
-            p_booking_id: row.id,
-            p_note: txt
+          const fallbackError = 'Could not save note; please text Faith at (480) 806-7675.';
+          await runGuardedMutation({
+            buttons: [submitBtn],
+            statusEl: msgEl,
+            pendingText: 'Sending note…',
+            fallbackError,
+            run: async () => {
+              let data, error;
+              try {
+                ({ data, error } = await sb.rpc('request_client_booking_change', {
+                  p_booking_id: row.id,
+                  p_note: txt
+                }));
+              } catch {
+                throw new Error(fallbackError);
+              }
+              if (error || data !== true) {
+                throw new Error(fallbackError);
+              }
+              await loadClientBookings();
+            }
           });
-          if (error || data !== true) {
-            if (msgEl) { msgEl.textContent = 'Could not save note; please text Faith at (480) 806-7675.'; msgEl.classList.add('err'); }
-            return;
-          }
-          await loadClientBookings();
         };
         card.append(wrap);
       };
@@ -3662,14 +3680,19 @@ async function saveDecisionRow(questionKey, payload, statusSelector) {
   if (!sb || !session || !isAdminVerified) return false;
   const version = decisionLoadVersion;
   if (st) st.textContent = 'Saving…';
-  const { error } = await sb.from('decision_answers').upsert({
-    question_key: questionKey,
-    answer: payload,
-    updated_by: session.user.email || 'admin',
-    updated_at: new Date().toISOString()
-  });
-  if (error) {
-    if (st) st.textContent = 'Not saved: ' + error.message;
+  try {
+    const res = await sb.from('decision_answers').upsert({
+      question_key: questionKey,
+      answer: payload,
+      updated_by: session.user.email || 'admin',
+      updated_at: new Date().toISOString()
+    });
+    if (res?.error) {
+      if (version === decisionLoadVersion && st) st.textContent = 'Not saved: check your connection and try again.';
+      return false;
+    }
+  } catch {
+    if (version === decisionLoadVersion && st) st.textContent = 'Not saved: check your connection and try again.';
     return false;
   }
   if (version !== decisionLoadVersion) return true;
