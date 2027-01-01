@@ -378,7 +378,7 @@ export default function AccountScreen() {
           label="Sign Out"
           onPress={() => {
             auth.signOut().catch(() => undefined);
-            router.dismissTo("/");
+            router.replace("/sign-in");
           }}
         />
       </ScrollView>
