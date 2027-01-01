@@ -3207,13 +3207,18 @@ async function openHairPhotos(row) {
   const img = $('#proof-dialog-img');
   const st = $('#proof-dialog-status');
   if (!dlg || !img || !st) return;
-  $('#proof-dialog-title').textContent = 'Hair photo (before)';
+  const title = $('#proof-dialog-title');
+  if (title) title.textContent = 'Hair photo (before)';
+  img.onerror = null;
   img.hidden = true;
   img.src = '';
+  img.alt = 'Client hair photo';
   clearFetchError(st);
   st.textContent = 'Loading private hair photo…';
-  if (!dlg.open) {
-    if (typeof dlg.showModal === 'function') dlg.showModal(); else dlg.setAttribute('open', 'open');
+  if (typeof dlg.showModal === 'function') {
+    if (!dlg.open) dlg.showModal();
+  } else {
+    dlg.setAttribute('open', 'open');
   }
   const paths = row.hair_photo_paths || [];
   const gallery = $('#proof-dialog-thumbs');
@@ -3252,6 +3257,67 @@ async function openHairPhotos(row) {
       b.onclick = () => show(u);
       return b;
     }));
+  }
+}
+
+async function openDepositProof(row) {
+  const dlg = $('#proof-dialog');
+  const img = $('#proof-dialog-img');
+  const st = $('#proof-dialog-status');
+  if (!dlg || !img || !st) return;
+  const title = $('#proof-dialog-title');
+  if (title) title.textContent = 'Deposit proof';
+  const gallery = $('#proof-dialog-thumbs');
+  if (gallery) gallery.replaceChildren();
+  img.onerror = null;
+  img.hidden = true;
+  img.src = '';
+  img.alt = 'Client deposit proof';
+  clearFetchError(st);
+  st.textContent = 'Loading private deposit proof…';
+  if (typeof dlg.showModal === 'function') {
+    if (!dlg.open) dlg.showModal();
+  } else {
+    dlg.setAttribute('open', 'open');
+  }
+  if (!session || !isAdminVerified) {
+    st.textContent = 'Sign in as a verified studio admin to view deposit proof.';
+    return;
+  }
+  const proofPath = String(row?.proof_path || '').trim();
+  if (!proofPath) {
+    st.textContent = 'No deposit proof was uploaded for this booking.';
+    return;
+  }
+  const show = url => {
+    img.onerror = () => {
+      img.hidden = true;
+      st.textContent = 'Could not load deposit proof image.';
+    };
+    img.src = url;
+    img.hidden = false;
+    const who = row.client_name || row.client_email || 'Client';
+    const service = row.service_name ? ` · ${row.service_name}` : '';
+    const deposit = Number(row.deposit_amount) ? ` · $${Number(row.deposit_amount)} deposit` : '';
+    st.textContent = `${who}${service}${deposit}`;
+  };
+  if (proofPath.startsWith('data:image/')) {
+    show(proofPath);
+    return;
+  }
+  if (!sb) {
+    st.textContent = 'Could not load deposit proof right now. Refresh and try again.';
+    return;
+  }
+  try {
+    const { data, error } = await sb.storage.from('deposit-proofs').createSignedUrl(proofPath, 300);
+    if (error || !data?.signedUrl) {
+      st.textContent = error?.message ? `Could not load deposit proof: ${error.message}` : 'Could not load deposit proof.';
+      return;
+    }
+    show(data.signedUrl);
+  } catch (err) {
+    st.textContent = err?.message ? `Could not load deposit proof: ${err.message}` : 'Could not load deposit proof.';
   }
 }
 
@@ -5338,6 +5404,7 @@ dashboard = mountStudioDashboard({ setTab: setAdminTab,
   retryProfiles: loadAdminProfiles,
   hours: getHoursWindow,
   approve: async row => { const ok = await setDepositStatus(row, true); renderAdminHome(); return ok; },
+  proof: openDepositProof,
   hair: openHairPhotos,
   thumbnail: async (row, kind, path) => {
     if (kind !== 'hair') return '';

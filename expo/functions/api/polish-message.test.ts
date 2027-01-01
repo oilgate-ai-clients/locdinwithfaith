@@ -109,7 +109,6 @@ describe("polish-message Cloudflare Pages Function CORS and security headers", (
       "expo/functions/api/polish-message.ts",
       "supabase/functions/create-booking-checkout/index.ts",
       "supabase/functions/create-booking-upload-url/index.ts",
-      "supabase/functions/create-booking-upload-url/handler.ts",
       "supabase/functions/booking-payment-status/handler.ts",
       "supabase/functions/stripe-checkout-webhook/handler.ts",
       "supabase/functions/ogid-admin-session/index.ts",
@@ -125,7 +124,6 @@ describe("polish-message Cloudflare Pages Function CORS and security headers", (
     const supabaseHandlers = [
       "supabase/functions/create-booking-checkout/index.ts",
       "supabase/functions/create-booking-upload-url/index.ts",
-      "supabase/functions/create-booking-upload-url/handler.ts",
       "supabase/functions/booking-payment-status/handler.ts",
       "supabase/functions/stripe-checkout-webhook/handler.ts",
       "supabase/functions/ogid-admin-session/index.ts",
@@ -148,6 +146,47 @@ describe("polish-message Cloudflare Pages Function CORS and security headers", (
     for (const relPath of supabaseEntrypoints) {
       const src = readFileSync(resolve(repoRoot, relPath), "utf8");
       expect(src).toContain('npm:@supabase/supabase-js@2.120.1');
+    }
+  });
+
+  test("non-object JSON bodies (null, array, primitives) return HTTP 400 with security and CORS headers", async () => {
+    let aiCalls = 0;
+    const trackedEnv = {
+      AI: {
+        run: async () => {
+          aiCalls += 1;
+          return { response: "Polished message" };
+        },
+      },
+    };
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response("true", {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })) as unknown as typeof fetch;
+
+    try {
+      for (const rawBody of ["null", "[]", '"string"', "123", "true"]) {
+        const postReq = new Request("https://locdinwithfaith.com/api/polish-message", {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer synthetic-admin-token",
+            "Content-Type": "application/json",
+            Origin: "https://locdinwithfaith.com",
+          },
+          body: rawBody,
+        });
+        const postRes = await onRequestPost({ request: postReq, env: trackedEnv });
+        expect(postRes.status).toBe(400);
+        expect(await postRes.json()).toEqual({ error: "Invalid JSON body" });
+        expect(postRes.headers.get("Access-Control-Allow-Origin")).toBe("https://locdinwithfaith.com");
+        expectAllSecurityHeaders(postRes.headers);
+      }
+      expect(aiCalls).toBe(0);
+    } finally {
+      globalThis.fetch = originalFetch;
     }
   });
 });

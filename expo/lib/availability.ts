@@ -19,6 +19,20 @@ export interface Busy {
   end: number;
 }
 
+export type AvailabilityStatus = "loading" | "ready" | "error";
+
+export interface AvailabilityState {
+  status: AvailabilityStatus;
+  busy: Busy[];
+}
+
+export interface DayAvailability {
+  slots: number[];
+  canSelect: boolean;
+  slotOpen: boolean;
+  shouldClearSlot: boolean;
+}
+
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -88,6 +102,51 @@ export function slotsForDay(
     slots.push(start);
   }
   return slots;
+}
+
+export function availableSlotsForDay(
+  state: AvailabilityState,
+  dayKey: string,
+  durationMinutes: number,
+  now: number,
+  rules: { noticeHours: number; windowDays: number } = bookingRules,
+  week: Record<number, { open: number; close: number } | undefined> = weeklyHours,
+): number[] {
+  if (state.status !== "ready") return [];
+  return slotsForDay(dayKey, durationMinutes, now, state.busy, rules, week);
+}
+
+/**
+ * Derives visible slots and selection readiness for a day from the calendar fetch state.
+ * Only a "ready" fetch exposes selectable slots; "loading" and "error" both block selection so
+ * a failed or in-flight read can never fall back to an empty busy list.
+ */
+export function resolveDayAvailability(
+  state: AvailabilityState,
+  dayKey: string | undefined,
+  durationMinutes: number,
+  now: number,
+  selectedSlot: number | undefined,
+  rules: { noticeHours: number; windowDays: number } = bookingRules,
+  week: Record<number, { open: number; close: number } | undefined> = weeklyHours,
+): DayAvailability {
+  if (state.status !== "ready") {
+    return {
+      slots: [],
+      canSelect: false,
+      slotOpen: false,
+      shouldClearSlot: state.status === "error" && selectedSlot !== undefined,
+    };
+  }
+  const slots = dayKey ? slotsForDay(dayKey, durationMinutes, now, state.busy, rules, week) : [];
+  const slotOpen = Boolean(dayKey && selectedSlot !== undefined && slots.includes(selectedSlot));
+  const shouldClearSlot = Boolean(dayKey && selectedSlot !== undefined && reconcileSlot(selectedSlot, durationMinutes, slots) === undefined);
+  return {
+    slots,
+    canSelect: true,
+    slotOpen,
+    shouldClearSlot,
+  };
 }
 
 /** How an appointment is written on its booking, in Phoenix time: "Thu, Dec 17, 8:00 AM". */
