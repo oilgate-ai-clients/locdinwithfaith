@@ -62,6 +62,15 @@ function ringSvg(pct, label, sub) {
 export function mountStudioDashboard(api) {
   const root = document.querySelector('#admin'), home = root.querySelector('#admin-panel-home'), setup = root.querySelector('#admin-panel-setup');
   const toast = document.querySelector('#dep-toast'); if (toast) root.append(toast);
+  let toastTimer;
+  function showToast(msg) {
+    if (!toast) return;
+    toast.textContent = msg;
+    toast.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toast.hidden = true; }, 4000);
+    toastTimer?.unref?.();
+  }
 
   // Move onboarding checklist & connections status inside Settings so Overview stays clean,
   // and merge all editable Settings cards directly into #admin-panel-settings.
@@ -188,15 +197,23 @@ export function mountStudioDashboard(api) {
     if (client) client.rows.forEach(async r => {
       const target = [...detail.querySelectorAll('[data-thumbnails]')].find(el => el.dataset.thumbnails === r.id);
       const path = r.hair_photo_paths?.[0];
-      if (!path) return;
-      const url = await api.thumbnail(r, 'hair', path);
-      if (!url || !target?.isConnected) return;
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.dataset.action = 'hair';
-      b.dataset.id = r.id;
-      b.innerHTML = `<img src="${esc(url)}" alt="Hair photo thumbnail">`;
-      target.append(b);
+      if (!path || !target) return;
+      try {
+        const url = await api.thumbnail(r, 'hair', path);
+        if (!url || !target?.isConnected) return;
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.dataset.action = 'hair';
+        b.dataset.id = r.id;
+        b.innerHTML = `<img src="${esc(url)}" alt="Hair photo thumbnail">`;
+        target.append(b);
+      } catch {
+        if (!target?.isConnected) return;
+        const fallback = document.createElement('span');
+        fallback.className = 'crm-thumb-fallback';
+        fallback.textContent = 'Photo preview unavailable';
+        target.append(fallback);
+      }
     });
   }
 
@@ -249,11 +266,29 @@ export function mountStudioDashboard(api) {
     const action = b.dataset.action;
     if (action === 'range') { rangeDays = b.dataset.id; renderOverview(); return; }
     if (action === 'client') { selected = b.dataset.id; renderClients(); return; }
+    if (action === 'deposits') {
+      const filterEl = root.querySelector('#crm-filter');
+      const searchEl = root.querySelector('#crm-search');
+      if (filterEl) filterEl.value = (metrics?.pending?.length ?? 0) > 0 ? 'pending' : 'all';
+      if (searchEl) searchEl.value = '';
+      renderClients();
+      api.setTab('clients');
+      return;
+    }
     if (action === 'setup') { api.setTab('settings'); return; }
     if (['settings', 'reviews', 'clients', 'analytics', 'services'].includes(action)) { api.setTab(action); return; }
     const r = state?.rows.find(r => r.id === b.dataset.id); if (!r) return;
     if (action === 'hair') api.hair(r);
-    if (action === 'approve') { b.disabled = true; try { await api.approve(r); } finally { b.disabled = false; } }
+    if (action === 'approve') {
+      b.disabled = true;
+      try {
+        await api.approve(r);
+      } catch {
+        showToast('Could not mark deposit paid. Please try again.');
+      } finally {
+        b.disabled = false;
+      }
+    }
     if (action === 'reminder') {
       const text = `Hi ${r.client_name || 'there'}, a reminder about your ${r.service_name} appointment on ${date(r)}. ${r.status === 'pending_deposit' ? 'Please complete your deposit online to confirm your spot.' : 'Your booking is confirmed.'} ${r.hair_photo_paths?.length ? '' : 'Please upload a current hair photo in My Account.'}`;
       const box = document.createElement('p'); box.className = 'reminder-draft'; box.textContent = `Draft only — nothing sent: ${text}`;
