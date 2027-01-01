@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { Text } from "@/components/ui/Text";
 import { useToast } from "@/components/ui/Toast";
 import { useAdmin } from "@/lib/admin-context";
+import { combineLoadState, retryFailedSources } from "@/lib/admin-load-state";
 import { readAllReviews, setReviewStatus } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { dayParts, phoenixDayKey } from "@/lib/availability";
@@ -37,6 +38,7 @@ export default function ReviewsScreen() {
   const toast = useToast();
   const wide = useWideStyle(960);
   const reviews = useLoad(readAllReviews, []);
+  const reviewsLoad = combineLoadState(reviews, admin);
   const meta = parseJson<ReviewMeta>(admin.settings[SETTING.reviewMeta], {});
   const [filter, setFilter] = useState<Filter>("approved");
   const [replying, setReplying] = useState<string | undefined>();
@@ -65,8 +67,10 @@ export default function ReviewsScreen() {
       reviews.setData(all.map((x) => (x.id === r.id ? { ...x, status } : x)));
     }, status === "approved" ? "Review approved" : "Review hidden");
 
-  const setMeta = (id: string, patch: { featured?: boolean; reply?: string }, done: string) =>
-    attempt(() => admin.saveSetting({ [SETTING.reviewMeta]: JSON.stringify({ ...meta, [id]: { ...meta[id], ...patch } }) }), done);
+  const setMeta = (id: string, patch: { featured?: boolean; reply?: string }, done: string) => {
+    if (reviewsLoad.blocked) return;
+    return attempt(() => admin.saveSetting({ [SETTING.reviewMeta]: JSON.stringify({ ...meta, [id]: { ...meta[id], ...patch } }) }), done);
+  };
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
@@ -75,12 +79,15 @@ export default function ReviewsScreen() {
           label="Show"
           value={filter}
           onChange={setFilter}
-          options={(["pending", "approved", "featured", "hidden"] as const).map((f) => ({ value: f, label: `${f[0].toUpperCase()}${f.slice(1)} ${groups[f].length}` }))}
+          options={(["pending", "approved", "featured", "hidden"] as const).map((f) => ({
+            value: f,
+            label: reviewsLoad.blocked ? `${f[0].toUpperCase()}${f.slice(1)}` : `${f[0].toUpperCase()}${f.slice(1)} ${groups[f].length}`,
+          }))}
         />
-        {reviews.loading || admin.loading ? (
+        {reviewsLoad.loading ? (
           <Loading />
-        ) : reviews.failed ? (
-          <LoadFailed what="Reviews" onRetry={reviews.reload} />
+        ) : reviewsLoad.failed ? (
+          <LoadFailed what="Reviews" onRetry={() => retryFailedSources(reviews, admin)} />
         ) : groups[filter].length ? (
           groups[filter].map((r) => (
             <Panel key={r.id} className="gap-stack py-inset">
