@@ -9,9 +9,11 @@ import { BOOKING_STATUS_MIRROR_WARNING } from "./checkout";
 const REPO_ROOT = resolve(import.meta.dir, "../..");
 const MIGRATIONS_DIR = resolve(REPO_ROOT, "supabase/migrations");
 const ROLLBACKS_DIR = resolve(REPO_ROOT, "supabase/rollbacks");
-const UNIFIED_MIGRATION = resolve(MIGRATIONS_DIR, "20261229190000_unify_validate_booking_schedule.sql");
-const UNIFIED_ROLLBACK = resolve(ROLLBACKS_DIR, "20261229190001_undo_unify_validate_booking_schedule.sql");
+const UNIFIED_MIGRATION = resolve(MIGRATIONS_DIR, "20261229190500_unify_validate_booking_schedule.sql");
+const UNIFIED_ROLLBACK = resolve(ROLLBACKS_DIR, "20261229190501_undo_unify_validate_booking_schedule.sql");
 const PRIOR_MIGRATION = resolve(MIGRATIONS_DIR, "20261229150000_fix_validate_booking_schedule.sql");
+const ADMIN_EXEMPTION_MIGRATION = resolve(MIGRATIONS_DIR, "20261231190000_exempt_studio_admins_schedule_limits.sql");
+const ADMIN_EXEMPTION_ROLLBACK = resolve(ROLLBACKS_DIR, "20261231190001_undo_exempt_studio_admins_schedule_limits.sql");
 const API_TS_PATH = resolve(REPO_ROOT, "expo/lib/api.ts");
 
 function loadPlainError(): (error: unknown, fallback?: string) => string {
@@ -131,7 +133,11 @@ function simulateUnifiedScheduleTrigger(params: {
     const phoenixMs = newRow.appointment_time - 7 * 60 * 60 * 1000;
     const phoenixDate = new Date(phoenixMs);
 
-    if (op === "INSERT" || !oldRow || newRow.appointment_time !== oldRow.appointment_time) {
+    if (
+      (op === "INSERT" || !oldRow || newRow.appointment_time !== oldRow.appointment_time) &&
+      !isAdmin &&
+      authRole !== "service_role"
+    ) {
       let noticeHours = 4;
       let windowDays = 60;
       let cfg: Record<string, unknown> | null = null;
@@ -236,6 +242,8 @@ describe("unified validate_booking_schedule migration, rollback, and plainError(
   test("migration and rollback files exist and have unique prefixes across directories", () => {
     expect(existsSync(UNIFIED_MIGRATION)).toBe(true);
     expect(existsSync(UNIFIED_ROLLBACK)).toBe(true);
+    expect(existsSync(ADMIN_EXEMPTION_MIGRATION)).toBe(true);
+    expect(existsSync(ADMIN_EXEMPTION_ROLLBACK)).toBe(true);
 
     const migPrefixes = readdirSync(MIGRATIONS_DIR)
       .filter((f) => f.endsWith(".sql"))
@@ -253,6 +261,146 @@ describe("unified validate_booking_schedule migration, rollback, and plainError(
     const endMarker = "revoke all on function public.validate_booking_schedule() from public, anon, authenticated;";
     const endIdx = priorSql.indexOf(endMarker);
     expect(rbSql).toContain(priorSql.slice(startIdx, endIdx + endMarker.length).trim());
+
+    const unifiedSql = readFileSync(UNIFIED_MIGRATION, "utf8");
+    const adminRbSql = readFileSync(ADMIN_EXEMPTION_ROLLBACK, "utf8");
+    const uStart = unifiedSql.indexOf("create or replace function public.validate_booking_schedule()");
+    const uEnd = unifiedSql.indexOf(endMarker);
+    expect(adminRbSql).toContain(unifiedSql.slice(uStart, uEnd + endMarker.length).trim());
+  });
+
+  test("exempts studio admins and service_role from notice_hours and window_days while keeping past, hours, and overlap guards active", () => {
+    const nowMs = phoenixInstant("2026-12-30", 10 * 60);
+    const twoHoursAhead = phoenixInstant("2026-12-30", 12 * 60);
+    const ninetyDaysAhead = phoenixInstant("2027-03-31", 12 * 60); // Wednesday (within default 08:00-23:30 hours), 91 days ahead
+    const rules = {
+      app_booking_rules_json: JSON.stringify({ noticeHours: 4, windowDays: 60 }),
+    };
+
+    // Studio admin can insert a same-day block 2 hours ahead (within 4h client notice).
+    expect(
+      simulateUnifiedScheduleTrigger({
+        op: "INSERT",
+        newRow: { id: "admin-block-1", appointment_time: twoHoursAhead, duration_minutes: 60, status: "pending_deposit" },
+        existingRows: [],
+        isAdmin: true,
+        authRole: "authenticated",
+        siteSettings: rules,
+        nowMs,
+      }),
+    ).toEqual({ ok: true, lockAcquired: true });
+
+    // Studio admin can reschedule a booking 90 days ahead (beyond 60d client window).
+    const existingRow: BookingRow = {
+      id: "admin-resched-1",
+      appointment_time: phoenixInstant("2027-01-05", 12 * 60),
+      duration_minutes: 90,
+      status: "confirmed",
+    };
+    expect(
+      simulateUnifiedScheduleTrigger({
+        op: "UPDATE",
+        oldRow: existingRow,
+        newRow: { ...existingRow, appointment_time: ninetyDaysAhead },
+        existingRows: [existingRow],
+        isAdmin: true,
+        authRole: "authenticated",
+        siteSettings: rules,
+        nowMs,
+      }),
+    ).toEqual({ ok: true, lockAcquired: true });
+
+    // service_role is also exempt from notice_hours and window_days.
+    expect(
+      simulateUnifiedScheduleTrigger({
+        op: "INSERT",
+        newRow: { id: "svc-1", appointment_time: twoHoursAhead, duration_minutes: 60, status: "pending_deposit" },
+        existingRows: [],
+        isAdmin: false,
+        authRole: "service_role",
+        siteSettings: rules,
+        nowMs,
+      }),
+    ).toEqual({ ok: true, lockAcquired: true });
+
+    // Non-admin callers remain blocked by both notice_hours and window_days.
+    expect(
+      simulateUnifiedScheduleTrigger({
+        op: "INSERT",
+        newRow: { id: "client-1", appointment_time: twoHoursAhead, duration_minutes: 60, status: "pending_deposit" },
+        existingRows: [],
+        isAdmin: false,
+        authRole: "authenticated",
+        siteSettings: rules,
+        nowMs,
+      }),
+    ).toEqual({
+      ok: false,
+      error: "Appointments require at least 4 hours notice.",
+      lockAcquired: true,
+    });
+    expect(
+      simulateUnifiedScheduleTrigger({
+        op: "INSERT",
+        newRow: { id: "client-2", appointment_time: ninetyDaysAhead, duration_minutes: 60, status: "pending_deposit" },
+        existingRows: [],
+        isAdmin: false,
+        authRole: "anon",
+        siteSettings: rules,
+        nowMs,
+      }),
+    ).toEqual({
+      ok: false,
+      error: "Appointments can be booked up to 60 days ahead.",
+      lockAcquired: true,
+    });
+
+    // Admins are STILL rejected for past times, out-of-hours/non-15-min starts, and confirmed overlaps.
+    expect(
+      simulateUnifiedScheduleTrigger({
+        op: "INSERT",
+        newRow: { id: "admin-past", appointment_time: phoenixInstant("2026-12-30", 9 * 60), duration_minutes: 60, status: "pending_deposit" },
+        existingRows: [],
+        isAdmin: true,
+        authRole: "authenticated",
+        siteSettings: rules,
+        nowMs,
+      }),
+    ).toEqual({
+      ok: false,
+      error: "Choose a future appointment time.",
+      lockAcquired: true,
+    });
+    expect(
+      simulateUnifiedScheduleTrigger({
+        op: "INSERT",
+        newRow: { id: "admin-bad-min", appointment_time: phoenixInstant("2026-12-30", 12 * 60 + 10), duration_minutes: 60, status: "pending_deposit" },
+        existingRows: [],
+        isAdmin: true,
+        authRole: "authenticated",
+        siteSettings: rules,
+        nowMs,
+      }),
+    ).toEqual({
+      ok: false,
+      error: "The full service must fit within studio hours at an available start time.",
+      lockAcquired: true,
+    });
+    expect(
+      simulateUnifiedScheduleTrigger({
+        op: "INSERT",
+        newRow: { id: "admin-overlap", appointment_time: twoHoursAhead, duration_minutes: 60, status: "pending_deposit" },
+        existingRows: [{ id: "existing-confirmed", appointment_time: twoHoursAhead, duration_minutes: 60, status: "confirmed" }],
+        isAdmin: true,
+        authRole: "authenticated",
+        siteSettings: rules,
+        nowMs,
+      }),
+    ).toEqual({
+      ok: false,
+      error: "This time is already confirmed. Choose another slot.",
+      lockAcquired: true,
+    });
   });
 
   test("rejects NULL appointment_time on non-admin pending_deposit INSERT while allowing admin and service_role", () => {
