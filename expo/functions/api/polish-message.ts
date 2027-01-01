@@ -564,6 +564,9 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
   } catch {
     return respond({ error: "Invalid JSON body" }, 400);
   }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return respond({ error: "Invalid JSON body" }, 400);
+  }
 
   const rawDraft = String(payload.message ?? "").trim();
   if (!rawDraft) return respond({ error: "Message text is required" }, 400);
