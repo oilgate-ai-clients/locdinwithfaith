@@ -1,8 +1,14 @@
 import { NativeTabs } from "expo-router/native-tabs";
 
+import { ErrorBoundary } from "@/components/error-boundary";
 import { usePlatformTabsOptions } from "@/components/native";
 import { tabs } from "@/lib/tabs";
 import { useThemeColors } from "@/lib/theme";
+
+export { ErrorBoundary };
+export const unstable_settings = {
+  screenErrorBoundary: ErrorBoundary,
+};
 
 export default function TabsLayout() {
   const platform = usePlatformTabsOptions();
