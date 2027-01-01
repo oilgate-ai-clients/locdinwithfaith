@@ -253,7 +253,7 @@ async function openMockedPage(chrome, { width = 390, height = 844, routeHandler 
           return;
         }
 
-        const decision = routeHandler ? routeHandler(request) : null;
+        const decision = routeHandler ? await routeHandler(request) : null;
         if (decision) {
           if (decision.action === 'abort') {
             await page.send('Fetch.failRequest', { requestId, errorReason: 'Failed' });
@@ -775,6 +775,247 @@ test('Studio Admin: all 6 admin fetches render Retry alerts, decisions preserve 
       true,
       'Studio Admin must not overflow horizontally at 1440px'
     );
+  } finally {
+    await handle.close();
+    await chrome.close();
+    server.close();
+  }
+});
+
+test('My Account: client reschedule / cancel form guards in-flight submits, handles network/RPC errors cleanly, and refreshes bookings on success', async () => {
+  const { server, baseUrl } = await startStaticServer();
+  const chrome = await launchChrome();
+
+  const FALLBACK_MSG = 'Could not save note; please text Faith at (480) 806-7675.';
+  const state = {
+    rpcMode: 'hold-abort', // 'hold-abort' | 'error' | 'false' | 'ok'
+    rpcCalls: 0,
+    releaseRpc: null,
+    rpcStartedResolve: null,
+    savedNote: null,
+    bookingsFetches: 0,
+  };
+
+  function armRpcWaiter() {
+    return new Promise((resolve) => {
+      state.rpcStartedResolve = resolve;
+    });
+  }
+
+  const handle = await openMockedPage(chrome, {
+    width: 390,
+    height: 844,
+    async routeHandler(req) {
+      const u = req.url;
+
+      if (u.includes('/rest/v1/site_settings')) {
+        return {
+          status: 200,
+          body: [
+            { key: 'round5_repair_schema_ready', value: 'true' },
+            { key: 'real_site_schema_ready', value: 'true' },
+          ],
+        };
+      }
+
+      if (u.includes('/rest/v1/bookings')) {
+        state.bookingsFetches += 1;
+        return {
+          status: 200,
+          body: [
+            {
+              id: 'booking-resched-1',
+              user_id: FAKE_USER.id,
+              service_name: 'Retwist + Style',
+              appointment_time: '2027-01-14T17:00:00Z',
+              deposit_amount: 20,
+              status: 'confirmed',
+              client_change_request: state.savedNote,
+              created_at: '2026-12-20T18:00:00Z',
+            },
+          ],
+        };
+      }
+
+      if (u.includes('/rest/v1/rpc/request_client_booking_change')) {
+        state.rpcCalls += 1;
+        if (state.rpcMode === 'hold-abort') {
+          if (state.rpcStartedResolve) {
+            state.rpcStartedResolve();
+            state.rpcStartedResolve = null;
+          }
+          await new Promise((resolve) => {
+            state.releaseRpc = resolve;
+          });
+          return { action: 'abort' };
+        }
+        if (state.rpcMode === 'error') {
+          return {
+            status: 500,
+            body: { message: 'raw pg constraint detail should stay hidden', code: '500' },
+          };
+        }
+        if (state.rpcMode === 'false') {
+          return { status: 200, body: false };
+        }
+        if (state.rpcMode === 'ok') {
+          const parsed = req.postData ? JSON.parse(req.postData) : {};
+          state.savedNote = parsed.p_note || 'Move to Friday afternoon';
+          return { status: 200, body: true };
+        }
+      }
+
+      return null;
+    },
+  });
+
+  const runtimeExceptions = [];
+  handle.page.on('Runtime.exceptionThrown', (params) => {
+    runtimeExceptions.push(
+      params.exceptionDetails?.exception?.description ||
+      params.exceptionDetails?.text ||
+      'Unknown runtime exception'
+    );
+  });
+
+  try {
+    const { page } = handle;
+    await page.send('Page.navigate', { url: `${baseUrl}/#account` });
+    await page.waitFor(`document.documentElement?.dataset?.faithReady === 'true'`);
+    await page.waitFor(`!document.querySelector('#client-signed-in')?.hidden`);
+    await page.waitFor(`document.querySelector('#client-appointments-list .client-appt-row')`);
+
+    // Open the reschedule / cancel note form
+    await page.evaluate(`
+      [...document.querySelectorAll('#client-appointments-list button')]
+        .find(b => /Request reschedule/i.test(b.textContent))
+        .click()
+    `);
+    await page.waitFor(`document.querySelector('#client-appointments-list form.chg-box input')`);
+
+    // 1. In-flight submit disables button, displays Sending note…, and blocks duplicate clicks/submits
+    state.rpcMode = 'hold-abort';
+    const rpcStarted = armRpcWaiter();
+    await page.evaluate(`
+      (() => {
+        const form = document.querySelector('#client-appointments-list form.chg-box');
+        const inp = form.querySelector('input');
+        inp.value = 'Move to Friday afternoon';
+        form.querySelector('button[type="submit"]').click();
+      })()
+    `);
+    await rpcStarted;
+
+    const inFlight = await page.evaluate(`
+      (() => {
+        const form = document.querySelector('#client-appointments-list form.chg-box');
+        const btn = form.querySelector('button[type="submit"]');
+        const st = form.querySelector('.proof-status');
+        return {
+          disabled: Boolean(btn?.disabled),
+          statusText: st?.textContent?.trim() || '',
+          statusRole: st?.getAttribute('role') || '',
+        };
+      })()
+    `);
+    assert.equal(inFlight.disabled, true, 'Submit button must be disabled while RPC is in flight');
+    assert.equal(inFlight.statusText, 'Sending note…', 'Pending status text must show while RPC is in flight');
+    assert.equal(inFlight.statusRole, 'status', 'Pending status role must be status');
+
+    // Attempt duplicate click and duplicate submit dispatch while in flight
+    await page.evaluate(`
+      (() => {
+        const form = document.querySelector('#client-appointments-list form.chg-box');
+        form.querySelector('button[type="submit"]').click();
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      })()
+    `);
+    assert.equal(state.rpcCalls, 1, 'Duplicate clicks/submits while in flight must not invoke RPC a second time');
+
+    // 2. Release RPC with network rejection -> fallback error with role="alert" & .err, no unhandled rejection, button re-enabled
+    state.releaseRpc();
+    await page.waitFor(`
+      (() => {
+        const form = document.querySelector('#client-appointments-list form.chg-box');
+        const btn = form?.querySelector('button[type="submit"]');
+        const st = form?.querySelector('.proof-status');
+        return Boolean(btn && !btn.disabled && st && st.getAttribute('role') === 'alert' && st.classList.contains('err'));
+      })()
+    `);
+
+    const afterAbort = await page.evaluate(`
+      (() => {
+        const form = document.querySelector('#client-appointments-list form.chg-box');
+        const btn = form.querySelector('button[type="submit"]');
+        const st = form.querySelector('.proof-status');
+        return {
+          disabled: Boolean(btn.disabled),
+          text: st.textContent.trim(),
+          role: st.getAttribute('role'),
+          hasErr: st.classList.contains('err'),
+        };
+      })()
+    `);
+    assert.equal(afterAbort.disabled, false, 'Submit button must re-enable after network failure');
+    assert.equal(afterAbort.text, FALLBACK_MSG, 'Network failure must show the plain fallback error');
+    assert.equal(afterAbort.role, 'alert', 'Network failure must set role="alert"');
+    assert.equal(afterAbort.hasErr, true, 'Network failure must add .err class');
+    assert.deepEqual(runtimeExceptions, [], 'Network failure must not leak unhandled promise rejections');
+
+    // 3. RPC error payload (HTTP 500) -> plain fallback error (no raw DB error leak) & button re-enabled
+    state.rpcMode = 'error';
+    await page.evaluate(`
+      document.querySelector('#client-appointments-list form.chg-box button[type="submit"]').click()
+    `);
+    await page.waitFor(`
+      (() => {
+        const form = document.querySelector('#client-appointments-list form.chg-box');
+        const btn = form?.querySelector('button[type="submit"]');
+        const st = form?.querySelector('.proof-status');
+        return Boolean(btn && !btn.disabled && st && st.getAttribute('role') === 'alert' && st.textContent.trim() === ${JSON.stringify(FALLBACK_MSG)});
+      })()
+    `);
+    assert.equal(
+      await page.evaluate(`document.querySelector('#client-appointments-list form.chg-box .proof-status').textContent.includes('raw pg')`),
+      false,
+      'Raw database error text must not leak to the client'
+    );
+
+    // 4. RPC returning data !== true -> plain fallback error & button re-enabled
+    state.rpcMode = 'false';
+    await page.evaluate(`
+      document.querySelector('#client-appointments-list form.chg-box button[type="submit"]').click()
+    `);
+    await page.waitFor(`
+      (() => {
+        const form = document.querySelector('#client-appointments-list form.chg-box');
+        const btn = form?.querySelector('button[type="submit"]');
+        const st = form?.querySelector('.proof-status');
+        return Boolean(btn && !btn.disabled && st && st.getAttribute('role') === 'alert' && st.textContent.trim() === ${JSON.stringify(FALLBACK_MSG)});
+      })()
+    `);
+
+    // 5. Successful RPC refreshes bookings list and displays persisted change note
+    state.rpcMode = 'ok';
+    const fetchesBeforeSuccess = state.bookingsFetches;
+    await page.evaluate(`
+      (() => {
+        const form = document.querySelector('#client-appointments-list form.chg-box');
+        form.querySelector('input').value = 'Move to Friday afternoon';
+        form.querySelector('button[type="submit"]').click();
+      })()
+    `);
+    await page.waitFor(`
+      document.querySelector('#client-appointments-list')?.textContent?.includes('Requested change: “Move to Friday afternoon”')
+    `);
+    assert.ok(
+      state.bookingsFetches > fetchesBeforeSuccess,
+      'Successful RPC must refresh client bookings via loadClientBookings()'
+    );
+    assert.deepEqual(runtimeExceptions, [], 'No unhandled runtime exceptions across reschedule flow');
+
+    const overflow390 = await page.evaluate(`document.documentElement.scrollWidth <= window.innerWidth`);
+    assert.equal(overflow390, true, 'Reschedule form flow must not overflow horizontally at 390px');
   } finally {
     await handle.close();
     await chrome.close();

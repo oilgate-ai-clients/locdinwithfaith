@@ -2515,18 +2515,32 @@ function renderClientBookings(rows = [], note = '') {
         wrap.onsubmit = async ev => {
           ev.preventDefault();
           const inp = wrap.querySelector('input');
+          const submitBtn = wrap.querySelector('button[type="submit"]');
           const msgEl = wrap.querySelector('.proof-status');
           const txt = inp?.value.trim() || '';
           if (txt.length < 3) return;
-          const { data, error } = await sb.rpc('request_client_booking_change', {
-            p_booking_id: row.id,
-            p_note: txt
+          const fallbackError = 'Could not save note; please text Faith at (480) 806-7675.';
+          await runGuardedMutation({
+            buttons: [submitBtn],
+            statusEl: msgEl,
+            pendingText: 'Sending note…',
+            fallbackError,
+            run: async () => {
+              let data, error;
+              try {
+                ({ data, error } = await sb.rpc('request_client_booking_change', {
+                  p_booking_id: row.id,
+                  p_note: txt
+                }));
+              } catch {
+                throw new Error(fallbackError);
+              }
+              if (error || data !== true) {
+                throw new Error(fallbackError);
+              }
+              await loadClientBookings();
+            }
           });
-          if (error || data !== true) {
-            if (msgEl) { msgEl.textContent = 'Could not save note; please text Faith at (480) 806-7675.'; msgEl.classList.add('err'); }
-            return;
-          }
-          await loadClientBookings();
         };
         card.append(wrap);
       };
