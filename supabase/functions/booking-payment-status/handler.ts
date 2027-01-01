@@ -85,6 +85,9 @@ export async function handleBookingPaymentStatusRequest(
   } catch {
     return json({ error: "Invalid JSON body" }, 400);
   }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return json({ error: "Invalid JSON body" }, 400);
+  }
 
   const bookingId = String(payload.bookingId ?? "").trim();
   if (!UUID_RE.test(bookingId)) {
