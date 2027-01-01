@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { contact, openLink, PillButton, ScreenTitle, useTabBottomPadding } from "@/components/brand";
 import { SiteFooter } from "@/components/brand-footer";
 import { TopBar } from "@/components/top-bar";
+import { SkeletonBlock } from "@/components/ui/Skeleton";
 import { Text } from "@/components/ui/Text";
 import { useColumns, useWideStyle } from "@/lib/layout";
 import { gallery, type GalleryItem } from "@/lib/photos";
@@ -34,6 +35,8 @@ export default function GalleryScreen() {
     .sort((a, b) => Number(b.featured) - Number(a.featured))
     .map((p) => ({ id: p.slot, source: { uri: p.url }, aspect: p.aspect || 0.8, caption: p.caption, book: p.service, bookLabel: "Book This Look", instagram: p.instagram || undefined }));
   const items = [...uploaded, ...gallery];
+  const showGalleryLoading = studio.loading && uploaded.length === 0;
+  const showGalleryError = !studio.loading && (studio.imagesError || studio.settingsError);
 
   function book(item: GalleryItem) {
     close();
@@ -58,7 +61,23 @@ export default function GalleryScreen() {
         keyExtractor={(g) => g.id}
         columnWrapperStyle={columns > 1 ? { gap: 12 } : undefined}
         contentContainerStyle={[wide, { paddingBottom: bottom, paddingHorizontal: 20, gap: 12 }]}
-        ListHeaderComponent={<ScreenTitle detail="Faith's own work, from the chair. Tap a photo to book the look.">Gallery</ScreenTitle>}
+        ListHeaderComponent={
+          <View className="gap-item pb-inline">
+            <ScreenTitle detail="Faith's own work, from the chair. Tap a photo to book the look.">Gallery</ScreenTitle>
+            {showGalleryLoading ? (
+              <View accessibilityLabel="Loading studio photos" className="gap-stack rounded-card bg-card p-inset">
+                <SkeletonBlock className="h-[16px] w-[52%]" />
+              </View>
+            ) : showGalleryError ? (
+              <View accessibilityRole="alert" className="gap-item rounded-card bg-card p-inset">
+                <Text className="text-[15px] leading-[21px] text-card-foreground">
+                  Uploaded studio photos could not be loaded right now.
+                </Text>
+                <PillButton quiet label="Retry" onPress={studio.reload} className="self-start" />
+              </View>
+            ) : null}
+          </View>
+        }
         ListFooterComponent={<SiteFooter />}
         renderItem={({ item }) => (
           <Pressable accessibilityRole="button" accessibilityLabel={`${item.caption || "Photo"}, open photo`} onPress={() => setOpen(item)} className="gap-stack active:opacity-70" style={{ width }}>

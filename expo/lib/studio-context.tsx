@@ -227,11 +227,29 @@ interface Studio {
   portfolio: PortfolioPhoto[];
   reviews: ReviewRow[];
   reviewMeta: ReviewMeta;
+  loading: boolean;
+  failed: boolean;
+  settingsError: boolean;
+  imagesError: boolean;
+  reviewsError: boolean;
   /** Reads the studio's settings again, after an admin saved a change. */
   reload: () => void;
 }
 
-function build(settings: Record<string, string>, images: { slot: string; url: string }[], reviews: ReviewRow[], reload: () => void): Studio {
+interface StudioFetchStatus {
+  loading: boolean;
+  settingsError: boolean;
+  imagesError: boolean;
+  reviewsError: boolean;
+}
+
+function build(
+  settings: Record<string, string>,
+  images: { slot: string; url: string }[],
+  reviews: ReviewRow[],
+  reload: () => void,
+  status: StudioFetchStatus,
+): Studio {
   const menu = buildMenu(parseSavedServices(settings[SETTING.services]), settings);
   const week = parseHours(settings[SETTING.hours]);
   const explicitLogo = (settings[SETTING.brandLogoKey] ?? "").trim() || (settings[SETTING.activeLogo] ?? "").trim();
@@ -254,11 +272,23 @@ function build(settings: Record<string, string>, images: { slot: string; url: st
     portfolio: portfolioFrom(settings, images),
     reviews,
     reviewMeta: parseJson<ReviewMeta>(settings[SETTING.reviewMeta], {}),
+    loading: status.loading,
+    failed: status.settingsError || status.imagesError || status.reviewsError,
+    settingsError: status.settingsError,
+    imagesError: status.imagesError,
+    reviewsError: status.reviewsError,
     reload,
   };
 }
 
-const StudioContext = createContext<Studio>(build({}, [], [], () => undefined));
+const DEFAULT_FETCH_STATUS: StudioFetchStatus = {
+  loading: false,
+  settingsError: false,
+  imagesError: false,
+  reviewsError: false,
+};
+
+const StudioContext = createContext<Studio>(build({}, [], [], () => undefined, DEFAULT_FETCH_STATUS));
 
 /** The studio as it is saved right now. Until it has been read, and wherever it cannot be, the published menu and hours stand. */
 export function StudioProvider({ children }: { children: ReactNode }) {
@@ -266,21 +296,48 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [images, setImages] = useState<{ slot: string; url: string }[]>([]);
   const [reviews, setReviews] = useState<ReviewRow[]>([]);
+  const [loading, setLoading] = useState(ready);
+  const [settingsError, setSettingsError] = useState(false);
+  const [imagesError, setImagesError] = useState(false);
+  const [reviewsError, setReviewsError] = useState(false);
   const [version, setVersion] = useState(0);
   const reload = useCallback(() => setVersion((v) => v + 1), []);
 
   useEffect(() => {
     if (!ready) return;
     let live = true;
-    readSettings().then((s) => live && setSettings(s)).catch(() => undefined);
-    readSiteImages().then((i) => live && setImages(i)).catch(() => undefined);
-    readApprovedReviews().then((r) => live && setReviews(r)).catch(() => undefined);
+    setLoading(true);
+    Promise.allSettled([readSettings(), readSiteImages(), readApprovedReviews()]).then(([settingsRes, imagesRes, reviewsRes]) => {
+      if (!live) return;
+      if (settingsRes.status === "fulfilled") {
+        setSettings(settingsRes.value);
+        setSettingsError(false);
+      } else {
+        setSettingsError(true);
+      }
+      if (imagesRes.status === "fulfilled") {
+        setImages(imagesRes.value);
+        setImagesError(false);
+      } else {
+        setImagesError(true);
+      }
+      if (reviewsRes.status === "fulfilled") {
+        setReviews(reviewsRes.value);
+        setReviewsError(false);
+      } else {
+        setReviewsError(true);
+      }
+      setLoading(false);
+    });
     return () => {
       live = false;
     };
   }, [ready, version]);
 
-  const value = useMemo(() => build(settings, images, reviews, reload), [settings, images, reviews, reload]);
+  const value = useMemo(
+    () => build(settings, images, reviews, reload, { loading, settingsError, imagesError, reviewsError }),
+    [settings, images, reviews, reload, loading, settingsError, imagesError, reviewsError],
+  );
   return <StudioContext.Provider value={value}>{children}</StudioContext.Provider>;
 }
 
