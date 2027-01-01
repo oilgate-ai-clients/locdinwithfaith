@@ -37,6 +37,10 @@ test("stripAuthCallbackParams clears sensitive callback params while keeping unr
   expect(stripAuthCallbackParams("https://app.example/sign-in?access_token=inert-a&refresh_token=inert-b")).toBe("https://app.example/sign-in");
   expect(stripAuthCallbackParams("https://app.example/sign-in?code=abc-123&mode=up")).toBe("https://app.example/sign-in?mode=up");
   expect(stripAuthCallbackParams("https://app.example/sign-in?mode=up#error=access_denied&error_code=otp_expired")).toBe("https://app.example/sign-in?mode=up");
+  expect(stripAuthCallbackParams("https://app.example/sign-in?mode=up#access_token=inert-a&section=top")).toBe("https://app.example/sign-in?mode=up#section=top");
+  expect(stripAuthCallbackParams("https://app.example/sign-in?code=abc-123&mode=up#error=access_denied&section=top")).toBe("https://app.example/sign-in?mode=up#section=top");
+  expect(stripAuthCallbackParams("https://app.example/sign-in?code=abc-123#section=top")).toBe("https://app.example/sign-in#section=top");
+  expect(stripAuthCallbackParams("https://app.example/sign-in?mode=up#section=top")).toBe("https://app.example/sign-in?mode=up#section=top");
   expect(stripAuthCallbackParams("https://app.example/sign-in?mode=up")).toBe("https://app.example/sign-in?mode=up");
 });
 

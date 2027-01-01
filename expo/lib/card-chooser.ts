@@ -61,6 +61,8 @@ export interface CardDesign {
   backPalette: FacePalette;
   /** Main wordmark type: Cormorant serif or DM Sans caps. */
   type: "serif" | "sans";
+  /** Whether the back layout supports a QR code preview. */
+  qr: boolean;
 }
 
 const P = {
@@ -76,28 +78,28 @@ const P = {
 } satisfies Record<string, FacePalette>;
 
 export const CARD_DESIGNS: CardDesign[] = [
-  { id: "card-signature-blush", name: "Signature Blush", family: "Soft & Pretty", note: "Centered script wordmark on blush; berry contact back.", front: "center-script", back: "contact-list", frontPalette: P.blush, backPalette: P.berry, type: "serif" },
-  { id: "card-midnight-glow", name: "Midnight Glow", family: "Bold Flyer", note: "Black card, hot-pink script, centered contact back.", front: "center-script", back: "centered", frontPalette: P.night, backPalette: P.night, type: "serif" },
-  { id: "card-salon-frame", name: "Salon Frame", family: "Editorial", note: "Hairline inner frame, classic salon card with appointment back.", front: "frame", back: "appointment", frontPalette: P.cream, backPalette: P.cream, type: "serif" },
-  { id: "card-berry-band", name: "Berry Band", family: "Bold Flyer", note: "Bold caps over a solid berry tagline band.", front: "band", back: "services", frontPalette: P.white, backPalette: P.blush, type: "sans" },
-  { id: "card-split-block", name: "Split Block", family: "Editorial", note: "Half berry color block, half clean type.", front: "split", back: "columns", frontPalette: P.white, backPalette: P.white, type: "serif" },
-  { id: "card-big-f", name: "Big F Italic", family: "Editorial", note: "Oversized italic F with a small tracked wordmark.", front: "big-initial", back: "contact-list", frontPalette: P.rose, backPalette: P.white, type: "serif" },
-  { id: "card-quiet-corner", name: "Quiet Corner", family: "Minimal", note: "Mostly white space; wordmark tucked bottom-left.", front: "corner", back: "contact-list", frontPalette: P.white, backPalette: P.white, type: "sans" },
-  { id: "card-foil-pill", name: "Foil Pill", family: "Bold Flyer", note: "Flyer-style solid pill LOC'D IN with script Faith.", front: "pill", back: "book-cta", frontPalette: P.bubblegum, backPalette: P.berry, type: "serif" },
-  { id: "card-arched-studio", name: "Arched Studio", family: "Editorial", note: "Soft arch over a wide serif wordmark.", front: "arch", back: "centered", frontPalette: P.cream, backPalette: P.berry, type: "serif" },
-  { id: "card-glossy-ticket", name: "Glossy Ticket", family: "Bold Flyer", note: "Salon ticket stub with a dotted tear line.", front: "ticket", back: "appointment", frontPalette: P.hotpink, backPalette: P.white, type: "sans" },
-  { id: "card-left-stack-ink", name: "Ink Stack", family: "Minimal", note: "Left-aligned stacked serif on near-black.", front: "left-stack", back: "columns", frontPalette: P.ink, backPalette: P.ink, type: "serif" },
-  { id: "card-bubblegum-script", name: "Bubblegum Script", family: "Soft & Pretty", note: "All-pink card with berry script and a sweet back.", front: "center-script", back: "services", frontPalette: P.bubblegum, backPalette: P.bubblegum, type: "serif" },
-  { id: "card-rose-frame", name: "Rose Frame", family: "Soft & Pretty", note: "Dusty rose with a framed wordmark; book-online back.", front: "frame", back: "book-cta", frontPalette: P.rose, backPalette: P.rose, type: "serif" },
-  { id: "card-modern-caps", name: "Modern Caps", family: "Minimal", note: "Tracked DM Sans caps, left aligned, no ornament.", front: "left-stack", back: "contact-list", frontPalette: P.white, backPalette: P.blush, type: "sans" },
-  { id: "card-night-band", name: "Night Band", family: "Bold Flyer", note: "Black card with a hot-pink tagline band.", front: "band", back: "columns", frontPalette: P.night, backPalette: P.white, type: "serif" },
-  { id: "card-berry-split", name: "Berry Split", family: "Soft & Pretty", note: "Blush block beside a berry type panel.", front: "split", back: "appointment", frontPalette: P.berry, backPalette: P.blush, type: "sans" },
-  { id: "card-noir-initial", name: "Noir Initial", family: "Editorial", note: "Black card, giant blush F, gallery feel.", front: "big-initial", back: "book-cta", frontPalette: P.ink, backPalette: P.ink, type: "serif" },
-  { id: "card-cream-corner", name: "Cream Corner", family: "Minimal", note: "Warm cream with a serif signature in the corner.", front: "corner", back: "centered", frontPalette: P.cream, backPalette: P.cream, type: "serif" },
-  { id: "card-hotpink-pill", name: "Hot Pink Pill", family: "Bold Flyer", note: "Loud pink with a black pill wordmark.", front: "pill", back: "contact-list", frontPalette: P.hotpink, backPalette: P.night, type: "sans" },
-  { id: "card-blush-arch", name: "Blush Arch", family: "Soft & Pretty", note: "Delicate arch, blush paper, services back.", front: "arch", back: "services", frontPalette: P.blush, backPalette: P.white, type: "serif" },
-  { id: "card-white-ticket", name: "Studio Ticket", family: "Minimal", note: "Clean white ticket with a berry stub.", front: "ticket", back: "columns", frontPalette: P.white, backPalette: P.blush, type: "serif" },
-  { id: "card-berry-centered", name: "Berry Classic", family: "Editorial", note: "Solid berry front, white centered contact back.", front: "center-script", back: "centered", frontPalette: P.berry, backPalette: P.white, type: "serif" },
+  { id: "card-signature-blush", name: "Signature Blush", family: "Soft & Pretty", note: "Centered script wordmark on blush; berry contact back.", front: "center-script", back: "contact-list", frontPalette: P.blush, backPalette: P.berry, type: "serif", qr: true },
+  { id: "card-midnight-glow", name: "Midnight Glow", family: "Bold Flyer", note: "Black card, hot-pink script, centered contact back.", front: "center-script", back: "centered", frontPalette: P.night, backPalette: P.night, type: "serif", qr: false },
+  { id: "card-salon-frame", name: "Salon Frame", family: "Editorial", note: "Hairline inner frame, classic salon card with appointment back.", front: "frame", back: "appointment", frontPalette: P.cream, backPalette: P.cream, type: "serif", qr: false },
+  { id: "card-berry-band", name: "Berry Band", family: "Bold Flyer", note: "Bold caps over a solid berry tagline band.", front: "band", back: "services", frontPalette: P.white, backPalette: P.blush, type: "sans", qr: false },
+  { id: "card-split-block", name: "Split Block", family: "Editorial", note: "Half berry color block, half clean type.", front: "split", back: "columns", frontPalette: P.white, backPalette: P.white, type: "serif", qr: true },
+  { id: "card-big-f", name: "Big F Italic", family: "Editorial", note: "Oversized italic F with a small tracked wordmark.", front: "big-initial", back: "contact-list", frontPalette: P.rose, backPalette: P.white, type: "serif", qr: true },
+  { id: "card-quiet-corner", name: "Quiet Corner", family: "Minimal", note: "Mostly white space; wordmark tucked bottom-left.", front: "corner", back: "contact-list", frontPalette: P.white, backPalette: P.white, type: "sans", qr: true },
+  { id: "card-foil-pill", name: "Foil Pill", family: "Bold Flyer", note: "Flyer-style solid pill LOC'D IN with script Faith.", front: "pill", back: "book-cta", frontPalette: P.bubblegum, backPalette: P.berry, type: "serif", qr: true },
+  { id: "card-arched-studio", name: "Arched Studio", family: "Editorial", note: "Soft arch over a wide serif wordmark.", front: "arch", back: "centered", frontPalette: P.cream, backPalette: P.berry, type: "serif", qr: false },
+  { id: "card-glossy-ticket", name: "Glossy Ticket", family: "Bold Flyer", note: "Salon ticket stub with a dotted tear line.", front: "ticket", back: "appointment", frontPalette: P.hotpink, backPalette: P.white, type: "sans", qr: false },
+  { id: "card-left-stack-ink", name: "Ink Stack", family: "Minimal", note: "Left-aligned stacked serif on near-black.", front: "left-stack", back: "columns", frontPalette: P.ink, backPalette: P.ink, type: "serif", qr: true },
+  { id: "card-bubblegum-script", name: "Bubblegum Script", family: "Soft & Pretty", note: "All-pink card with berry script and a sweet back.", front: "center-script", back: "services", frontPalette: P.bubblegum, backPalette: P.bubblegum, type: "serif", qr: false },
+  { id: "card-rose-frame", name: "Rose Frame", family: "Soft & Pretty", note: "Dusty rose with a framed wordmark; book-online back.", front: "frame", back: "book-cta", frontPalette: P.rose, backPalette: P.rose, type: "serif", qr: true },
+  { id: "card-modern-caps", name: "Modern Caps", family: "Minimal", note: "Tracked DM Sans caps, left aligned, no ornament.", front: "left-stack", back: "contact-list", frontPalette: P.white, backPalette: P.blush, type: "sans", qr: true },
+  { id: "card-night-band", name: "Night Band", family: "Bold Flyer", note: "Black card with a hot-pink tagline band.", front: "band", back: "columns", frontPalette: P.night, backPalette: P.white, type: "serif", qr: true },
+  { id: "card-berry-split", name: "Berry Split", family: "Soft & Pretty", note: "Blush block beside a berry type panel.", front: "split", back: "appointment", frontPalette: P.berry, backPalette: P.blush, type: "sans", qr: false },
+  { id: "card-noir-initial", name: "Noir Initial", family: "Editorial", note: "Black card, giant blush F, gallery feel.", front: "big-initial", back: "book-cta", frontPalette: P.ink, backPalette: P.ink, type: "serif", qr: true },
+  { id: "card-cream-corner", name: "Cream Corner", family: "Minimal", note: "Warm cream with a serif signature in the corner.", front: "corner", back: "centered", frontPalette: P.cream, backPalette: P.cream, type: "serif", qr: false },
+  { id: "card-hotpink-pill", name: "Hot Pink Pill", family: "Bold Flyer", note: "Loud pink with a black pill wordmark.", front: "pill", back: "contact-list", frontPalette: P.hotpink, backPalette: P.night, type: "sans", qr: true },
+  { id: "card-blush-arch", name: "Blush Arch", family: "Soft & Pretty", note: "Delicate arch, blush paper, services back.", front: "arch", back: "services", frontPalette: P.blush, backPalette: P.white, type: "serif", qr: false },
+  { id: "card-white-ticket", name: "Studio Ticket", family: "Minimal", note: "Clean white ticket with a berry stub.", front: "ticket", back: "columns", frontPalette: P.white, backPalette: P.blush, type: "serif", qr: true },
+  { id: "card-berry-centered", name: "Berry Classic", family: "Editorial", note: "Solid berry front, white centered contact back.", front: "center-script", back: "centered", frontPalette: P.berry, backPalette: P.white, type: "serif", qr: false },
 ];
 
 export type MiniLogoId = "none" | "sparkle" | "heart" | "bow" | "loc" | "f-ring" | "diamond" | "crown" | "beads";
@@ -116,6 +118,8 @@ export const MINI_LOGOS: { id: MiniLogoId; name: string }[] = [
 
 export interface CardShortlist {
   cards: string[];
+  pickedFront: string;
+  pickedBack: string;
   frontFavorites: string[];
   backFavorites: string[];
   linked: boolean;
@@ -126,6 +130,8 @@ export interface CardShortlist {
 export const SHORTLIST_STORAGE_KEY = "faith.launchDecisions.cardLogoShortlist.v1";
 export const EMPTY_SHORTLIST: CardShortlist = {
   cards: [],
+  pickedFront: "",
+  pickedBack: "",
   frontFavorites: [],
   backFavorites: [],
   linked: true,
@@ -142,17 +148,23 @@ export function parseShortlist(raw: string | null | undefined): CardShortlist {
   try {
     const v = JSON.parse(raw) as Partial<CardShortlist>;
     const cards = Array.isArray(v.cards) ? v.cards.filter((id): id is string => typeof id === "string" && CARD_IDS.has(id)) : [];
+    const uniqueCards = [...new Set(cards)];
+    const fallbackCard = uniqueCards[0] ?? "";
+    const pickedFront = typeof v.pickedFront === "string" && CARD_IDS.has(v.pickedFront) ? v.pickedFront : fallbackCard;
+    const pickedBack = typeof v.pickedBack === "string" && CARD_IDS.has(v.pickedBack) ? v.pickedBack : fallbackCard;
     const frontFavorites = Array.isArray(v.frontFavorites)
       ? v.frontFavorites.filter((id): id is string => typeof id === "string" && CARD_IDS.has(id))
-      : cards;
+      : uniqueCards;
     const backFavorites = Array.isArray(v.backFavorites)
       ? v.backFavorites.filter((id): id is string => typeof id === "string" && CARD_IDS.has(id))
-      : cards;
+      : uniqueCards;
     const linked = typeof v.linked === "boolean" ? v.linked : true;
     const qrOn = typeof v.qrOn === "boolean" ? v.qrOn : true;
     const logos = Array.isArray(v.logos) ? v.logos.filter((id): id is MiniLogoId => typeof id === "string" && LOGO_IDS.has(id)) : [];
     return {
-      cards: [...new Set(cards)],
+      cards: uniqueCards,
+      pickedFront,
+      pickedBack,
       frontFavorites: [...new Set(frontFavorites)],
       backFavorites: [...new Set(backFavorites)],
       linked,
@@ -162,6 +174,52 @@ export function parseShortlist(raw: string | null | undefined): CardShortlist {
   } catch {
     return EMPTY_SHORTLIST;
   }
+}
+
+export type CardFilterKey = "all" | "saved" | "qr" | "decided";
+
+export interface IndexedCardDesign {
+  d: CardDesign;
+  i: number;
+}
+
+export function filterCardsForSide(
+  designs: readonly CardDesign[],
+  filter: CardFilterKey,
+  opts: { favorites: readonly string[]; pickedId: string },
+): IndexedCardDesign[] {
+  return designs
+    .map((d, i) => ({ d, i }))
+    .filter(({ d }) => {
+      if (filter === "saved") return opts.favorites.includes(d.id);
+      if (filter === "qr") return d.qr;
+      if (filter === "decided") return Boolean(opts.pickedId) && opts.pickedId === d.id;
+      return true;
+    });
+}
+
+export interface CardFilterCounts {
+  all: number;
+  saved: number;
+  qr: number;
+  decided: number;
+}
+
+export function getCardFilterCounts(
+  designs: readonly CardDesign[],
+  opts: {
+    frontFavorites: readonly string[];
+    backFavorites: readonly string[];
+    pickedFront: string;
+    pickedBack: string;
+  },
+): CardFilterCounts {
+  return {
+    all: designs.length,
+    saved: opts.frontFavorites.length + opts.backFavorites.length,
+    qr: designs.filter((d) => d.qr).length,
+    decided: opts.pickedFront || opts.pickedBack ? 1 : 0,
+  };
 }
 
 export function toggleIn<T extends string>(list: readonly T[], id: T): T[] {

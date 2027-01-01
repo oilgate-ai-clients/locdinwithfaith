@@ -1,2 +1,33 @@
+# Supabase Edge Functions gateway configuration for Loc'd In with Faith.
+# Declares explicit verify_jwt settings for every function directory so deploys
+# do not depend on manual CLI flags.
+
+project_id = "locdinwithfaith"
+
+# Exchanges an external OG-ID access token before a studio Supabase session exists.
 [functions.ogid-admin-session]
 verify_jwt = false
+
+# Authenticates Stripe deliveries via Stripe-Signature HMAC-SHA256 on raw request body.
+[functions.stripe-checkout-webhook]
+verify_jwt = false
+
+# Authorizes callers via Supabase JWT (signed-in) or SHA-256 bookingAccessToken (guest) in code.
+[functions.create-booking-checkout]
+verify_jwt = false
+
+# Authorizes callers via Supabase JWT (signed-in/admin) or SHA-256 bookingAccessToken (guest) in code.
+[functions.create-booking-upload-url]
+verify_jwt = false
+
+# Authorizes callers via Supabase JWT (signed-in/admin) or SHA-256 bookingAccessToken (guest) in code.
+[functions.booking-payment-status]
+verify_jwt = false
+
+# Public booking_received requests use Turnstile + rate limit; all other types verify is_studio_admin() JWT in handler.
+[functions.send-booking-notification]
+verify_jwt = false
+
+# Retired admin endpoint returning HTTP 410 Gone; keep gateway JWT verification enabled.
+[functions.polish-client-message]
+verify_jwt = true

@@ -884,3 +884,43 @@ test("booking-payment-status enforces strict CORS and 6/6 security headers, and 
   expect(webhookRes.headers.get("Access-Control-Allow-Origin")).toBeNull();
   expectAllSecurityHeaders(webhookRes.headers);
 });
+
+test("booking-payment-status rejects non-object JSON bodies (null, array, primitives) with HTTP 400 and security/CORS headers", async () => {
+  const noopStatusClient: PaymentStatusAdminClient = {
+    auth: {
+      async getUser() {
+        return { data: { user: null }, error: { message: "Invalid JWT" } };
+      },
+    },
+    from() {
+      throw new Error("DB must not be queried for non-object JSON bodies");
+    },
+  };
+
+  const statusDeps = {
+    createClient: () => noopStatusClient,
+    getEnv: (k: string) =>
+      ({ SUPABASE_URL: "https://example.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "synthetic-key" })[k],
+  };
+
+  for (const rawBody of ["null", "[]", '"string"', "123", "true"]) {
+    const res = await handleBookingPaymentStatusRequest(
+      new Request("https://example.supabase.co/functions/v1/booking-payment-status", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://locdinwithfaith.com",
+        },
+        body: rawBody,
+      }),
+      statusDeps,
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Invalid JSON body" });
+    expect(res.headers.get("Access-Control-Allow-Origin")).toBe("https://locdinwithfaith.com");
+    expect(res.headers.get("Vary")).toBe("Origin");
+    for (const [name, expected] of Object.entries(SECURITY_HEADERS)) {
+      expect(res.headers.get(name)).toBe(expected);
+    }
+  }
+});

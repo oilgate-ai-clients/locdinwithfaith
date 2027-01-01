@@ -74,6 +74,7 @@ export function stripAuthCallbackParams(url: string): string {
   try {
     const parsed = new URL(url);
     let changed = false;
+    let nextHash: string | undefined;
 
     for (const key of Array.from(parsed.searchParams.keys())) {
       if (SENSITIVE_AUTH_PARAMS.has(key)) {
@@ -102,12 +103,17 @@ export function stripAuthCallbackParams(url: string): string {
             return !SENSITIVE_AUTH_PARAMS.has(key);
           })
           .join("&");
-        parsed.hash = kept ? `#${kept}` : "";
+        nextHash = kept ? `#${kept}` : "";
         changed = true;
       }
     }
 
-    return changed ? parsed.toString() : url;
+    if (!changed) return url;
+    const serialized = parsed.toString();
+    if (nextHash === undefined) return serialized;
+    const hashAt = serialized.indexOf("#");
+    const withoutHash = hashAt < 0 ? serialized : serialized.slice(0, hashAt);
+    return `${withoutHash}${nextHash}`;
   } catch {
     return url;
   }

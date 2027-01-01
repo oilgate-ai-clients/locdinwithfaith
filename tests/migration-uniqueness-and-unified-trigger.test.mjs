@@ -8,9 +8,11 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const MIGRATIONS_DIR = path.join(ROOT, 'supabase', 'migrations');
 const ROLLBACKS_DIR = path.join(ROOT, 'supabase', 'rollbacks');
 
-const UNIFIED_MIGRATION = '20261229190000_unify_validate_booking_schedule.sql';
-const UNIFIED_ROLLBACK = '20261229190001_undo_unify_validate_booking_schedule.sql';
+const UNIFIED_MIGRATION = '20261229190500_unify_validate_booking_schedule.sql';
+const UNIFIED_ROLLBACK = '20261229190501_undo_unify_validate_booking_schedule.sql';
 const PRIOR_SCHEDULE_MIGRATION = '20261229150000_fix_validate_booking_schedule.sql';
+const ADMIN_EXEMPTION_MIGRATION = '20261231190000_exempt_studio_admins_schedule_limits.sql';
+const ADMIN_EXEMPTION_ROLLBACK = '20261231190001_undo_exempt_studio_admins_schedule_limits.sql';
 
 function read(relPath) {
   return fs.readFileSync(path.join(ROOT, relPath), 'utf8');
@@ -92,12 +94,12 @@ test('all migration files in supabase/migrations/ and rollback files in supabase
     assert.ok(matchingRollback, `Expected matching 14-digit rollback for ${file}`);
   }
 
-  // Unified migration must be the newest migration in supabase/migrations/.
+  // Admin notice/window exemption migration must be the newest migration in supabase/migrations/.
   const latestFourteenDigit = fourteenDigitMigrations.at(-1);
   assert.equal(
     latestFourteenDigit,
-    UNIFIED_MIGRATION,
-    `Expected ${UNIFIED_MIGRATION} to be the latest migration (found ${latestFourteenDigit})`
+    ADMIN_EXEMPTION_MIGRATION,
+    `Expected ${ADMIN_EXEMPTION_MIGRATION} to be the latest migration (found ${latestFourteenDigit})`
   );
 });
 
@@ -165,6 +167,68 @@ test('matching undo rollback restores the exact prior validate_booking_schedule(
     rollbackSql.includes(exactPriorBlock),
     true,
     'Rollback must restore the exact prior validate_booking_schedule() definition and revoke statement'
+  );
+});
+
+test('latest validate_booking_schedule() migration exempts studio admins and service_role from notice/window checks while keeping all other guards', () => {
+  const sql = read(`supabase/migrations/${ADMIN_EXEMPTION_MIGRATION}`);
+
+  // 1. NULL appointment_time guard stays intact for non-admin pending_deposit inserts.
+  assert.match(sql, /if new\.appointment_time is null then/i);
+  assert.match(sql, /TG_OP\s*=\s*'INSERT'/i);
+  assert.match(sql, /new\.status\s*=\s*'pending_deposit'/i);
+  assert.match(sql, /raise exception 'Appointment time is required for booking requests\.';/);
+
+  // 2. Advisory lock, future-time check, Phoenix studio-hours check, 15-min alignment, and confirmed overlap remain active for all callers.
+  assert.match(sql, /perform pg_advisory_xact_lock\(731030\);/);
+  assert.match(sql, /if new\.appointment_time <= now\(\) then\s+raise exception 'Choose a future appointment time\.';/);
+  assert.match(sql, /local_start := new\.appointment_time at time zone 'America\/Phoenix';/);
+  assert.match(sql, /end_min > 1440/);
+  assert.match(sql, /extract\(minute from local_start\)::integer % 15 <> 0/);
+  const slotEndIdx = sql.indexOf('  end if;\n\n  if exists (');
+  assert.ok(slotEndIdx > 0, 'Expected confirmed-overlap check after closing `if slot_changed then`');
+  assert.match(sql, /This time is already confirmed\. Choose another slot\./);
+
+  // 3. Notice and window checks are gated behind non-admin and non-service_role.
+  const gatedNoticeWindowRe =
+    /if\s*\(TG_OP\s*=\s*'INSERT'\s+or\s+new\.appointment_time\s+is\s+distinct\s+from\s+old\.appointment_time\)\s+and\s+not\s+public\.is_studio_admin\(\)\s+and\s+coalesce\(auth\.role\(\),\s*''\)\s*<>\s*'service_role'\s+then/i;
+  assert.match(
+    sql,
+    gatedNoticeWindowRe,
+    'Notice and window validation block must be gated behind not public.is_studio_admin() and coalesce(auth.role(), \'\') <> \'service_role\''
+  );
+
+  // Notice/window refusal messages and settings precedence stay intact inside the gated block.
+  const appRulesIdx = sql.indexOf("key = 'app_booking_rules_json'");
+  const legacySettingsIdx = sql.indexOf("key = 'booking_settings_json'");
+  assert.ok(appRulesIdx > 0, 'Expected lookup of app_booking_rules_json');
+  assert.ok(legacySettingsIdx > appRulesIdx, 'Expected booking_settings_json fallback after app_booking_rules_json');
+  assert.match(sql, /Appointments require at least % % notice\./);
+  assert.match(sql, /Appointments can be booked up to % % ahead\./);
+
+  // 4. Function execution privileges stay revoked from public, anon, authenticated.
+  assert.match(
+    sql,
+    /revoke all on function public\.validate_booking_schedule\(\) from public,\s*anon,\s*authenticated;/i
+  );
+});
+
+test('matching undo rollback for admin notice/window exemption restores the exact prior validate_booking_schedule() definition from 20261229190500', () => {
+  const priorSql = read(`supabase/migrations/${UNIFIED_MIGRATION}`);
+  const rollbackSql = read(`supabase/rollbacks/${ADMIN_EXEMPTION_ROLLBACK}`);
+
+  const startMarker = 'create or replace function public.validate_booking_schedule()';
+  const endMarker = 'revoke all on function public.validate_booking_schedule() from public, anon, authenticated;';
+
+  const priorStart = priorSql.indexOf(startMarker);
+  const priorEnd = priorSql.indexOf(endMarker);
+  assert.ok(priorStart >= 0 && priorEnd > priorStart, 'Expected function definition in prior unified migration');
+
+  const exactPriorBlock = priorSql.slice(priorStart, priorEnd + endMarker.length).trim();
+  assert.equal(
+    rollbackSql.includes(exactPriorBlock),
+    true,
+    'Rollback must restore the exact prior validate_booking_schedule() definition and revoke statement from 20261229190500'
   );
 });
 

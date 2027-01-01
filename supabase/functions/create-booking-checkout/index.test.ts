@@ -9,6 +9,7 @@ import {
   redactLogText,
   summarizeErrorForLog,
 } from "../_shared/log-redact.ts";
+import { SECURITY_HEADERS } from "../_shared/security-headers.ts";
 
 // Cross-runtime test registration: uses built-in Deno.test under Deno, or Bun.jest under Bun.
 const registerTest: (name: string, fn: () => void | Promise<void>) => void = (() => {
@@ -226,4 +227,47 @@ registerTest("create-booking-checkout/index.ts routes all console.error calls th
     !source.includes('console.error("Stripe checkout exception:", err)'),
     "create-booking-checkout/index.ts must not log raw err object",
   );
+});
+
+async function loadCheckoutRequestHandler(): Promise<(req: Request) => Promise<Response>> {
+  const deno = (globalThis as { Deno?: unknown }).Deno;
+  if (!deno) {
+    const bunTest = await import("bun:test");
+    bunTest.mock.module("npm:@supabase/supabase-js@2.120.1", () => ({
+      createClient: () => {
+        throw new Error("Supabase client must not be constructed for non-object JSON bodies");
+      },
+    }));
+  }
+  const modUrl = new URL("./index.ts", import.meta.url);
+  modUrl.searchParams.set("t", `${Date.now()}-${Math.random()}`);
+  const mod = (await import(modUrl.href)) as {
+    handleCreateBookingCheckoutRequest: (req: Request) => Promise<Response>;
+  };
+  return mod.handleCreateBookingCheckoutRequest;
+}
+
+registerTest("create-booking-checkout rejects non-object JSON bodies (null, array, primitives) with HTTP 400 and security/CORS headers", async () => {
+  const handler = await loadCheckoutRequestHandler();
+
+  for (const rawBody of ["null", "[]", '"string"', "123", "true"]) {
+    const res = await handler(
+      new Request("https://example.supabase.co/functions/v1/create-booking-checkout", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://locdinwithfaith.com",
+        },
+        body: rawBody,
+      }),
+    );
+    assertEquals(res.status, 400, `Expected 400 for body ${rawBody}`);
+    const data = (await res.json()) as { error?: string };
+    assertEquals(data.error, "Invalid JSON body", `Expected Invalid JSON body for ${rawBody}`);
+    assertEquals(res.headers.get("Access-Control-Allow-Origin"), "https://locdinwithfaith.com");
+    assertEquals(res.headers.get("Vary"), "Origin");
+    for (const [name, expected] of Object.entries(SECURITY_HEADERS)) {
+      assertEquals(res.headers.get(name), expected, `Header ${name} mismatch for body ${rawBody}`);
+    }
+  }
 });

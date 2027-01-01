@@ -1,4 +1,4 @@
--- Rollback for 20261229190000_unify_validate_booking_schedule.sql
+-- Rollback for 20261229190500_unify_validate_booking_schedule.sql
 -- Restores the exact prior public.validate_booking_schedule() definition from
 -- supabase/migrations/20261229150000_fix_validate_booking_schedule.sql (L16-L121).
 -- Placed in supabase/rollbacks/ (NOT supabase/migrations/) so it is only run manually if needed.
