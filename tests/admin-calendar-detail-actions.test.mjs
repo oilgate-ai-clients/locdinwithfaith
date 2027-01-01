@@ -211,10 +211,13 @@ async function openPage(baseHttp, url) {
 }
 
 function extractFunctionSource(source, fnName) {
-  const marker = `async function ${fnName}(`;
-  const start = source.indexOf(marker);
-  assert.notEqual(start, -1, `Expected ${marker} to exist in assets/studio.js`);
-  const braceStart = source.indexOf('{', start);
+  const asyncMarker = `async function ${fnName}(`;
+  const syncMarker = `function ${fnName}(`;
+  let start = source.indexOf(asyncMarker);
+  if (start === -1) start = source.indexOf(syncMarker);
+  assert.notEqual(start, -1, `Expected ${asyncMarker} or ${syncMarker} to exist in assets/studio.js`);
+  const bodyOpen = source.indexOf(') {', start);
+  const braceStart = bodyOpen !== -1 ? bodyOpen + 2 : source.indexOf('{', start);
   let depth = 0;
   for (let i = braceStart; i < source.length; i++) {
     if (source[i] === '{') depth++;
@@ -401,6 +404,9 @@ test('admin calendar detail actions: proof click, missing handler, rejecting hai
 
 test('openDepositProof handles admin guard, missing path, inline data URLs, signed URLs, failures, and dialog reset', async () => {
   const studioSource = fs.readFileSync(path.join(ROOT, 'assets/studio.js'), 'utf8');
+  const buildFetchErrorBoxSrc = extractFunctionSource(studioSource, 'buildFetchErrorBox');
+  const clearFetchErrorSrc = extractFunctionSource(studioSource, 'clearFetchError');
+  const renderFetchErrorSrc = extractFunctionSource(studioSource, 'renderFetchError');
   const openHairSrc = extractFunctionSource(studioSource, 'openHairPhotos');
   const openProofSrc = extractFunctionSource(studioSource, 'openDepositProof');
 
@@ -433,6 +439,9 @@ test('openDepositProof handles admin guard, missing path, inline data URLs, sign
           },
         };
 
+        ${buildFetchErrorBoxSrc}
+        ${clearFetchErrorSrc}
+        ${renderFetchErrorSrc}
         ${openHairSrc}
         ${openProofSrc}
 

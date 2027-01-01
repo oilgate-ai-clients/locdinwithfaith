@@ -1,6 +1,6 @@
-import { Component, type ErrorInfo, type ReactNode, useEffect } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { type ErrorInfo, type ReactNode, useEffect } from "react";
 
+import { AppErrorBoundary } from "./error-boundary";
 import { EDITOR_ORIGINS, isEditorOrigin } from "./lovable-preview-editor-origin";
 import { LovablePreviewNotFoundReporter } from "./lovable-preview-not-found-reporter";
 import { isEmbeddedWeb } from "./lovable-preview-safe-area";
@@ -153,45 +153,18 @@ function installGlobalHandlers(): () => void {
   };
 }
 
-type BoundaryState = { failure: { message: string } | null };
-
 // In dev Expo wraps the app in a LogBox error boundary, and React never sends a
-// boundary-caught render error to window.onerror; this is the only place to see it.
-class PreviewErrorBoundary extends Component<{ children: ReactNode }, BoundaryState> {
-  state: BoundaryState = { failure: null };
-
-  static getDerivedStateFromError(error: unknown): BoundaryState {
-    return { failure: { message: describe(error).message.slice(0, 300) } };
+// boundary-caught render error to window.onerror; this forwards boundary errors.
+function reportBoundaryError(error: Error, info: ErrorInfo) {
+  const { message, stack } = describe(error);
+  const fullStack = info.componentStack ? `${stack ?? message}\n${info.componentStack}` : stack;
+  const filename = window.location.pathname;
+  const hook = editorReportHook();
+  if (hook) {
+    hook({ message, stack: fullStack, filename });
+    return;
   }
-
-  componentDidCatch(error: unknown, info: ErrorInfo) {
-    const { message, stack } = describe(error);
-    const fullStack = info.componentStack ? `${stack ?? message}\n${info.componentStack}` : stack;
-    const filename = window.location.pathname;
-    const hook = editorReportHook();
-    if (hook) {
-      hook({ message, stack: fullStack, filename });
-      return;
-    }
-    post("RUNTIME_ERROR", { message, stack: fullStack, filename, blankScreen: true });
-  }
-
-  render() {
-    if (!this.state.failure) return this.props.children;
-    return (
-      <View style={styles.container} accessibilityRole="alert">
-        <Text style={styles.title}>Something went wrong</Text>
-        <Text style={styles.detail}>{this.state.failure.message}</Text>
-        <Pressable
-          accessibilityRole="button"
-          style={styles.button}
-          onPress={() => this.setState({ failure: null })}
-        >
-          <Text style={styles.buttonText}>Try again</Text>
-        </Pressable>
-      </View>
-    );
-  }
+  post("RUNTIME_ERROR", { message, stack: fullStack, filename, blankScreen: true });
 }
 
 export function LovablePreviewErrorReporter({ children }: { children: ReactNode }) {
@@ -202,45 +175,9 @@ export function LovablePreviewErrorReporter({ children }: { children: ReactNode 
 
   if (!isEmbeddedWeb) return children;
   return (
-    <PreviewErrorBoundary>
+    <AppErrorBoundary onError={reportBoundaryError}>
       <LovablePreviewNotFoundReporter postToEditor={postToEditor} />
       {children}
-    </PreviewErrorBoundary>
+    </AppErrorBoundary>
   );
 }
-
-// Plain styles on purpose: this surface must render even when the app's
-// styling pipeline is part of what broke.
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 24,
-    backgroundColor: "#ffffff",
-  },
-  title: {
-    fontSize: 18,
-    fontWeight: "600",
-    color: "#111111",
-    marginBottom: 8,
-  },
-  detail: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: "#666666",
-    textAlign: "center",
-  },
-  button: {
-    marginTop: 16,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 6,
-    backgroundColor: "#111111",
-  },
-  buttonText: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#ffffff",
-  },
-});

@@ -146,6 +146,7 @@ export default function AccountScreen() {
   const [editingDetails, setEditingDetails] = useState(false);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
+  const [settingsProblem, setSettingsProblem] = useState<string | undefined>();
   const [invalidField, setInvalidField] = useState<"name" | "phone" | undefined>();
 
   // Prefill from profile AND fallback to most recent booking so clients aren't re-asked what's already on file.
@@ -199,7 +200,11 @@ export default function AccountScreen() {
     }
     setInvalidField(undefined);
     setSaving(true);
-    setProblem(undefined);
+    if (overrides) {
+      setSettingsProblem(undefined);
+    } else {
+      setProblem(undefined);
+    }
     const prevEmail = emailUpdates;
     const prevSms = smsUpdates;
     const nextEmail = overrides?.emailUpdates ?? emailUpdates;
@@ -215,12 +220,17 @@ export default function AccountScreen() {
         sms_updates_opt_in: nextSms,
         sms_consent_at: nextSms ? (smsJustTurnedOn ? new Date().toISOString() : (profile.data?.sms_consent_at ?? new Date().toISOString())) : null,
       });
+      setSettingsProblem(undefined);
       setEditingDetails(false);
       toast.show({ message: "Your settings are saved", symbol: "checkmark.circle" });
     } catch {
       setEmailUpdates(prevEmail);
       setSmsUpdates(prevSms);
-      setProblem("Your details could not be saved. Check your connection and try again.");
+      if (overrides) {
+        setSettingsProblem("Your notification settings could not be saved. Check your connection and try again.");
+      } else {
+        setProblem("Your details could not be saved. Check your connection and try again.");
+      }
     } finally {
       setSaving(false);
     }
@@ -279,6 +289,8 @@ export default function AccountScreen() {
           </Text>
           {myPhotos.loading ? (
             <Loading rows={1} />
+          ) : myPhotos.failed ? (
+            <LoadFailed what="Your photos" onRetry={myPhotos.reload} />
           ) : myPhotos.data?.length ? (
             <View className="flex-row flex-wrap gap-item">
               {myPhotos.data.map((p) => (
@@ -370,6 +382,7 @@ export default function AccountScreen() {
                 }}
               />
             </View>
+            <Problem>{settingsProblem}</Problem>
           </Panel>
         </Group>
 
@@ -378,7 +391,7 @@ export default function AccountScreen() {
           label="Sign Out"
           onPress={() => {
             auth.signOut().catch(() => undefined);
-            router.dismissTo("/");
+            router.replace("/sign-in");
           }}
         />
       </ScrollView>

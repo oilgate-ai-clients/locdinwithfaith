@@ -7,6 +7,7 @@ import { useLayoutEffect } from "react";
 import { Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
+import { AppErrorBoundary, ErrorBoundary } from "@/components/error-boundary";
 import { platformStackOptions } from "@/components/native/stackOptions";
 import { OSBridge } from "@/components/os/OSBridge";
 import { ExpandHost } from "@/components/ui/ExpandCard";
@@ -16,52 +17,62 @@ import { ReduceMotionSync, useEntranceReady } from "@/lib/motion";
 import { StudioProvider } from "@/lib/studio-context";
 import { navigationThemes, ThemePreferenceProvider, useAppColorScheme, useThemeColors } from "@/lib/theme";
 
-declare const document: {
-  documentElement: { classList: { toggle(token: string, force?: boolean): void } };
+export { ErrorBoundary };
+export const unstable_settings = {
+  screenErrorBoundary: ErrorBoundary,
 };
+
+declare const document:
+  | {
+      documentElement: { classList: { toggle(token: string, force?: boolean): void } };
+    }
+  | undefined;
 
 function RootShell() {
   const scheme = useAppColorScheme();
   const colors = useThemeColors();
 
   useLayoutEffect(() => {
-    if (Platform.OS !== "web") return;
-    document.documentElement.classList.toggle("dark", scheme === "dark");
+    if (Platform.OS === "web" && typeof document !== "undefined" && document) {
+      document.documentElement.classList.toggle("dark", scheme === "dark");
+    }
   }, [scheme]);
 
   return (
-    <ThemeProvider value={navigationThemes[scheme]}>
-      <ReduceMotionSync />
-      <OSBridge />
-      <StatusBar style={scheme === "dark" ? "light" : "dark"} />
-      <AuthProvider>
-        <StudioProvider>
-          <ExpandHost>
-            <Stack
-              screenOptions={{
-                headerShown: false,
-                headerShadowVisible: false,
-                headerTintColor: colors.primary,
-                headerTitleStyle: { color: colors.foreground, fontFamily: "DMSans-SemiBold" },
-                headerBackButtonDisplayMode: "minimal",
-                headerStyle: Platform.OS === "web" ? { backgroundColor: colors.background } : undefined,
-                contentStyle: { backgroundColor: colors.background },
-                ...platformStackOptions,
-              }}
-            >
-              <Stack.Screen name="(tabs)" />
-              <Stack.Screen name="about" />
-              <Stack.Screen name="policies" />
-              <Stack.Screen name="book" />
-              <Stack.Screen name="sign-in" />
-              <Stack.Screen name="account" />
-              <Stack.Screen name="admin" />
-            </Stack>
-          </ExpandHost>
-        </StudioProvider>
-      </AuthProvider>
-      <ToastHost />
-    </ThemeProvider>
+    <AppErrorBoundary>
+      <ThemeProvider value={navigationThemes[scheme]}>
+        <ReduceMotionSync />
+        <OSBridge />
+        <StatusBar style={scheme === "dark" ? "light" : "dark"} />
+        <AuthProvider>
+          <StudioProvider>
+            <ExpandHost>
+              <Stack
+                screenOptions={{
+                  headerShown: false,
+                  headerShadowVisible: false,
+                  headerTintColor: colors.primary,
+                  headerTitleStyle: { color: colors.foreground, fontFamily: "DMSans-SemiBold" },
+                  headerBackButtonDisplayMode: "minimal",
+                  headerStyle: Platform.OS === "web" ? { backgroundColor: colors.background } : undefined,
+                  contentStyle: { backgroundColor: colors.background },
+                  ...platformStackOptions,
+                }}
+              >
+                <Stack.Screen name="(tabs)" />
+                <Stack.Screen name="about" />
+                <Stack.Screen name="policies" />
+                <Stack.Screen name="book" />
+                <Stack.Screen name="sign-in" />
+                <Stack.Screen name="account" />
+                <Stack.Screen name="admin" />
+              </Stack>
+            </ExpandHost>
+          </StudioProvider>
+        </AuthProvider>
+        <ToastHost />
+      </ThemeProvider>
+    </AppErrorBoundary>
   );
 }
 
