@@ -176,6 +176,7 @@ test('account.tsx guards auth.loading, validates name and phone on contact save,
       'setInvalidField',
       'setSaving',
       'setProblem',
+      'setSettingsProblem',
       'saveMyProfile',
       'setEditingDetails',
       'toast',
@@ -198,6 +199,7 @@ test('account.tsx guards auth.loading, validates name and phone on contact save,
       (v) => {
         problemText = v;
       },
+      () => {},
       async (payload) => {
         savedPayload = payload;
       },
