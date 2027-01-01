@@ -109,7 +109,6 @@ describe("polish-message Cloudflare Pages Function CORS and security headers", (
       "expo/functions/api/polish-message.ts",
       "supabase/functions/create-booking-checkout/index.ts",
       "supabase/functions/create-booking-upload-url/index.ts",
-      "supabase/functions/create-booking-upload-url/handler.ts",
       "supabase/functions/booking-payment-status/handler.ts",
       "supabase/functions/stripe-checkout-webhook/handler.ts",
       "supabase/functions/ogid-admin-session/index.ts",
@@ -125,7 +124,6 @@ describe("polish-message Cloudflare Pages Function CORS and security headers", (
     const supabaseHandlers = [
       "supabase/functions/create-booking-checkout/index.ts",
       "supabase/functions/create-booking-upload-url/index.ts",
-      "supabase/functions/create-booking-upload-url/handler.ts",
       "supabase/functions/booking-payment-status/handler.ts",
       "supabase/functions/stripe-checkout-webhook/handler.ts",
       "supabase/functions/ogid-admin-session/index.ts",

@@ -20,8 +20,19 @@ const OGID_RATE_LIMIT_WINDOW_SECONDS = 15 * 60;
 const MAX_USER_LOOKUP_PAGES = 10;
 const USER_LOOKUP_PAGE_SIZE = 200;
 
+interface AdminUserLookupClient {
+  auth: {
+    admin: {
+      listUsers: (params: { page?: number; perPage?: number }) => Promise<{
+        data: { users: Array<{ id: string; email?: string | null; app_metadata?: Record<string, unknown> | null }> } | null;
+        error: { message?: string } | null;
+      }>;
+    };
+  };
+}
+
 async function findStudioUserByEmail(
-  adminClient: ReturnType<typeof createClient>,
+  adminClient: AdminUserLookupClient,
   email: string,
 ): Promise<{ id: string; app_metadata?: Record<string, unknown> | null } | null> {
   const target = normalizeEmail(email);

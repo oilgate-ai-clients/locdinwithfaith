@@ -83,10 +83,23 @@ async function signInWithGoogle(): Promise<boolean> {
   return finishLink(result.url);
 }
 
+const BASE64URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
 function bytesToBase64Url(bytes: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i];
+    const hasB1 = i + 1 < bytes.length;
+    const hasB2 = i + 2 < bytes.length;
+    const b1 = hasB1 ? bytes[i + 1] : 0;
+    const b2 = hasB2 ? bytes[i + 2] : 0;
+    const triplet = (b0 << 16) | (b1 << 8) | b2;
+    out += BASE64URL_ALPHABET[(triplet >> 18) & 0x3f];
+    out += BASE64URL_ALPHABET[(triplet >> 12) & 0x3f];
+    if (hasB1) out += BASE64URL_ALPHABET[(triplet >> 6) & 0x3f];
+    if (hasB2) out += BASE64URL_ALPHABET[triplet & 0x3f];
+  }
+  return out;
 }
 
 async function createPkcePair(): Promise<{ codeVerifier: string; codeChallenge: string }> {

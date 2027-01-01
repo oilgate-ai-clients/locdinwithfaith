@@ -82,12 +82,20 @@ export default function SignInScreen() {
     if (!url || finished.current === url) return;
     finished.current = url;
     const clearWebCallbackParams = () => {
-      if (Platform.OS !== "web" || typeof window === "undefined" || !window.history?.replaceState) return;
-      const current = window.location.href;
+      if (Platform.OS !== "web") return;
+      const webGlobal = globalThis as unknown as {
+        location?: { href?: string };
+        history?: {
+          state?: unknown;
+          replaceState?: (data: unknown, unused: string, url?: string | null) => void;
+        };
+      };
+      const current = webGlobal.location?.href;
+      if (!current || typeof webGlobal.history?.replaceState !== "function") return;
       const cleaned = stripAuthCallbackParams(current);
       if (cleaned !== current) {
         const next = new URL(cleaned);
-        window.history.replaceState(window.history.state, "", `${next.pathname}${next.search}${next.hash}`);
+        webGlobal.history.replaceState(webGlobal.history.state, "", `${next.pathname}${next.search}${next.hash}`);
       }
     };
     finishLink(url)

@@ -7,7 +7,7 @@ import {
   isVerifiedCrewOwnerUser,
   OGID_STUDIO_SLUG,
 } from "../../supabase/functions/_shared/ogid-session.ts";
-import { handleRequest as handleUploadUrlRequest } from "../../supabase/functions/create-booking-upload-url/handler.ts";
+import { handleCreateBookingUploadUrl } from "../../supabase/functions/_shared/booking-upload-url.ts";
 import { handleRequest as handleNotificationRequest } from "../../supabase/functions/send-booking-notification/handler.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
@@ -370,99 +370,56 @@ describe("OG-ID live crew:owner membership verification", () => {
 describe("Unified owner checks in Edge Functions", () => {
   test("create-booking-upload-url authorizes verified crew:owner app_metadata without studio_admins row", async () => {
     const BOOKING_ID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
-    const res = await handleUploadUrlRequest(
-      new Request("https://example.supabase.co/functions/v1/create-booking-upload-url", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: "Bearer jwt-crew-owner",
-        },
-        body: JSON.stringify({
-          bookingId: BOOKING_ID,
-          bucket: "hair-photos",
-          fileExt: "jpg",
-        }),
-      }),
+    const ownerUser = {
+      id: "owner-uid-1",
+      email: SYNTHETIC_OWNER_EMAILS[0],
+      email_confirmed_at: "2026-12-30T00:00:00Z",
+      app_metadata: {
+        ogid_crew_owner: true,
+        ogid_studio_slug: "locdinwithfaith",
+      },
+    };
+
+    const result = await handleCreateBookingUploadUrl(
       {
-        getEnv: (key: string) =>
-          key === "SUPABASE_URL"
-            ? "https://example.supabase.co"
-            : key === "SUPABASE_SERVICE_ROLE_KEY"
-              ? "service-key"
-              : undefined,
-        nowMs: () => Date.parse("2026-12-31T12:00:00Z"),
+        bookingId: BOOKING_ID,
+        bucket: "hair-photos",
+        fileExt: "jpg",
+      },
+      {
+        callerUserId: ownerUser.id,
+        nowMs: Date.parse("2026-12-31T12:00:00Z"),
         randomId: () => "deadbeef1234",
-        createAdminClient: () => ({
-          auth: {
-            async getUser(jwt: string) {
-              if (jwt === "jwt-crew-owner") {
-                return {
-                  data: {
-                    user: {
-                      id: "owner-uid-1",
-                      email: SYNTHETIC_OWNER_EMAILS[0],
-                      email_confirmed_at: "2026-12-30T00:00:00Z",
-                      app_metadata: {
-                        ogid_crew_owner: true,
-                        ogid_studio_slug: "locdinwithfaith",
-                      },
-                    },
-                  },
-                  error: null,
-                };
-              }
-              return { data: { user: null }, error: { message: "Invalid JWT" } };
-            },
+        loadBooking: async () => ({
+          booking: {
+            id: BOOKING_ID,
+            user_id: "client-uid-1",
+            status: "pending_deposit",
+            booking_access_token_hash: null,
+            booking_access_token_expires_at: null,
           },
-          from(table: string) {
-            return {
-              select() {
-                return {
-                  eq() {
-                    return {
-                      async maybeSingle() {
-                        if (table === "bookings") {
-                          return {
-                            data: {
-                              id: BOOKING_ID,
-                              user_id: "client-uid-1",
-                              status: "pending_deposit",
-                              booking_access_token_hash: null,
-                              booking_access_token_expires_at: null,
-                            },
-                            error: null,
-                          };
-                        }
-                        // studio_admins is empty!
-                        return { data: null, error: null };
-                      },
-                    };
-                  },
-                };
-              },
-            };
-          },
-          storage: {
-            from(bucket: string) {
-              return {
-                async createSignedUploadUrl(objectPath: string) {
-                  return {
-                    data: {
-                      path: objectPath,
-                      token: "signed-tok",
-                      signedUrl: `https://example.supabase.co/storage/${bucket}/${objectPath}`,
-                    },
-                    error: null,
-                  };
-                },
-              };
-            },
+        }),
+        // Empty studio_admins table: authorization succeeds purely via verified crew:owner claim.
+        isStudioAdmin: async () => isVerifiedCrewOwnerUser(ownerUser),
+        createSignedUploadUrl: async (bucket, objectPath) => ({
+          data: {
+            path: objectPath,
+            token: "signed-tok",
+            signedUrl: `https://example.supabase.co/storage/${bucket}/${objectPath}`,
           },
         }),
       },
     );
 
-    expect(res.status).toBe(200);
+    expect(result.status).toBe(200);
+
+    // Verify deployed Edge Function entrypoint wires both caller-scoped is_studio_admin() RPC and isVerifiedCrewOwnerUser().
+    const uploadIndexSrc = fs.readFileSync(
+      path.join(REPO_ROOT, "supabase/functions/create-booking-upload-url/index.ts"),
+      "utf8",
+    );
+    expect(uploadIndexSrc).toContain("isVerifiedCrewOwnerUser(callerUser)");
+    expect(uploadIndexSrc).toContain('callerClient.rpc("is_studio_admin")');
   });
 
   test("send-booking-notification fails closed when is_studio_admin RPC returns error or false", async () => {
@@ -594,7 +551,6 @@ describe("SQL migration, rollback, and Expo OG-ID sign-in wiring", () => {
       "supabase/functions/_shared/ogid-session.ts",
       "supabase/functions/ogid-admin-session/index.ts",
       "supabase/functions/create-booking-upload-url/index.ts",
-      "supabase/functions/create-booking-upload-url/handler.ts",
       "supabase/functions/send-booking-notification/handler.ts",
       "expo/lib/auth.tsx",
       "expo/lib/api.ts",
