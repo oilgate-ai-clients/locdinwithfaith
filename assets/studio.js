@@ -250,8 +250,12 @@ async function saveSettingsRows(rows) {
     return { ok: false, test: false, msg: 'Use your studio email and password to save changes.' };
   }
   if (!sb || !session || !isAdminVerified) return { ok: false, test: false, msg: 'Sign in as studio admin to save to the live site.' };
-  const { error } = await sb.from('site_settings').upsert(rows);
-  if (error) return { ok: false, test: false, msg: error.message };
+  try {
+    const res = await sb.from('site_settings').upsert(rows);
+    if (res?.error) return { ok: false, test: false, msg: 'Check your connection and try again.' };
+  } catch {
+    return { ok: false, test: false, msg: 'Check your connection and try again.' };
+  }
   rows.forEach(r => { settings[r.key] = r.value; });
   if (rows.some(r => r.key === 'services_json')) menuChannel?.postMessage('saved');
   return { ok: true, test: false };
@@ -3662,14 +3666,19 @@ async function saveDecisionRow(questionKey, payload, statusSelector) {
   if (!sb || !session || !isAdminVerified) return false;
   const version = decisionLoadVersion;
   if (st) st.textContent = 'Saving…';
-  const { error } = await sb.from('decision_answers').upsert({
-    question_key: questionKey,
-    answer: payload,
-    updated_by: session.user.email || 'admin',
-    updated_at: new Date().toISOString()
-  });
-  if (error) {
-    if (st) st.textContent = 'Not saved: ' + error.message;
+  try {
+    const res = await sb.from('decision_answers').upsert({
+      question_key: questionKey,
+      answer: payload,
+      updated_by: session.user.email || 'admin',
+      updated_at: new Date().toISOString()
+    });
+    if (res?.error) {
+      if (version === decisionLoadVersion && st) st.textContent = 'Not saved: check your connection and try again.';
+      return false;
+    }
+  } catch {
+    if (version === decisionLoadVersion && st) st.textContent = 'Not saved: check your connection and try again.';
     return false;
   }
   if (version !== decisionLoadVersion) return true;
