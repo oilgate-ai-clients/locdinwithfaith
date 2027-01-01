@@ -3,6 +3,7 @@ import { sha256Hex } from "../../supabase/functions/_shared/booking-auth";
 import {
   handleCreateBookingUploadUrl,
   isValidUploadFilename,
+  normalizeUploadFileExt,
   type BookingUploadBucket,
   type BookingUploadRecord,
 } from "../../supabase/functions/_shared/booking-upload-url";
@@ -24,11 +25,13 @@ function makeDeps(
     isStudioAdmin: () => Promise<boolean>;
     signError: string | null;
     onSign: (bucket: BookingUploadBucket, path: string) => void;
+    randomId: () => string;
   }> = {},
 ) {
   return {
     callerUserId: overrides.callerUserId ?? null,
     nowMs: NOW_MS,
+    randomId: overrides.randomId,
     loadBooking: async () => ({ booking }),
     isStudioAdmin: overrides.isStudioAdmin,
     createSignedUploadUrl: async (bucket: BookingUploadBucket, path: string) => {
@@ -100,6 +103,102 @@ describe("create-booking-upload-url handler", () => {
       expect(res.status).toBe(400);
     }
 
+    expect(signedCalled).toBe(false);
+  });
+
+  test("accepts normalized fileExt payloads and rejects missing or disallowed fileExt and invalid filename alongside fileExt", async () => {
+    const tokenHash = await sha256Hex(VALID_TOKEN);
+    const guestBooking: BookingUploadRecord = {
+      id: BOOKING_ID,
+      user_id: null,
+      status: "pending_deposit",
+      booking_access_token_hash: tokenHash,
+      booking_access_token_expires_at: FUTURE_EXPIRY,
+    };
+
+    // Valid extensions including uppercase, whitespace, and optional single leading dot
+    for (const [rawExt, expectedExt] of [
+      ["jpg", "jpg"],
+      ["JPEG", "jpeg"],
+      [" .png ", "png"],
+      [".WebP", "webp"],
+      ["gif", "gif"],
+      ["HEIC", "heic"],
+      [" .heif", "heif"],
+    ] as const) {
+      expect(normalizeUploadFileExt(rawExt)).toBe(expectedExt);
+      let signedPath: string | null = null;
+      const res = await handleCreateBookingUploadUrl(
+        {
+          bookingId: BOOKING_ID,
+          bucket: "hair-photos",
+          fileExt: rawExt,
+          bookingAccessToken: VALID_TOKEN,
+        },
+        makeDeps(guestBooking, {
+          randomId: () => "deadbeef1234",
+          onSign: (_bucket, path) => {
+            signedPath = path;
+          },
+        }),
+      );
+      expect(res.status).toBe(200);
+      expect(signedPath).toBe(`${BOOKING_ID}/${NOW_MS}-deadbeef1234.${expectedExt}`);
+      expect(res.body.path).toBe(`${BOOKING_ID}/${NOW_MS}-deadbeef1234.${expectedExt}`);
+    }
+
+    // Default crypto.getRandomValues hex randomId
+    const defaultRandRes = await handleCreateBookingUploadUrl(
+      {
+        bookingId: BOOKING_ID,
+        bucket: "deposit-proofs",
+        fileExt: "jpg",
+        bookingAccessToken: VALID_TOKEN,
+      },
+      makeDeps(guestBooking),
+    );
+    expect(defaultRandRes.status).toBe(200);
+    expect(String(defaultRandRes.body.path)).toMatch(new RegExp(`^${BOOKING_ID}/${NOW_MS}-[0-9a-f]{12}\\.jpg$`));
+
+    // Disallowed extensions, double leading dot, missing both fields, and invalid filename alongside valid fileExt
+    let signedCalled = false;
+    const rejectingDeps = makeDeps(guestBooking, {
+      onSign: () => {
+        signedCalled = true;
+      },
+    });
+
+    for (const badExt of ["", ".", "..jpg", "html", "svg", "zip", "pdf", "jpg/../../x", 123, null]) {
+      expect(normalizeUploadFileExt(badExt)).toBeNull();
+      const res = await handleCreateBookingUploadUrl(
+        {
+          bookingId: BOOKING_ID,
+          bucket: "hair-photos",
+          fileExt: badExt,
+          bookingAccessToken: VALID_TOKEN,
+        },
+        rejectingDeps,
+      );
+      expect(res.status).toBe(400);
+    }
+
+    const missingBoth = await handleCreateBookingUploadUrl(
+      { bookingId: BOOKING_ID, bucket: "hair-photos", bookingAccessToken: VALID_TOKEN },
+      rejectingDeps,
+    );
+    expect(missingBoth.status).toBe(400);
+
+    const badFilenameWithGoodExt = await handleCreateBookingUploadUrl(
+      {
+        bookingId: BOOKING_ID,
+        bucket: "hair-photos",
+        filename: "../escape.jpg",
+        fileExt: "jpg",
+        bookingAccessToken: VALID_TOKEN,
+      },
+      rejectingDeps,
+    );
+    expect(badFilenameWithGoodExt.status).toBe(400);
     expect(signedCalled).toBe(false);
   });
 

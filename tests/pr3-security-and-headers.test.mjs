@@ -117,10 +117,22 @@ const REQUIRED_SECURITY_HEADERS = [
   ['permissions', 'permissions-policy', 'camera=(), microphone=(), geolocation=()'],
 ];
 
-test('_headers and expo/public/_headers are byte-for-byte identical', () => {
+test('_headers and expo/public/_headers are byte-for-byte identical with pure-LF line endings', () => {
+  const rootBytes = fs.readFileSync(path.join(ROOT, '_headers'));
+  const expoBytes = fs.readFileSync(path.join(ROOT, 'expo/public/_headers'));
   assert.equal(
-    read('_headers'),
-    read('expo/public/_headers'),
+    rootBytes.includes(0x0d),
+    false,
+    '_headers must use pure-LF line endings (CR=0)'
+  );
+  assert.equal(
+    expoBytes.includes(0x0d),
+    false,
+    'expo/public/_headers must use pure-LF line endings (CR=0)'
+  );
+  assert.equal(
+    Buffer.compare(rootBytes, expoBytes),
+    0,
     '_headers and expo/public/_headers must remain byte-for-byte identical'
   );
 });
@@ -285,6 +297,44 @@ test('root _headers script-src SHA-256 hashes match all inline scripts in index.
     );
   }
   assert.ok(inlineCount >= 2, 'Expected at least 2 inline scripts in index.html');
+});
+
+test('_headers and expo/public/_headers script-src SHA-256 hashes match all inline scripts in admin/index.html', () => {
+  const staleHash = "'sha256-Seb2cq37/9Ob4ZYOCLmUB9RGSDLe66M9+QshUNDpMi0='";
+  const html = read('admin/index.html');
+  const re = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+
+  const tokens = [];
+  for (const m of html.matchAll(re)) {
+    const attrs = m[1];
+    const body = m[2];
+    if (/\bsrc=/i.test(attrs) || /\btype=["']application\/ld\+json["']/i.test(attrs)) continue;
+    const digest = crypto.createHash('sha256').update(body, 'utf8').digest('base64');
+    tokens.push(`'sha256-${digest}'`);
+  }
+
+  assert.ok(tokens.length >= 1, 'Expected at least 1 inline script in admin/index.html');
+
+  for (const headersPath of ['_headers', 'expo/public/_headers']) {
+    const routes = parseHeadersFile(headersPath);
+    for (const route of ['/*', '/admin/*']) {
+      const csp = routes
+        .get(route)
+        .find((h) => h.name.toLowerCase() === 'content-security-policy').value;
+      const scriptSrc = parseCspDirectives(csp).get('script-src');
+      assert.equal(
+        scriptSrc?.has(staleHash),
+        false,
+        `${headersPath} ${route} script-src must not contain stale hash ${staleHash}`
+      );
+      tokens.forEach((token, idx) => {
+        assert.ok(
+          scriptSrc?.has(token),
+          `${headersPath} ${route} script-src is missing hash ${token} for admin/index.html inline script #${idx + 1}`
+        );
+      });
+    }
+  }
 });
 
 test('sign-in link reading in index.html and assets/studio.js matches main behavior', () => {
