@@ -1,7 +1,8 @@
 -- Defensive SQL verification script for 20261227190500_harden_booking_ownership.sql,
 -- 20261229164500_enforce_fail_closed_guest_tokens.sql,
--- and 20261229170000_enforce_post_rollout_booking_guards.sql.
--- Run against a staging Supabase/PostgreSQL database after applying both migrations.
+-- 20261229170000_enforce_post_rollout_booking_guards.sql,
+-- and 20261229170500_restrict_guest_storage_uploads.sql.
+-- Run against a staging Supabase/PostgreSQL database after applying these migrations.
 -- Wrapped in BEGIN ... ROLLBACK so zero test data persists.
 
 begin;
@@ -288,8 +289,13 @@ begin
   perform set_config('request.jwt.claims', json_build_object('role', 'anon')::text, true);
 
   -- 5. Tokenized guest authorization test as anon.
-  if not public.can_upload_to_booking(v_booking_guest::text || '/hair-1.jpg', array['pending_deposit', 'confirmed']) then
-    raise exception 'FAIL: valid pending guest booking upload was rejected';
+  -- Direct anon uploads via public.can_upload_to_booking are rejected; guests upload via signed URLs.
+  if public.can_upload_to_booking(v_booking_guest::text || '/probe.png', array['pending_deposit']) then
+    raise exception 'FAIL: anon direct deposit-proof upload via can_upload_to_booking was allowed';
+  end if;
+
+  if public.can_upload_to_booking(v_booking_guest::text || '/hair-1.jpg', array['pending_deposit', 'confirmed']) then
+    raise exception 'FAIL: anon direct hair-photo upload via can_upload_to_booking was allowed';
   end if;
 
   if public.attach_hair_photo(v_booking_guest, v_booking_guest::text || '/hair-1.jpg', null) then

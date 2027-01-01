@@ -129,9 +129,13 @@
         verifiedCache = null;
         return { state: 'signed-out', profile: null };
       }
-      if (!res.ok) {
+      if (res.status === 403) {
         verifiedCache = null;
         return { state: 'denied', profile: null };
+      }
+      if (!res.ok) {
+        verifiedCache = null;
+        return { state: 'error', profile: null, reason: 'access_check_http_' + res.status };
       }
       const allowed = (await res.json()) === true;
       if (epoch !== authEpoch) {
@@ -151,7 +155,7 @@
         return { state: 'signed-out', profile: null };
       }
       verifiedCache = null;
-      return { state: 'denied', profile: null };
+      return { state: 'error', profile: null, reason: 'access_check_network_error' };
     }
   }
 
@@ -222,7 +226,13 @@
     api: async (path, opts) => {
       const access = await verifyStudioAdmin();
       if (access.state !== 'open') {
-        return jsonResp({ ok: false, allowed: false, error: 'access_denied' }, 403);
+        if (access.state === 'signed-out') {
+          return jsonResp({ ok: false, allowed: false, error: 'signed_out' }, 401);
+        }
+        if (access.state === 'denied') {
+          return jsonResp({ ok: false, allowed: false, error: 'access_denied' }, 403);
+        }
+        return jsonResp({ ok: false, allowed: false, error: access.reason || 'access_check_failed' }, 503);
       }
       const method = String(opts?.method || 'GET').toUpperCase();
       if (path === '/content/copy.json') return jsonResp(COPY);

@@ -1,9 +1,15 @@
-// Integration tests for create-booking-upload-url Edge Function.
-// Compatible with both `deno test` (via Deno.test) and `bun test`.
+// Integration tests for deployed create-booking-upload-url/index.ts Edge Function handler.
+// Run with `deno test --config=supabase/functions/deno.json supabase/functions/create-booking-upload-url/index.test.ts`.
 
 import { sha256Hex } from "../_shared/booking-auth.ts";
+import { SlidingWindowStore } from "../_shared/rate-limit.ts";
 import { SECURITY_HEADERS } from "../_shared/security-headers.ts";
-import { handleRequest, type UploadSupabaseClientLike } from "./handler.ts";
+import {
+  createBookingUploadUrlHandler,
+  handleRequest,
+  type CreateBookingUploadUrlHandlerDeps,
+  type UploadUrlAdminClient,
+} from "./index.ts";
 
 const registerTest: (name: string, fn: () => void | Promise<void>) => void = (() => {
   const deno = (globalThis as { Deno?: { test?: (name: string, fn: () => void | Promise<void>) => void } }).Deno;
@@ -28,6 +34,7 @@ const BOOKING_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const USER_A = "11111111-1111-4111-8111-111111111111";
 const USER_B = "22222222-2222-4222-8222-222222222222";
 const ADMIN_USER = "33333333-3333-4333-8333-333333333333";
+const UNCONFIRMED_ADMIN_USER = "44444444-4444-4444-8444-444444444444";
 const RAW_TOKEN = "a".repeat(64);
 const WRONG_TOKEN = "b".repeat(64);
 const NOW_MS = Date.parse("2026-12-29T12:00:00.000Z");
@@ -42,17 +49,27 @@ interface StubBooking {
   booking_access_token_expires_at: string | null;
 }
 
+interface StubUser {
+  id: string;
+  email?: string | null;
+  email_confirmed_at?: string | null;
+}
+
 function makeDeps(opts: {
   booking?: StubBooking | null;
-  usersByJwt?: Record<string, { id: string; email?: string }>;
+  usersByJwt?: Record<string, StubUser>;
   adminEmails?: string[];
   missingTokenColumns?: boolean;
+  rateLimitRpcResponse?: { data: unknown; error: unknown };
+  omitRpc?: boolean;
   extraEnv?: Record<string, string>;
+  randomId?: () => string;
 }) {
   const signedCalls: Array<{ bucket: string; path: string }> = [];
-  const adminEmails = new Set((opts.adminEmails ?? []).map((e) => e.toLowerCase()));
+  const adminRows = (opts.adminEmails ?? []).map((email) => ({ email }));
+  const fallbackStore = new SlidingWindowStore();
 
-  const client: UploadSupabaseClientLike = {
+  const client: UploadUrlAdminClient = {
     auth: {
       async getUser(jwt: string) {
         const user = opts.usersByJwt?.[jwt] ?? null;
@@ -62,11 +79,16 @@ function makeDeps(opts: {
     from(table: string) {
       return {
         select(columns: string) {
+          const tablePromise = Promise.resolve(
+            table === "studio_admins"
+              ? { data: adminRows, error: null }
+              : { data: null, error: null },
+          );
           return {
             eq(col: string, val: string) {
               return {
                 async maybeSingle() {
-                  if (table === "bookings") {
+                  if (table === "bookings" && col === "id") {
                     if (opts.missingTokenColumns && columns.includes("booking_access_token_hash")) {
                       return {
                         data: null,
@@ -88,15 +110,11 @@ function makeDeps(opts: {
                     }
                     return { data: { ...opts.booking }, error: null };
                   }
-                  if (table === "studio_admins" && col === "email") {
-                    return adminEmails.has(val.toLowerCase())
-                      ? { data: { email: val.toLowerCase() }, error: null }
-                      : { data: null, error: null };
-                  }
                   return { data: null, error: null };
                 },
               };
             },
+            then: tablePromise.then.bind(tablePromise),
           };
         },
       };
@@ -118,27 +136,43 @@ function makeDeps(opts: {
         };
       },
     },
+    ...(opts.omitRpc
+      ? {}
+      : {
+          async rpc(fn: string) {
+            if (fn === "consume_sliding_window_rate_limit") {
+              if (opts.rateLimitRpcResponse) {
+                return opts.rateLimitRpcResponse;
+              }
+              return {
+                data: { allowed: true, remaining: 19, retry_after_seconds: 0 },
+                error: null,
+              };
+            }
+            return { data: null, error: { code: "PGRST202", message: "Could not find the function" } };
+          },
+        }),
   };
 
-  return {
-    signedCalls,
-    deps: {
-      createAdminClient: () => client,
-      getEnv: (key: string) =>
-        opts.extraEnv?.[key] ??
-        (key === "SUPABASE_URL"
-          ? "https://example.supabase.co"
-          : key === "SUPABASE_SERVICE_ROLE_KEY"
-            ? "service-role-test-key"
-            : undefined),
-      nowMs: () => NOW_MS,
-      randomId: () => "abc123def456",
-    },
+  const deps: CreateBookingUploadUrlHandlerDeps = {
+    createAdminClient: () => client,
+    getEnv: (key: string) =>
+      opts.extraEnv?.[key] ??
+      (key === "SUPABASE_URL"
+        ? "https://example.supabase.co"
+        : key === "SUPABASE_SERVICE_ROLE_KEY"
+          ? "service-role-test-key"
+          : undefined),
+    nowMs: () => NOW_MS,
+    randomId: opts.randomId ?? (() => "abc123def456"),
+    rateLimitFallbackStore: fallbackStore,
   };
+
+  return { signedCalls, deps };
 }
 
-function postReq(body: unknown, authHeader?: string): Request {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
+function postReq(body: unknown, authHeader?: string, extraHeaders: Record<string, string> = {}): Request {
+  const headers: Record<string, string> = { "Content-Type": "application/json", ...extraHeaders };
   if (authHeader) headers.Authorization = authHeader;
   return new Request("https://example.supabase.co/functions/v1/create-booking-upload-url", {
     method: "POST",
@@ -146,6 +180,57 @@ function postReq(body: unknown, authHeader?: string): Request {
     body: JSON.stringify(body),
   });
 }
+
+registerTest("Expo fileExt and legacy web filename payloads both return HTTP 200 signed upload URLs", async () => {
+  const tokenHash = await sha256Hex(RAW_TOKEN);
+  const pendingGuest: StubBooking = {
+    id: BOOKING_ID,
+    user_id: null,
+    status: "pending_deposit",
+    booking_access_token_hash: tokenHash,
+    booking_access_token_expires_at: FUTURE_EXPIRY,
+  };
+
+  // Expo guest payload using fileExt (with default crypto.getRandomValues hex)
+  const expoDefault = makeDeps({ booking: pendingGuest, randomId: undefined });
+  const expoRes = await handleRequest(
+    postReq({ bookingId: BOOKING_ID, bucket: "hair-photos", fileExt: "jpg", bookingAccessToken: RAW_TOKEN }),
+    expoDefault.deps,
+  );
+  assertEquals(expoRes.status, 200);
+  const expoData = (await expoRes.json()) as { path: string; token: string; signedUrl: string };
+  assert(
+    new RegExp(`^${BOOKING_ID}/${NOW_MS}-[0-9a-f]{12}\\.jpg$`).test(expoData.path),
+    `expected generated hex path, got ${expoData.path}`,
+  );
+  assertEquals(expoData.token, "signed-tok");
+  assert(expoData.signedUrl.includes(expoData.path), "signedUrl should reference generated path");
+  assertEquals(expoDefault.signedCalls.length, 1);
+
+  // Expo guest payload with uppercase + leading dot + whitespace fileExt
+  const expoNorm = makeDeps({ booking: pendingGuest });
+  const normRes = await handleRequest(
+    postReq({ bookingId: BOOKING_ID, bucket: "hair-photos", fileExt: " .PNG ", bookingAccessToken: RAW_TOKEN.toUpperCase() }),
+    expoNorm.deps,
+  );
+  assertEquals(normRes.status, 200);
+  const normData = (await normRes.json()) as { path: string; token: string; signedUrl: string };
+  assertEquals(normData.path, `${BOOKING_ID}/${NOW_MS}-abc123def456.png`);
+
+  // Legacy web studio payload using filename
+  const webLegacy = makeDeps({ booking: pendingGuest });
+  const webRes = await handleRequest(
+    postReq({ bookingId: BOOKING_ID, bucket: "deposit-proofs", filename: "proof.png", bookingAccessToken: RAW_TOKEN }),
+    webLegacy.deps,
+  );
+  assertEquals(webRes.status, 200);
+  const webData = (await webRes.json()) as { path: string; token: string; signedUrl: string };
+  assertEquals(webData.path, `${BOOKING_ID}/proof.png`);
+  assertEquals(webData.token, "signed-tok");
+  assertEquals(webLegacy.signedCalls.length, 1);
+  assertEquals(webLegacy.signedCalls[0].bucket, "deposit-proofs");
+  assertEquals(webLegacy.signedCalls[0].path, `${BOOKING_ID}/proof.png`);
+});
 
 registerTest("tokenized guest upload is rejected when bookingAccessToken is missing, wrong, malformed, or expired", async () => {
   const tokenHash = await sha256Hex(RAW_TOKEN);
@@ -178,29 +263,26 @@ registerTest("tokenized guest upload is rejected when bookingAccessToken is miss
   assertEquals(expired.signedCalls.length, 0, "signed upload URL must not be created for expired token");
 });
 
-registerTest("tokenized guest upload succeeds with matching 64-hex token and enforces bucket status rules", async () => {
+registerTest("enforces bucket status rules after caller authorization", async () => {
   const tokenHash = await sha256Hex(RAW_TOKEN);
-  const pendingGuest: StubBooking = {
+  const confirmedGuest: StubBooking = {
     id: BOOKING_ID,
     user_id: null,
-    status: "pending_deposit",
+    status: "confirmed",
     booking_access_token_hash: tokenHash,
     booking_access_token_expires_at: FUTURE_EXPIRY,
   };
 
-  const { deps, signedCalls } = makeDeps({ booking: pendingGuest });
-  const res = await handleRequest(
-    postReq({ bookingId: BOOKING_ID, bucket: "hair-photos", fileExt: "PNG", bookingAccessToken: RAW_TOKEN.toUpperCase() }),
-    deps,
+  // Unauthorized caller on confirmed deposit-proofs gets 403 (auth checked before status 409).
+  const unauthConfirmed = makeDeps({ booking: confirmedGuest });
+  const unauthRes = await handleRequest(
+    postReq({ bookingId: BOOKING_ID, bucket: "deposit-proofs", fileExt: "png", bookingAccessToken: WRONG_TOKEN }),
+    unauthConfirmed.deps,
   );
-  assertEquals(res.status, 200);
-  const data = (await res.json()) as { path: string; token: string; signedUrl: string };
-  assertEquals(data.path, `${BOOKING_ID}/${NOW_MS}-abc123def456.png`);
-  assertEquals(data.token, "signed-tok");
-  assertEquals(signedCalls.length, 1);
+  assertEquals(unauthRes.status, 403);
+  assertEquals(unauthConfirmed.signedCalls.length, 0);
 
-  // Confirmed booking allows hair-photos, rejects deposit-proofs.
-  const confirmedGuest: StubBooking = { ...pendingGuest, status: "confirmed" };
+  // Confirmed booking allows hair-photos (200), rejects deposit-proofs (409).
   const confirmedHair = makeDeps({ booking: confirmedGuest });
   const hairRes = await handleRequest(
     postReq({ bookingId: BOOKING_ID, bucket: "hair-photos", fileExt: "jpg", bookingAccessToken: RAW_TOKEN }),
@@ -217,7 +299,7 @@ registerTest("tokenized guest upload succeeds with matching 64-hex token and enf
   assertEquals(confirmedProof.signedCalls.length, 0);
 });
 
-registerTest("signed-in booking allows owner and studio admin, rejects unauthenticated and other users", async () => {
+registerTest("signed-in booking allows owner and confirmed studio admin, rejects unauthenticated, other users, and unconfirmed admin", async () => {
   const userBooking: StubBooking = {
     id: BOOKING_ID,
     user_id: USER_A,
@@ -225,10 +307,11 @@ registerTest("signed-in booking allows owner and studio admin, rejects unauthent
     booking_access_token_hash: null,
     booking_access_token_expires_at: null,
   };
-  const usersByJwt = {
-    "jwt-a": { id: USER_A, email: "client-a@example.com" },
-    "jwt-b": { id: USER_B, email: "client-b@example.com" },
-    "jwt-admin": { id: ADMIN_USER, email: "admin@example.com" },
+  const usersByJwt: Record<string, StubUser> = {
+    "jwt-a": { id: USER_A, email: "client-a@example.com", email_confirmed_at: "2026-01-01T00:00:00Z" },
+    "jwt-b": { id: USER_B, email: "client-b@example.com", email_confirmed_at: "2026-01-01T00:00:00Z" },
+    "jwt-admin": { id: ADMIN_USER, email: "admin@example.com", email_confirmed_at: "2026-01-01T00:00:00Z" },
+    "jwt-unconfirmed-admin": { id: UNCONFIRMED_ADMIN_USER, email: "admin@example.com", email_confirmed_at: null },
   };
 
   const unauth = makeDeps({ booking: userBooking, usersByJwt, adminEmails: ["admin@example.com"] });
@@ -249,6 +332,18 @@ registerTest("signed-in booking allows owner and studio admin, rejects unauthent
     403,
   );
   assertEquals(wrongUser.signedCalls.length, 0);
+
+  const unconfirmedAdmin = makeDeps({ booking: userBooking, usersByJwt, adminEmails: ["admin@example.com"] });
+  assertEquals(
+    (
+      await handleRequest(
+        postReq({ bookingId: BOOKING_ID, bucket: "deposit-proofs", fileExt: "png" }, "Bearer jwt-unconfirmed-admin"),
+        unconfirmedAdmin.deps,
+      )
+    ).status,
+    403,
+  );
+  assertEquals(unconfirmedAdmin.signedCalls.length, 0);
 
   const owner = makeDeps({ booking: userBooking, usersByJwt, adminEmails: ["admin@example.com"] });
   assertEquals(
@@ -275,7 +370,7 @@ registerTest("signed-in booking allows owner and studio admin, rejects unauthent
   assertEquals(admin.signedCalls.length, 1);
 });
 
-registerTest("tokenless guest booking fails closed for anon while studio admin retains access", async () => {
+registerTest("tokenless guest booking fails closed for anon while confirmed studio admin retains access", async () => {
   const tokenlessBooking: StubBooking = {
     id: BOOKING_ID,
     user_id: null,
@@ -283,8 +378,8 @@ registerTest("tokenless guest booking fails closed for anon while studio admin r
     booking_access_token_hash: null,
     booking_access_token_expires_at: null,
   };
-  const usersByJwt = {
-    "jwt-admin": { id: ADMIN_USER, email: "admin@example.com" },
+  const usersByJwt: Record<string, StubUser> = {
+    "jwt-admin": { id: ADMIN_USER, email: "admin@example.com", email_confirmed_at: "2026-01-01T00:00:00Z" },
   };
 
   const anon = makeDeps({ booking: tokenlessBooking, usersByJwt, adminEmails: ["admin@example.com"] });
@@ -304,7 +399,7 @@ registerTest("tokenless guest booking fails closed for anon while studio admin r
   assertEquals(admin.signedCalls.length, 1);
 });
 
-registerTest("missing token columns fail closed with 500 and do not issue a signed upload URL", async () => {
+registerTest("missing token columns fail closed for guest callers (403) while signed-in owners still succeed", async () => {
   const guestBooking: StubBooking = {
     id: BOOKING_ID,
     user_id: null,
@@ -313,21 +408,48 @@ registerTest("missing token columns fail closed with 500 and do not issue a sign
     booking_access_token_expires_at: null,
   };
 
-  const { deps, signedCalls } = makeDeps({ booking: guestBooking, missingTokenColumns: true });
-  const res = await handleRequest(
-    postReq({ bookingId: BOOKING_ID, bucket: "hair-photos", fileExt: "webp" }),
-    deps,
+  const guestRun = makeDeps({ booking: guestBooking, missingTokenColumns: true });
+  const guestRes = await handleRequest(
+    postReq({ bookingId: BOOKING_ID, bucket: "hair-photos", fileExt: "webp", bookingAccessToken: RAW_TOKEN }),
+    guestRun.deps,
   );
-  assertEquals(res.status, 500);
-  assertEquals(signedCalls.length, 0);
+  assertEquals(guestRes.status, 403);
+  assertEquals(guestRun.signedCalls.length, 0);
+
+  const ownerBooking: StubBooking = { ...guestBooking, user_id: USER_A };
+  const ownerRun = makeDeps({
+    booking: ownerBooking,
+    missingTokenColumns: true,
+    usersByJwt: { "jwt-a": { id: USER_A, email: "client-a@example.com", email_confirmed_at: "2026-01-01T00:00:00Z" } },
+  });
+  const ownerRes = await handleRequest(
+    postReq({ bookingId: BOOKING_ID, bucket: "hair-photos", fileExt: "webp" }, "Bearer jwt-a"),
+    ownerRun.deps,
+  );
+  assertEquals(ownerRes.status, 200);
+  assertEquals(ownerRun.signedCalls.length, 1);
 });
 
-registerTest("rejects invalid bookingId, unsupported bucket, or disallowed file extension", async () => {
+registerTest("rejects invalid bookingId, unsupported bucket, missing filename/fileExt, path traversal, and disallowed extensions", async () => {
   const { deps, signedCalls } = makeDeps({ booking: null });
 
-  assertEquals((await handleRequest(postReq({ bookingId: "not-a-uuid", bucket: "hair-photos", fileExt: "jpg" }), deps)).status, 400);
-  assertEquals((await handleRequest(postReq({ bookingId: BOOKING_ID, bucket: "site-images", fileExt: "jpg" }), deps)).status, 400);
-  assertEquals((await handleRequest(postReq({ bookingId: BOOKING_ID, bucket: "hair-photos", fileExt: "html" }), deps)).status, 400);
+  const invalidPayloads: unknown[] = [
+    { bookingId: "not-a-uuid", bucket: "hair-photos", fileExt: "jpg" },
+    { bookingId: BOOKING_ID, bucket: "site-images", fileExt: "jpg" },
+    { bookingId: BOOKING_ID, bucket: "hair-photos" },
+    { bookingId: BOOKING_ID, bucket: "hair-photos", fileExt: "html" },
+    { bookingId: BOOKING_ID, bucket: "hair-photos", fileExt: "svg" },
+    { bookingId: BOOKING_ID, bucket: "hair-photos", fileExt: "zip" },
+    { bookingId: BOOKING_ID, bucket: "hair-photos", fileExt: "..jpg" },
+    { bookingId: BOOKING_ID, bucket: "hair-photos", filename: "../escape.jpg" },
+    { bookingId: BOOKING_ID, bucket: "hair-photos", filename: "../escape.jpg", fileExt: "jpg" },
+    { bookingId: BOOKING_ID, bucket: "hair-photos", filename: "", fileExt: "jpg" },
+  ];
+
+  for (const payload of invalidPayloads) {
+    const res = await handleRequest(postReq(payload), deps);
+    assertEquals(res.status, 400, `expected 400 for payload=${JSON.stringify(payload)}`);
+  }
   assert(signedCalls.length === 0, "no signed URL should be issued for invalid requests");
 });
 
@@ -337,6 +459,30 @@ function assertAllSecurityHeaders(headers: Headers, context: string): void {
   }
   assertEquals(headers.get("Vary"), "Origin", `${context}: header Vary`);
 }
+
+registerTest("enforces sliding-window rate limiting with HTTP 429, Retry-After, and security headers", async () => {
+  const { deps, signedCalls } = makeDeps({
+    booking: null,
+    rateLimitRpcResponse: {
+      data: { allowed: false, remaining: 0, retry_after_seconds: 90 },
+      error: null,
+    },
+  });
+
+  const handler = createBookingUploadUrlHandler(deps);
+  const res = await handler(
+    postReq(
+      { bookingId: BOOKING_ID, bucket: "hair-photos", fileExt: "jpg" },
+      undefined,
+      { Origin: "https://locdinwithfaith.com" },
+    ),
+  );
+  assertEquals(res.status, 429);
+  assertEquals(res.headers.get("Retry-After"), "90");
+  assertEquals(res.headers.get("Access-Control-Allow-Origin"), "https://locdinwithfaith.com");
+  assertAllSecurityHeaders(res.headers, "429 rate limited");
+  assertEquals(signedCalls.length, 0);
+});
 
 registerTest("enforces strict origin CORS and 6/6 security headers + Cache-Control: no-store on OPTIONS and POST", async () => {
   const { deps } = makeDeps({ booking: null });

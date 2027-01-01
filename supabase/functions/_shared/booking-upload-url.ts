@@ -14,6 +14,7 @@ export interface CreateSignedUploadUrlPayload {
   bookingId?: unknown;
   bucket?: unknown;
   filename?: unknown;
+  fileExt?: unknown;
   bookingAccessToken?: unknown;
 }
 
@@ -31,12 +32,22 @@ export interface CreateBookingUploadUrlDeps {
     path: string,
   ) => Promise<{ data: SignedUploadUrlResult | null; error?: string | null }>;
   callerUserId: string | null;
-  nowMs?: number;
+  nowMs?: number | (() => number);
+  randomId?: () => string;
 }
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const SAFE_FILENAME_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,119}$/;
 export const ALLOWED_IMAGE_EXT_RE = /\.(jpg|jpeg|png|webp|gif|heic|heif)$/i;
+export const ALLOWED_IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([
+  "jpg",
+  "jpeg",
+  "png",
+  "webp",
+  "gif",
+  "heic",
+  "heif",
+]);
 
 export const ALLOWED_STATUSES_BY_BUCKET: Record<BookingUploadBucket, readonly string[]> = {
   "deposit-proofs": ["pending_deposit"],
@@ -57,6 +68,19 @@ export function isValidUploadFilename(value: unknown): value is string {
   return true;
 }
 
+export function normalizeUploadFileExt(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().replace(/^\./, "").toLowerCase();
+  if (!ALLOWED_IMAGE_EXTENSIONS.has(normalized)) return null;
+  return normalized;
+}
+
+function defaultRandomId(): string {
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export async function handleCreateBookingUploadUrl(
   payload: CreateSignedUploadUrlPayload | null | undefined,
   deps: CreateBookingUploadUrlDeps,
@@ -71,10 +95,27 @@ export async function handleCreateBookingUploadUrl(
   }
   const bucket = payload.bucket;
 
-  if (!isValidUploadFilename(payload?.filename)) {
-    return { status: 400, body: { error: "Valid image filename is required" } };
+  const currentNowMs = typeof deps.nowMs === "function" ? deps.nowMs() : (deps.nowMs ?? Date.now());
+  let filename: string;
+  if (payload?.filename !== undefined) {
+    if (!isValidUploadFilename(payload.filename)) {
+      return { status: 400, body: { error: "Valid image filename is required" } };
+    }
+    filename = payload.filename;
+  } else if (payload?.fileExt !== undefined) {
+    const ext = normalizeUploadFileExt(payload.fileExt);
+    if (!ext) {
+      return { status: 400, body: { error: "Valid image fileExt is required" } };
+    }
+    const randomPart = (deps.randomId ?? defaultRandomId)();
+    const generated = `${currentNowMs}-${randomPart}.${ext}`;
+    if (!isValidUploadFilename(generated)) {
+      return { status: 400, body: { error: "Valid image filename is required" } };
+    }
+    filename = generated;
+  } else {
+    return { status: 400, body: { error: "Valid image filename or fileExt is required" } };
   }
-  const filename = payload.filename;
 
   const { booking, error: loadErr } = await deps.loadBooking(bookingId);
   if (loadErr || !booking) {
@@ -87,7 +128,7 @@ export async function handleCreateBookingUploadUrl(
     booking,
     callerUserId: deps.callerUserId,
     accessToken,
-    nowMs: deps.nowMs,
+    nowMs: currentNowMs,
   });
 
   if (authCheck.ok) {

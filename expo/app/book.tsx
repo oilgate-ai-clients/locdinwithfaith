@@ -26,7 +26,19 @@ import { Input } from "@/components/ui/Input";
 import { Text } from "@/components/ui/Text";
 import { checkBookingPaymentStatus, createBooking, generateBookingAccessToken, plainError, readBusy, readMyProfile, sendBookingNotification, startBookingCheckout } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { appointmentLabel, bookingDays, type Busy, dayParts, partOfDay, phoenixInstant, reconcileSlot, slotsForDay, timeLabel } from "@/lib/availability";
+import {
+  appointmentLabel,
+  type AvailabilityState,
+  type AvailabilityStatus,
+  availableSlotsForDay,
+  bookingDays,
+  type Busy,
+  dayParts,
+  partOfDay,
+  phoenixInstant,
+  resolveDayAvailability,
+  timeLabel,
+} from "@/lib/availability";
 import { bookingNote, serviceLine } from "@/lib/bookings";
 import { findService } from "@/lib/catalog";
 import {
@@ -221,6 +233,8 @@ export default function BookScreen() {
   const previewed = sent === "sent" || sent === "previewed";
   const [formHeight, setFormHeight] = useState(0);
   const [busy, setBusy] = useState<Busy[]>([]);
+  const [busyStatus, setBusyStatus] = useState<AvailabilityStatus>(() => (auth.available ? "loading" : "ready"));
+  const [busyRetry, setBusyRetry] = useState(0);
   const [checkoutReturnState, setCheckoutReturnState] = useState<CheckoutReturnState>(() =>
     params.checkout === "success" ? "checking" : "idle",
   );
@@ -265,15 +279,26 @@ export default function BookScreen() {
 
   // Confirmed time on Faith's calendar, so a taken start time is never offered.
   useEffect(() => {
-    if (!auth.available) return;
+    if (!auth.available) {
+      setBusyStatus("ready");
+      return;
+    }
     let live = true;
+    setBusyStatus("loading");
     readBusy(Date.now())
-      .then((b) => live && setBusy(b))
-      .catch(() => undefined);
+      .then((b) => {
+        if (!live) return;
+        setBusy(b);
+        setBusyStatus("ready");
+      })
+      .catch(() => {
+        if (!live) return;
+        setBusyStatus("error");
+      });
     return () => {
       live = false;
     };
-  }, [auth.available, now]);
+  }, [auth.available, now, busyRetry]);
 
   // A signed-in client starts from their own saved details.
   const userId = auth.session?.user.id;
@@ -374,16 +399,27 @@ export default function BookScreen() {
   const minutes = q && !q.needsChoice ? q.minutes : 0;
   const bundle = q ? bundleSuggestion(q.service, addOnKeys) : undefined;
 
+  const availabilityState = useMemo<AvailabilityState>(() => ({ status: busyStatus, busy }), [busyStatus, busy]);
   const days = useMemo(
-    () => bookingDays(now, rules.windowDays).map((key) => ({ key, ...dayParts(key), slots: slotsForDay(key, minutes, now, busy, rules, week) })),
-    [now, minutes, busy, rules, week],
+    () =>
+      bookingDays(now, rules.windowDays).map((key) => ({
+        key,
+        ...dayParts(key),
+        slots: availableSlotsForDay(availabilityState, key, minutes, now, rules, week),
+      })),
+    [availabilityState, now, minutes, rules, week],
   );
   const day = days.find((d) => d.key === dayKey);
-  const slotOpen = day && slot !== undefined && day.slots.includes(slot);
-  // A start time the current selection no longer allows (longer service, coarser cadence, newly busy) is cleared for
-  // good, so a later, shorter choice can never bring it back selected. A time that still fits is kept. While the length
-  // is unknown (a tier not picked yet) there is nothing to check against, so the time is left alone until it is known.
-  const slotInvalid = Boolean(day && slot !== undefined && reconcileSlot(slot, minutes, day.slots) === undefined);
+  const dayAvailability = useMemo(
+    () => resolveDayAvailability(availabilityState, day?.key, minutes, now, slot, rules, week),
+    [availabilityState, day?.key, minutes, now, slot, rules, week],
+  );
+  const slotOpen = dayAvailability.slotOpen;
+  // A start time the current selection no longer allows (longer service, coarser cadence, newly busy, or failed
+  // availability fetch) is cleared for good, so a later, shorter choice can never bring it back selected. A time that
+  // still fits is kept. While loading or while the length is unknown (a tier not picked yet), the selection is held
+  // until the refresh finishes.
+  const slotInvalid = dayAvailability.shouldClearSlot;
   useEffect(() => {
     if (!slotInvalid) return;
     setSlot(undefined);
@@ -392,6 +428,11 @@ export default function BookScreen() {
   const groups = (["Morning", "Afternoon", "Evening"] as const)
     .map((part) => ({ part, slots: day?.slots.filter((s) => partOfDay(s) === part) ?? [] }))
     .filter((g) => g.slots.length);
+
+  function retryBusy() {
+    tick();
+    setBusyRetry((count) => count + 1);
+  }
 
   // Paying in full is only offered for an exact, fixed price. Anything Faith still has to confirm is deposit-only.
   // Which payment routes the checkout server accepts for this exact selection (same rule as the server guard).
@@ -420,7 +461,13 @@ export default function BookScreen() {
     service: !q ? "Choose a service." : undefined,
     address: location === "mobile" && address.trim().length < 6 ? "Enter the street address Faith is coming to." : undefined,
     choice: q?.needsChoice ? "Pick one to see your price and times." : undefined,
-    time: !slotOpen ? "Pick a day and a start time." : undefined,
+    time: !slotOpen
+      ? busyStatus === "error"
+        ? "Could not load open times. Retry in step 3."
+        : busyStatus === "loading"
+          ? "Checking open times…"
+          : "Pick a day and a start time."
+      : undefined,
     name: name.trim().length < 2 ? "Enter your full name." : undefined,
     email: /^\S+@\S+\.\S+$/.test(email.trim()) ? undefined : "Enter an email Faith can reach you at.",
     phone: phone.replace(/\D/g, "").length >= 10 ? undefined : "Enter a 10-digit phone number.",
@@ -586,7 +633,7 @@ export default function BookScreen() {
   }
 
   const show = (problem: string | undefined) => (checked ? problem : undefined);
-  const when = day && slotOpen && slot !== undefined ? `${day.weekday}, ${day.month} ${day.day} at ${timeLabel(slot)}` : undefined;
+  const when = day && slot !== undefined && (slotOpen || busyStatus === "loading") ? `${day.weekday}, ${day.month} ${day.day} at ${timeLabel(slot)}` : undefined;
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
@@ -806,87 +853,108 @@ export default function BookScreen() {
             </Text>
           </View>
           {minutes ? (
-            <>
-              <View accessibilityRole="radiogroup" accessibilityLabel="Date">
-                <FlatList
-                  horizontal
-                  data={days}
-                  keyExtractor={(d) => d.key}
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}
-                  renderItem={({ item }) => {
-                    const selected = item.key === dayKey;
-                    const closed = !item.slots.length;
-                    return (
-                      <Pressable
-                        accessibilityRole="radio"
-                        aria-checked={selected}
-                        aria-disabled={closed}
-                        accessibilityLabel={`${item.weekday} ${item.month} ${item.day}, ${closed ? "no open times" : `${item.slots.length} open times`}`}
-                        disabled={closed}
-                        onPress={() => {
-                          tick();
-                          const prevOrigin = locationForDate(locationSchedule, dayKey);
-                          const nextOrigin = locationForDate(locationSchedule, item.key);
-                          setDayKey(item.key);
-                          setSlot(undefined);
-                          // Preserve travel fee estimate unless the scheduled studio origin actually changed for this date.
-                          // Any date change invalidates the drive estimate: it was computed for the old date's origin.
-                          if (item.key !== dayKey || prevOrigin !== nextOrigin) {
-                            estimateSeq.current += 1;
-                            setEstimate({ status: "idle" });
-                          }
-                        }}
-                        className={cn("min-h-[76px] w-[60px] items-center justify-center rounded-card border-hairline active:opacity-70", selected ? "border-primary bg-primary" : "border-foreground/15 bg-card", closed && "opacity-40")}
-                      >
-                        <Text className={cn("font-body-medium text-[12px]", selected ? "text-primary-foreground" : "text-muted-foreground")}>{item.weekday}</Text>
-                        <Text className={cn("font-display text-[26px] leading-[30px]", selected ? "text-primary-foreground" : "text-card-foreground")}>{item.day}</Text>
-                        <Text className={cn("font-body-medium text-[12px]", selected ? "text-primary-foreground" : "text-muted-foreground")}>{item.month}</Text>
-                      </Pressable>
-                    );
-                  }}
-                />
+            busyStatus === "loading" ? (
+              <View className="px-margin">
+                <View accessibilityLiveRegion="polite" className="min-h-[120px] flex-row items-center justify-center gap-stack rounded-card border-hairline border-foreground/15 bg-card p-inset">
+                  <ActivityIndicator color={colors.primary} />
+                  <Text className="font-body-medium text-[15px] text-foreground">Checking open times…</Text>
+                </View>
               </View>
-              <View className="gap-item px-margin">
-                {day ? (
-                  <Text nativeID="book-selected-date" accessibilityRole="header" accessibilityLiveRegion="polite" className="font-body-semibold text-[15px] text-foreground">
-                    Times for {day.weekday}, {day.month} {day.day}
-                  </Text>
-                ) : null}
-                {day ? (
-                  <View accessibilityRole="radiogroup" accessibilityLabel={`Times for ${day.weekday}, ${day.month} ${day.day}`} className="gap-item">
-                    {groups.map((g) => (
-                      <View key={g.part} className="gap-stack">
-                        <Text className="font-body-semibold text-[13px] text-muted-foreground">{g.part}</Text>
-                        <View className="flex-row flex-wrap gap-stack">
-                          {g.slots.map((s) => {
-                            const selected = s === slot;
-                            return (
-                              <Pressable
-                                key={s}
-                                accessibilityRole="radio"
-                                aria-checked={selected}
-                                onPress={() => {
-                                  tick();
-                                  setSlot(s);
-                                }}
-                                className={cn("min-h-[44px] min-w-[96px] items-center justify-center rounded-full border-hairline px-inset active:opacity-70", selected ? "border-primary bg-primary" : "border-foreground/20 bg-card")}
-                              >
-                                <Text className={cn("font-body-medium text-[15px]", selected ? "text-primary-foreground" : "text-card-foreground")}>{timeLabel(s)}</Text>
-                              </Pressable>
-                            );
-                          })}
-                        </View>
-                      </View>
-                    ))}
+            ) : busyStatus === "error" ? (
+              <View className="px-margin">
+                <View accessibilityRole="alert" accessibilityLiveRegion="assertive" className="gap-item rounded-card border-hairline border-primary/40 bg-card p-inset">
+                  <View className="flex-row items-start gap-stack">
+                    <SymbolView {...symbolProps("exclamationmark.triangle.fill")} size={16} tintColor={colors.primary} style={{ marginTop: 2 }} />
+                    <Text className="flex-1 font-body-medium text-[15px] leading-[21px] text-foreground">
+                      Couldn&apos;t load open times. Check your connection and try again.
+                    </Text>
                   </View>
-                ) : (
-                  <Text className="text-[15px] leading-[21px] text-foreground">Pick a day to see start times.</Text>
-                )}
-                <Problem>{show(problems.time)}</Problem>
-                <Text className="text-[13px] leading-[18px] text-muted-foreground">Faith confirms your exact time after reviewing your request.</Text>
+                  <PillButton label="Retry" onPress={retryBusy} />
+                </View>
               </View>
-            </>
+            ) : (
+              <>
+                <View accessibilityRole="radiogroup" accessibilityLabel="Date">
+                  <FlatList
+                    horizontal
+                    data={days}
+                    keyExtractor={(d) => d.key}
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}
+                    renderItem={({ item }) => {
+                      const selected = item.key === dayKey;
+                      const closed = !item.slots.length;
+                      return (
+                        <Pressable
+                          accessibilityRole="radio"
+                          aria-checked={selected}
+                          aria-disabled={closed}
+                          accessibilityLabel={`${item.weekday} ${item.month} ${item.day}, ${closed ? "no open times" : `${item.slots.length} open times`}`}
+                          disabled={closed}
+                          onPress={() => {
+                            tick();
+                            const prevOrigin = locationForDate(locationSchedule, dayKey);
+                            const nextOrigin = locationForDate(locationSchedule, item.key);
+                            setDayKey(item.key);
+                            setSlot(undefined);
+                            // Preserve travel fee estimate unless the scheduled studio origin actually changed for this date.
+                            // Any date change invalidates the drive estimate: it was computed for the old date's origin.
+                            if (item.key !== dayKey || prevOrigin !== nextOrigin) {
+                              estimateSeq.current += 1;
+                              setEstimate({ status: "idle" });
+                            }
+                          }}
+                          className={cn("min-h-[76px] w-[60px] items-center justify-center rounded-card border-hairline active:opacity-70", selected ? "border-primary bg-primary" : "border-foreground/15 bg-card", closed && "opacity-40")}
+                        >
+                          <Text className={cn("font-body-medium text-[12px]", selected ? "text-primary-foreground" : "text-muted-foreground")}>{item.weekday}</Text>
+                          <Text className={cn("font-display text-[26px] leading-[30px]", selected ? "text-primary-foreground" : "text-card-foreground")}>{item.day}</Text>
+                          <Text className={cn("font-body-medium text-[12px]", selected ? "text-primary-foreground" : "text-muted-foreground")}>{item.month}</Text>
+                        </Pressable>
+                      );
+                    }}
+                  />
+                </View>
+                <View className="gap-item px-margin">
+                  {day ? (
+                    <Text nativeID="book-selected-date" accessibilityRole="header" accessibilityLiveRegion="polite" className="font-body-semibold text-[15px] text-foreground">
+                      Times for {day.weekday}, {day.month} {day.day}
+                    </Text>
+                  ) : null}
+                  {day ? (
+                    <View accessibilityRole="radiogroup" accessibilityLabel={`Times for ${day.weekday}, ${day.month} ${day.day}`} className="gap-item">
+                      {groups.map((g) => (
+                        <View key={g.part} className="gap-stack">
+                          <Text className="font-body-semibold text-[13px] text-muted-foreground">{g.part}</Text>
+                          <View className="flex-row flex-wrap gap-stack">
+                            {g.slots.map((s) => {
+                              const selected = s === slot;
+                              return (
+                                <Pressable
+                                  key={s}
+                                  accessibilityRole="radio"
+                                  aria-checked={selected}
+                                  onPress={() => {
+                                    tick();
+                                    setSlot(s);
+                                  }}
+                                  className={cn("min-h-[44px] min-w-[96px] items-center justify-center rounded-full border-hairline px-inset active:opacity-70", selected ? "border-primary bg-primary" : "border-foreground/20 bg-card")}
+                                >
+                                  <Text className={cn("font-body-medium text-[15px]", selected ? "text-primary-foreground" : "text-card-foreground")}>{timeLabel(s)}</Text>
+                                </Pressable>
+                              );
+                            })}
+                          </View>
+                        </View>
+                      ))}
+                    </View>
+                  ) : (
+                    <Text className="text-[15px] leading-[21px] text-foreground">Pick a day to see start times.</Text>
+                  )}
+                  <Problem>{show(problems.time)}</Problem>
+                  <Text className="text-[13px] leading-[18px] text-muted-foreground">Faith confirms your exact time after reviewing your request.</Text>
+                </View>
+              </>
+            )
           ) : (
             <Text className="px-margin text-[15px] leading-[21px] text-foreground">Finish step 2 to see start times.</Text>
           )}
@@ -1004,7 +1072,7 @@ export default function BookScreen() {
                           ? `Continue & pay ${money(q.total)}`
                           : `Continue & pay ${money(q.deposit)} deposit`
                     }
-                    disabled={sent === "sending"}
+                    disabled={sent === "sending" || busyStatus !== "ready"}
                     onPress={submit}
                   />
                 </View>
