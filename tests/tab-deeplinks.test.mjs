@@ -191,20 +191,33 @@ test('legacy index.html route() preserves auth callback handling ahead of ?tab='
   assert.equal(tokenHash.activeScreen(), 'admin');
 });
 
-test('expo web tab resolver maps services, gallery, and home and ignores unknown values', async () => {
+test('expo web tab resolver maps all seven public screens and ignores admin and unknown values', async () => {
   const tabsMod = await import(new URL('../expo/lib/tabs.ts', import.meta.url));
   assert.equal(typeof tabsMod.resolveTabQueryRoute, 'function', 'expo/lib/tabs.ts must export resolveTabQueryRoute');
 
+  assert.equal(tabsMod.resolveTabQueryRoute('home'), '/');
   assert.equal(tabsMod.resolveTabQueryRoute('services'), '/services');
   assert.equal(tabsMod.resolveTabQueryRoute('gallery'), '/gallery');
-  assert.equal(tabsMod.resolveTabQueryRoute('home'), '/');
+  assert.equal(tabsMod.resolveTabQueryRoute('book'), '/book');
+  assert.equal(tabsMod.resolveTabQueryRoute('account'), '/account');
+  assert.equal(tabsMod.resolveTabQueryRoute('about'), '/about');
+  assert.equal(tabsMod.resolveTabQueryRoute('policies'), '/policies');
+
   assert.equal(tabsMod.resolveTabQueryRoute('SERVICES'), '/services');
   assert.equal(tabsMod.resolveTabQueryRoute('  Gallery  '), '/gallery');
+  assert.equal(tabsMod.resolveTabQueryRoute('  BOOK '), '/book');
+  assert.equal(tabsMod.resolveTabQueryRoute('Account'), '/account');
+  assert.equal(tabsMod.resolveTabQueryRoute('\tAbout\n'), '/about');
+  assert.equal(tabsMod.resolveTabQueryRoute('POLICIES'), '/policies');
   assert.equal(tabsMod.resolveTabQueryRoute(['services', 'gallery']), '/services');
+  assert.equal(tabsMod.resolveTabQueryRoute(['book', 'home']), '/book');
 
   assert.equal(tabsMod.resolveTabQueryRoute('invalid'), null);
   assert.equal(tabsMod.resolveTabQueryRoute('admin'), null);
+  assert.equal(tabsMod.resolveTabQueryRoute('  ADMIN  '), null);
+  assert.equal(tabsMod.resolveTabQueryRoute('sign-in'), null);
   assert.equal(tabsMod.resolveTabQueryRoute(''), null);
+  assert.equal(tabsMod.resolveTabQueryRoute('   '), null);
   assert.equal(tabsMod.resolveTabQueryRoute(undefined), null);
 });
 
