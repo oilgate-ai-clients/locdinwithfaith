@@ -393,15 +393,19 @@ $$;`;
 
 test("create-booking-upload-url Edge Function pins @supabase/supabase-js directly, verifies caller, and signs uploads", () => {
   const edgeFnPath = resolve(REPO_ROOT, "supabase/functions/create-booking-upload-url/index.ts");
+  const handlerPath = resolve(REPO_ROOT, "supabase/functions/create-booking-upload-url/handler.ts");
   expect(existsSync(edgeFnPath)).toBe(true);
-  const source = readFileSync(edgeFnPath, "utf8");
+  expect(existsSync(handlerPath)).toBe(true);
+  const entrySource = readFileSync(edgeFnPath, "utf8");
+  const handlerSource = readFileSync(handlerPath, "utf8");
 
-  expect(source).toContain('from "npm:@supabase/supabase-js@2.120.1"');
-  expect(source).not.toContain('from "@supabase/supabase-js"');
-  expect(source).not.toContain("esm.sh");
-  expect(source).toContain("isMissingTokenColumnError(loadErr)");
-  expect(source).toContain("handleCreateBookingUploadUrl(");
-  expect(source).toContain(".createSignedUploadUrl(path)");
+  expect(entrySource).toContain('from "npm:@supabase/supabase-js@2.120.1"');
+  expect(entrySource).not.toContain('from "@supabase/supabase-js"');
+  expect(entrySource).not.toContain("esm.sh");
+  expect(entrySource).toContain('from "./handler.ts"');
+  expect(handlerSource).toContain("isMissingTokenColumnError(loadErr)");
+  expect(handlerSource).toContain("handleCreateBookingUploadUrl(");
+  expect(handlerSource).toContain(".createSignedUploadUrl(path)");
 });
 
 test("assets/studio.js routes booking uploads through create-booking-upload-url and uploadToSignedUrl", () => {

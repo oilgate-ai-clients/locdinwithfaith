@@ -413,13 +413,13 @@ describe("Unified owner checks in Edge Functions", () => {
 
     expect(result.status).toBe(200);
 
-    // Verify deployed Edge Function entrypoint wires both caller-scoped is_studio_admin() RPC and isVerifiedCrewOwnerUser().
-    const uploadIndexSrc = fs.readFileSync(
-      path.join(REPO_ROOT, "supabase/functions/create-booking-upload-url/index.ts"),
+    // Verify deployed Edge Function handler wires both caller-scoped is_studio_admin() RPC and isVerifiedCrewOwnerUser().
+    const uploadHandlerSrc = fs.readFileSync(
+      path.join(REPO_ROOT, "supabase/functions/create-booking-upload-url/handler.ts"),
       "utf8",
     );
-    expect(uploadIndexSrc).toContain("isVerifiedCrewOwnerUser(callerUser)");
-    expect(uploadIndexSrc).toContain('callerClient.rpc("is_studio_admin")');
+    expect(uploadHandlerSrc).toContain("isVerifiedCrewOwnerUser(callerUser)");
+    expect(uploadHandlerSrc).toContain('callerClient.rpc("is_studio_admin")');
   });
 
   test("send-booking-notification fails closed when is_studio_admin RPC returns error or false", async () => {
@@ -551,6 +551,7 @@ describe("SQL migration, rollback, and Expo OG-ID sign-in wiring", () => {
       "supabase/functions/_shared/ogid-session.ts",
       "supabase/functions/ogid-admin-session/index.ts",
       "supabase/functions/create-booking-upload-url/index.ts",
+      "supabase/functions/create-booking-upload-url/handler.ts",
       "supabase/functions/send-booking-notification/handler.ts",
       "expo/lib/auth.tsx",
       "expo/lib/api.ts",

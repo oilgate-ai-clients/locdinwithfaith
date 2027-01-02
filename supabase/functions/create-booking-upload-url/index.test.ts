@@ -1,5 +1,6 @@
-// Integration tests for deployed create-booking-upload-url/index.ts Edge Function handler.
-// Run with `deno test --config=supabase/functions/deno.json supabase/functions/create-booking-upload-url/index.test.ts`.
+// Integration tests for create-booking-upload-url Edge Function handler.
+// Run with `bun test supabase/functions/create-booking-upload-url/index.test.ts` or
+// `deno test --config=supabase/functions/deno.json supabase/functions/create-booking-upload-url/index.test.ts`.
 
 import { sha256Hex } from "../_shared/booking-auth.ts";
 import { SlidingWindowStore } from "../_shared/rate-limit.ts";
@@ -9,7 +10,7 @@ import {
   handleRequest,
   type CreateBookingUploadUrlHandlerDeps,
   type UploadUrlAdminClient,
-} from "./index.ts";
+} from "./handler.ts";
 
 const registerTest: (name: string, fn: () => void | Promise<void>) => void = (() => {
   const deno = (globalThis as { Deno?: { test?: (name: string, fn: () => void | Promise<void>) => void } }).Deno;
@@ -643,4 +644,23 @@ registerTest("authorizes verified OG-ID crew:owner app_metadata and caller-scope
   );
   assertEquals(rpcRes.status, 200);
   assertEquals(rpcRun.signedCalls.length, 1);
+});
+
+registerTest("omitting createAdminClient returns HTTP 500 Server configuration incomplete without hitting Supabase", async () => {
+  const res = await handleRequest(
+    postReq({ bookingId: BOOKING_ID, bucket: "hair-photos", fileExt: "jpg" }),
+    {
+      getEnv: (key: string) =>
+        key === "SUPABASE_URL"
+          ? "https://example.supabase.co"
+          : key === "SUPABASE_SERVICE_ROLE_KEY"
+            ? "service-role-test-key"
+            : undefined,
+      rateLimitFallbackStore: new SlidingWindowStore(),
+      nowMs: () => NOW_MS,
+    },
+  );
+  assertEquals(res.status, 500);
+  const body = (await res.json()) as { error?: string };
+  assertEquals(body.error, "Server configuration incomplete");
 });
