@@ -545,7 +545,8 @@ describe("endpoint HTTP 429 enforcement before upstream calls", () => {
         upstreamNeedle: "https://api.stripe.com/v1/checkout/sessions",
       },
       {
-        path: "supabase/functions/create-booking-upload-url/index.ts",
+        path: "supabase/functions/create-booking-upload-url/handler.ts",
+        entryPath: "supabase/functions/create-booking-upload-url/index.ts",
         upstreamNeedle: "handleCreateBookingUploadUrl(",
       },
       {
