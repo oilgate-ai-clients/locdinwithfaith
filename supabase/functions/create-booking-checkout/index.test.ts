@@ -2,6 +2,7 @@
 // Compatible with both `deno test` (via Deno.test) and `bun test`.
 // Uses synthetic fixtures only — no real PII, no network, no Stripe calls.
 
+import { evaluateCheckout } from "../_shared/checkout-guard.ts";
 import {
   buildStripeExceptionLog,
   buildStripeFailureLog,
@@ -10,6 +11,7 @@ import {
   summarizeErrorForLog,
 } from "../_shared/log-redact.ts";
 import { SECURITY_HEADERS } from "../_shared/security-headers.ts";
+import { SERVER_MENU } from "../_shared/server-menu.ts";
 
 // Cross-runtime test registration: uses built-in Deno.test under Deno, or Bun.jest under Bun.
 const registerTest: (name: string, fn: () => void | Promise<void>) => void = (() => {
@@ -270,4 +272,64 @@ registerTest("create-booking-checkout rejects non-object JSON bodies (null, arra
       assertEquals(res.headers.get(name), expected, `Header ${name} mismatch for body ${rawBody}`);
     }
   }
+});
+
+registerTest("evaluateCheckout rejects pending_deposit booking with positive amount_paid as already_paid", () => {
+  const gate = { approvePricing: true, connectStripe: true };
+  for (const amountPaid of [20, 70, "20.00", "70"]) {
+    const verdict = evaluateCheckout({
+      booking: {
+        id: SYNTHETIC_UUID,
+        service_name: "Retwist + Style",
+        deposit_amount: 20,
+        estimated_total: 70,
+        status: "pending_deposit",
+        notes: "",
+        paid_at: null,
+        amount_paid: amountPaid,
+      },
+      paymentChoice: "deposit",
+      gate,
+      menu: SERVER_MENU,
+    });
+    assertEquals(verdict.ok, false, `Expected refusal for amount_paid=${JSON.stringify(amountPaid)}`);
+    if (!verdict.ok) {
+      assertEquals(verdict.reason, "already_paid");
+    }
+  }
+
+  for (const unpaid of [0, "0", "0.00", null, undefined]) {
+    const verdict = evaluateCheckout({
+      booking: {
+        id: SYNTHETIC_UUID,
+        service_name: "Retwist + Style",
+        deposit_amount: 20,
+        estimated_total: 70,
+        status: "pending_deposit",
+        notes: "",
+        paid_at: null,
+        amount_paid: unpaid,
+      },
+      paymentChoice: "deposit",
+      gate,
+      menu: SERVER_MENU,
+    });
+    assertEquals(verdict.ok, true, `Expected checkout allowed for amount_paid=${JSON.stringify(unpaid)}`);
+  }
+});
+
+registerTest("create-booking-checkout/index.ts selects amount_paid, matches it in PAYMENT_COLUMN_RE, and defaults it in legacy fallback", async () => {
+  const source = await readTextFile(new URL("./index.ts", import.meta.url));
+  assert(
+    /PAYMENT_COLUMN_RE\s*=\s*\/[^/]*\bamount_paid\b[^/]*\/i/.test(source),
+    "PAYMENT_COLUMN_RE must match amount_paid",
+  );
+  assert(
+    /fullColumns\s*=\s*`\$\{tokenColumns\},\s*paid_at,\s*stripe_checkout_session_id,\s*amount_paid`/.test(source),
+    "fullColumns must select amount_paid",
+  );
+  assert(
+    source.includes("paid_at: null, stripe_checkout_session_id: null, amount_paid: null"),
+    "Legacy missing-column fallback must default amount_paid: null",
+  );
 });

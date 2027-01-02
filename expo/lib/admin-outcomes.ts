@@ -1,15 +1,39 @@
-import type { Outcome, Outcomes } from "./bookings";
+import { type Booking, type Outcome, type Outcomes, paymentChoiceOf } from "./bookings";
 
 export interface BookingOutcomeFields {
   status: string;
   confirmed_by: string | null;
   confirmed_at: string | null;
+  amount_paid?: number | null;
 }
 
 export interface BookingOutcomePatch {
   status: string;
   confirmed_by?: string | null;
   confirmed_at?: string | null;
+  amount_paid?: number | null;
+}
+
+/**
+ * Builds the authoritative `public.bookings` patch for confirming a booking from any Admin screen,
+ * keeping `status`, `confirmed_by`, `confirmed_at`, and `amount_paid` aligned.
+ */
+export function buildConfirmPatch(
+  booking: Pick<Booking, "payment_choice" | "notes" | "estimated_total" | "deposit_amount">,
+  confirmedBy: string | null | undefined,
+  nowIso: string = new Date().toISOString(),
+): BookingOutcomePatch & { amount_paid: number } {
+  const rawPaid =
+    paymentChoiceOf(booking) === "full"
+      ? Number(booking.estimated_total ?? 0)
+      : Number(booking.deposit_amount);
+  const paidAmount = Number.isFinite(rawPaid) && rawPaid > 0 ? rawPaid : 0;
+  return {
+    status: "confirmed",
+    confirmed_by: confirmedBy ?? null,
+    confirmed_at: nowIso,
+    amount_paid: paidAmount,
+  };
 }
 
 export interface AdminOutcomeState<TBooking extends { id: string } & BookingOutcomeFields> {
@@ -19,12 +43,12 @@ export interface AdminOutcomeState<TBooking extends { id: string } & BookingOutc
 
 /**
  * Computes the authoritative `public.bookings` patch for an admin outcome change.
- * - Cancelling or declining sets `status = 'cancelled'` and clears `confirmed_by`/`confirmed_at`
- *   so `booking_busy_intervals` frees the slot, Stripe checkout refuses payment, and `depositPaid`
- *   and client views stay accurate.
- * - Completing or marking no-show preserves `confirmed_by`/`confirmed_at` (deposit record).
+ * - Cancelling or declining sets `status = 'cancelled'`, clears `confirmed_by`/`confirmed_at`,
+ *   and resets `amount_paid` to `0` so `booking_busy_intervals` frees the slot, Stripe checkout
+ *   refuses payment, and `depositPaid` and client views stay accurate.
+ * - Completing or marking no-show preserves `confirmed_by`/`confirmed_at`/`amount_paid`.
  * - Undoing/reopening restores the explicit prior snapshot when given, or falls back to
- *   `confirmed` / `pending_deposit` based on `confirmed_at`.
+ *   `confirmed` / `pending_deposit` based on `confirmed_at` or positive `amount_paid`.
  */
 export function buildOutcomePatch(
   outcome: Outcome | undefined,
@@ -36,6 +60,7 @@ export function buildOutcomePatch(
       status: restore.status,
       confirmed_by: restore.confirmed_by,
       confirmed_at: restore.confirmed_at,
+      ...(restore.amount_paid !== undefined ? { amount_paid: restore.amount_paid } : {}),
     };
   }
   if (outcome === "cancelled") {
@@ -43,13 +68,18 @@ export function buildOutcomePatch(
       status: "cancelled",
       confirmed_by: null,
       confirmed_at: null,
+      amount_paid: 0,
     };
   }
   if (outcome) {
     return { status: outcome };
   }
+  const previousPaid = Number(previousBooking?.amount_paid ?? 0);
   return {
-    status: previousBooking?.confirmed_at ? "confirmed" : "pending_deposit",
+    status:
+      previousBooking?.confirmed_at || (Number.isFinite(previousPaid) && previousPaid > 0)
+        ? "confirmed"
+        : "pending_deposit",
   };
 }
 
@@ -119,6 +149,7 @@ export async function applyOutcomeChange<TBooking extends { id: string } & Booki
         status: previousBooking.status,
         confirmed_by: previousBooking.confirmed_by,
         confirmed_at: previousBooking.confirmed_at,
+        ...(previousBooking.amount_paid !== undefined ? { amount_paid: previousBooking.amount_paid } : {}),
       }).catch(() => undefined);
     }
     setState((prev) => {

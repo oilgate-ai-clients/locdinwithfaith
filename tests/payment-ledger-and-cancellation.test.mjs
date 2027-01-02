@@ -49,13 +49,14 @@ test('admin cancellation sets status to cancelled without resetting to pending_d
   assert.match(adminBooking, /await admin\.setOutcome\(booking\.id,\s*outcome\)/);
   assert.match(
     adminOutcomes,
-    /if \(outcome === "cancelled"\)\s*\{\s*return\s*\{\s*status:\s*"cancelled",\s*confirmed_by:\s*null,\s*confirmed_at:\s*null,?\s*\};/
+    /if \(outcome === "cancelled"\)\s*\{\s*return\s*\{\s*status:\s*"cancelled",\s*confirmed_by:\s*null,\s*confirmed_at:\s*null,\s*amount_paid:\s*0,?\s*\};/
   );
   assert.doesNotMatch(
     adminBooking,
     /patchBooking\(booking\.id,\s*\{\s*status:\s*"pending_deposit"/
   );
-  assert.match(adminBooking, /amount_paid:\s*paidAmount/);
+  assert.match(adminBooking, /buildConfirmPatch\(booking,\s*auth\.email\)/);
+  assert.match(adminOutcomes, /amount_paid:\s*paidAmount/);
   assert.match(adminBooking, /Payment mode/);
 });
 

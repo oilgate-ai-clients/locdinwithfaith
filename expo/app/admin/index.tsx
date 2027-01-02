@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { Text } from "@/components/ui/Text";
 import { useToast } from "@/components/ui/Toast";
 import { useAdmin } from "@/lib/admin-context";
+import { buildConfirmPatch } from "@/lib/admin-outcomes";
 import { dialNumber, plainError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { type Booking, isBlock, type Outcome, overview, stateLabel, stateOf } from "@/lib/bookings";
@@ -32,7 +33,7 @@ export default function OverviewScreen() {
 
   async function approve(b: Booking) {
     try {
-      await admin.patchBooking(b.id, { status: "confirmed", confirmed_by: auth.email, confirmed_at: new Date().toISOString() });
+      await admin.patchBooking(b.id, buildConfirmPatch(b, auth.email));
       toast.show({ message: `${b.client_name || "Booking"} confirmed`, symbol: "checkmark.circle" });
     } catch (error) {
       toast.show({ message: plainError(error, "The booking could not be confirmed. Try again."), symbol: "exclamationmark.triangle" });
@@ -45,6 +46,7 @@ export default function OverviewScreen() {
       status: b.status,
       confirmed_by: b.confirmed_by ?? null,
       confirmed_at: b.confirmed_at ?? null,
+      amount_paid: b.amount_paid ?? 0,
     };
     try {
       await admin.setOutcome(b.id, outcome);

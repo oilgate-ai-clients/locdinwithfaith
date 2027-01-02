@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { evaluateCheckout } from "../../supabase/functions/_shared/checkout-guard";
-import { applyOutcomeChange, type AdminOutcomeState, type BookingOutcomePatch, buildOutcomePatch } from "./admin-outcomes";
-import { type Booking, depositPaid, type Outcomes, stateOf } from "./bookings";
+import { applyOutcomeChange, type AdminOutcomeState, type BookingOutcomePatch, buildConfirmPatch, buildOutcomePatch } from "./admin-outcomes";
+import { balanceOf, type Booking, depositPaid, moneyOf, type Outcomes, stateOf } from "./bookings";
 
 interface TestBooking extends Booking {
   confirmed_by: string | null;
@@ -76,7 +76,7 @@ describe("admin outcome sync (Cancel, Decline, Undo, and rollback)", () => {
     expect(bookingPatches).toEqual([
       {
         id: confirmed.id,
-        patch: { status: "cancelled", confirmed_by: null, confirmed_at: null },
+        patch: { status: "cancelled", confirmed_by: null, confirmed_at: null, amount_paid: 0 },
       },
     ]);
     expect(settingsSaves).toEqual([
@@ -264,7 +264,7 @@ describe("admin outcome sync (Cancel, Decline, Undo, and rollback)", () => {
     ).rejects.toThrow("site_settings write failed");
 
     expect(patches).toEqual([
-      { status: "cancelled", confirmed_by: null, confirmed_at: null },
+      { status: "cancelled", confirmed_by: null, confirmed_at: null, amount_paid: 0 },
       {
         status: "confirmed",
         confirmed_by: "faith@example.com",
@@ -281,13 +281,255 @@ describe("admin outcome sync (Cancel, Decline, Undo, and rollback)", () => {
     expect(buildOutcomePatch("no_show", confirmed)).toEqual({ status: "no_show" });
   });
 
-  test("admin-context.tsx and admin/index.tsx do not swallow updateBooking or Undo errors", () => {
+  test("admin-context.tsx, admin/index.tsx, and admin/booking.tsx keep confirm/cancel/undo payment state aligned", () => {
     const contextSrc = readFileSync(resolve(import.meta.dir, "admin-context.tsx"), "utf8");
     const overviewSrc = readFileSync(resolve(import.meta.dir, "../app/admin/index.tsx"), "utf8");
+    const bookingSrc = readFileSync(resolve(import.meta.dir, "../app/admin/booking.tsx"), "utf8");
 
     expect(contextSrc).not.toContain("updateBooking(id, { status: nextStatus }).catch(() => undefined)");
     expect(contextSrc).toContain("applyOutcomeChange");
     expect(overviewSrc).not.toContain("admin.setOutcome(b.id, undefined).catch(() => undefined)");
     expect(overviewSrc).toContain("previousSnapshot");
+    expect(overviewSrc).toContain("amount_paid: b.amount_paid ?? 0");
+    expect(overviewSrc).toContain("buildConfirmPatch(b, auth.email)");
+    expect(bookingSrc).toContain("buildConfirmPatch(booking, auth.email)");
+  });
+
+  test("buildConfirmPatch writes amount_paid for both deposit and pay-in-full bookings", () => {
+    const depositBooking = makeBooking({
+      status: "pending_deposit",
+      confirmed_by: null,
+      confirmed_at: null,
+      payment_choice: "deposit",
+      deposit_amount: 20,
+      estimated_total: 70,
+      amount_paid: 0,
+    });
+    expect(buildConfirmPatch(depositBooking, "faith@example.com", "2026-12-29T18:00:00.000Z")).toEqual({
+      status: "confirmed",
+      confirmed_by: "faith@example.com",
+      confirmed_at: "2026-12-29T18:00:00.000Z",
+      amount_paid: 20,
+    });
+
+    const fullBooking = makeBooking({
+      status: "pending_deposit",
+      confirmed_by: null,
+      confirmed_at: null,
+      payment_choice: "full",
+      deposit_amount: 20,
+      estimated_total: 70,
+      amount_paid: 0,
+    });
+    expect(buildConfirmPatch(fullBooking, "faith@example.com", "2026-12-29T18:00:00.000Z")).toEqual({
+      status: "confirmed",
+      confirmed_by: "faith@example.com",
+      confirmed_at: "2026-12-29T18:00:00.000Z",
+      amount_paid: 70,
+    });
+  });
+
+  test("confirm -> cancel -> undo -> reopen keeps amount_paid, ledger totals, and checkout guard aligned", async () => {
+    const base = makeBooking({
+      id: "booking-paid-full",
+      status: "pending_deposit",
+      confirmed_by: null,
+      confirmed_at: null,
+      payment_choice: "full",
+      deposit_amount: 20,
+      estimated_total: 70,
+      amount_paid: 0,
+    });
+    const confirmPatch = buildConfirmPatch(base, "faith@example.com", "2026-12-29T12:00:00.000Z");
+    const confirmed: TestBooking = {
+      ...base,
+      ...confirmPatch,
+      confirmed_by: confirmPatch.confirmed_by ?? null,
+      confirmed_at: confirmPatch.confirmed_at ?? null,
+    };
+    expect(confirmed.amount_paid).toBe(70);
+
+    let state: AdminOutcomeState<TestBooking> | undefined = {
+      bookings: [confirmed],
+      settings: {},
+    };
+    const patches: BookingOutcomePatch[] = [];
+
+    // 1. Cancel clears amount_paid to 0 along with confirmed_by / confirmed_at.
+    const previousSnapshot = {
+      status: confirmed.status,
+      confirmed_by: confirmed.confirmed_by,
+      confirmed_at: confirmed.confirmed_at,
+      amount_paid: confirmed.amount_paid ?? 0,
+    };
+    await applyOutcomeChange({
+      id: confirmed.id,
+      outcome: "cancelled",
+      settingKey: "app_booking_outcomes_json",
+      outcomes: {},
+      previousSettings: undefined,
+      previousBooking: confirmed,
+      setState: (updater) => {
+        state = updater(state);
+      },
+      persistBooking: async (_id, patch) => {
+        patches.push(patch);
+      },
+      persistSettings: async () => undefined,
+      onReload: () => undefined,
+    });
+
+    const cancelled = state!.bookings[0];
+    expect(cancelled.status).toBe("cancelled");
+    expect(cancelled.amount_paid).toBe(0);
+    expect(depositPaid(cancelled)).toBe(false);
+    expect(moneyOf(cancelled, "cancelled").collected).toBe(0);
+
+    // 2. Undo restores status, confirmed_by, confirmed_at, and amount_paid = 70.
+    await applyOutcomeChange({
+      id: confirmed.id,
+      outcome: undefined,
+      restore: previousSnapshot,
+      settingKey: "app_booking_outcomes_json",
+      outcomes: JSON.parse(state!.settings.app_booking_outcomes_json) as Outcomes,
+      previousSettings: state!.settings.app_booking_outcomes_json,
+      previousBooking: cancelled,
+      setState: (updater) => {
+        state = updater(state);
+      },
+      persistBooking: async (_id, patch) => {
+        patches.push(patch);
+      },
+      persistSettings: async () => undefined,
+      onReload: () => undefined,
+    });
+
+    const undone = state!.bookings[0];
+    expect(undone.status).toBe("confirmed");
+    expect(undone.amount_paid).toBe(70);
+    expect(depositPaid(undone)).toBe(true);
+    expect(moneyOf(undone, "confirmed").collected).toBe(70);
+    expect(balanceOf(undone, "confirmed")).toBe(0);
+
+    // 3. Cancel again, then Reopen without a restore snapshot returns pending_deposit with amount_paid = 0 (not split).
+    await applyOutcomeChange({
+      id: confirmed.id,
+      outcome: "cancelled",
+      settingKey: "app_booking_outcomes_json",
+      outcomes: {},
+      previousSettings: state!.settings.app_booking_outcomes_json,
+      previousBooking: undone,
+      setState: (updater) => {
+        state = updater(state);
+      },
+      persistBooking: async (_id, patch) => {
+        patches.push(patch);
+      },
+      persistSettings: async () => undefined,
+      onReload: () => undefined,
+    });
+    await applyOutcomeChange({
+      id: confirmed.id,
+      outcome: undefined,
+      settingKey: "app_booking_outcomes_json",
+      outcomes: JSON.parse(state!.settings.app_booking_outcomes_json) as Outcomes,
+      previousSettings: state!.settings.app_booking_outcomes_json,
+      previousBooking: state!.bookings[0],
+      setState: (updater) => {
+        state = updater(state);
+      },
+      persistBooking: async (_id, patch) => {
+        patches.push(patch);
+      },
+      persistSettings: async () => undefined,
+      onReload: () => undefined,
+    });
+
+    const reopened = state!.bookings[0];
+    expect(reopened.status).toBe("pending_deposit");
+    expect(reopened.amount_paid).toBe(0);
+    expect(depositPaid(reopened)).toBe(false);
+    expect(moneyOf(reopened, "pending").collected).toBe(0);
+    expect(balanceOf(reopened, "pending")).toBe(70);
+  });
+
+  test("legacy cancelled row with stale positive amount_paid shows unpaid while cancelled and restores confirmed on reopen", () => {
+    const legacyCancelled = makeBooking({
+      status: "cancelled",
+      confirmed_by: null,
+      confirmed_at: null,
+      amount_paid: 70,
+    });
+    expect(depositPaid(legacyCancelled)).toBe(false);
+    expect(buildOutcomePatch(undefined, legacyCancelled)).toEqual({ status: "confirmed" });
+
+    // Even if a stale row somehow had pending_deposit + positive amount_paid, checkout refuses duplicate charge.
+    const verdict = evaluateCheckout({
+      booking: {
+        service_name: legacyCancelled.service_name,
+        deposit_amount: legacyCancelled.deposit_amount,
+        estimated_total: legacyCancelled.estimated_total,
+        status: "pending_deposit",
+        notes: legacyCancelled.notes,
+        amount_paid: 70,
+      },
+      paymentChoice: "deposit",
+      gate: { approvePricing: true, connectStripe: true },
+      menu: [
+        {
+          key: "retwist",
+          name: "Retwist + Style",
+          exactPrice: 70,
+          minPrice: 70,
+          deposit: 20,
+          addOns: [],
+        },
+      ],
+    });
+    expect(verdict.ok).toBe(false);
+    if (!verdict.ok) {
+      expect(verdict.reason).toBe("already_paid");
+    }
+  });
+
+  test("reverts amount_paid on public.bookings if saveSettings fails after updateBooking succeeds", async () => {
+    const confirmed = makeBooking({ amount_paid: 70 });
+    let state: AdminOutcomeState<TestBooking> | undefined = {
+      bookings: [confirmed],
+      settings: {},
+    };
+    const patches: BookingOutcomePatch[] = [];
+
+    await expect(
+      applyOutcomeChange({
+        id: confirmed.id,
+        outcome: "cancelled",
+        settingKey: "app_booking_outcomes_json",
+        outcomes: {},
+        previousSettings: undefined,
+        previousBooking: confirmed,
+        setState: (updater) => {
+          state = updater(state);
+        },
+        persistBooking: async (_id, patch) => {
+          patches.push(patch);
+        },
+        persistSettings: async () => {
+          throw new Error("site_settings write failed");
+        },
+        onReload: () => undefined,
+      }),
+    ).rejects.toThrow("site_settings write failed");
+
+    expect(patches).toEqual([
+      { status: "cancelled", confirmed_by: null, confirmed_at: null, amount_paid: 0 },
+      {
+        status: "confirmed",
+        confirmed_by: "faith@example.com",
+        confirmed_at: "2026-12-21T12:00:00.000Z",
+        amount_paid: 70,
+      },
+    ]);
+    expect(state!.bookings[0]).toEqual(confirmed);
   });
 });

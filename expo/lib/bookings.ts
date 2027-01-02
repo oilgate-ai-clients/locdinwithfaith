@@ -125,6 +125,7 @@ export function totalOf(b: Booking): number {
 
 /** A payment counts as collected once Faith has confirmed the booking or recorded a positive amount_paid. */
 export function depositPaid(b: Booking): boolean {
+  if (b.status === "cancelled") return false;
   const paid = Number(b.amount_paid ?? 0);
   if (Number.isFinite(paid) && paid > 0) return true;
   return b.status === "confirmed" || b.status === "completed" || Boolean(b.confirmed_at);

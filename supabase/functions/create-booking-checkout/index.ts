@@ -17,7 +17,7 @@ import { buildStripeExceptionLog, buildStripeFailureLog } from "../_shared/log-r
 import { checkSlidingWindowRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts";
 import { buildEffectiveServerMenu, SERVER_MENU } from "../_shared/server-menu.ts";
 import { buildEdgeHeaders, handleCorsPreflight, jsonResponse } from "../_shared/security-headers.ts";
-const PAYMENT_COLUMN_RE = /stripe_checkout_session_id|paid_at|payment_choice|amount_paid_cents|payment_slot_conflict/i;
+const PAYMENT_COLUMN_RE = /stripe_checkout_session_id|paid_at|payment_choice|amount_paid_cents|amount_paid|payment_slot_conflict/i;
 
 function isMissingPaymentColumnError(
   err: { code?: string | null; message?: string | null } | null | undefined,
@@ -105,7 +105,7 @@ export async function handleCreateBookingCheckoutRequest(req: Request): Promise<
 
   const tokenColumns =
     "id, user_id, service_name, client_email, deposit_amount, estimated_total, status, notes, booking_access_token_hash, booking_access_token_expires_at";
-  const fullColumns = `${tokenColumns}, paid_at, stripe_checkout_session_id`;
+  const fullColumns = `${tokenColumns}, paid_at, stripe_checkout_session_id, amount_paid`;
 
   let { data: booking, error: loadErr } = await adminClient
     .from("bookings")
@@ -121,7 +121,7 @@ export async function handleCreateBookingCheckoutRequest(req: Request): Promise<
       .maybeSingle();
     loadErr = withoutPayment.error;
     booking = withoutPayment.data
-      ? { ...withoutPayment.data, paid_at: null, stripe_checkout_session_id: null }
+      ? { ...withoutPayment.data, paid_at: null, stripe_checkout_session_id: null, amount_paid: null }
       : null;
   }
 
