@@ -93,6 +93,17 @@ test('required-settings.json exists and declares every Deno.env.get, getEnv, env
     assert.equal(edgeEntry.forbiddenInProduction, true, `${flag} must have forbiddenInProduction: true`);
     assert.equal(edgeEntry.default, null, `${flag} must default to null`);
   }
+
+  for (const ogIdKey of ['EXPO_PUBLIC_OGID_SUPABASE_URL', 'EXPO_PUBLIC_OGID_ANON_KEY']) {
+    const expoEntry = manifest.targets['expo-build'].find((item) => item.name === ogIdKey);
+    assert.ok(expoEntry, `expo-build must declare ${ogIdKey}`);
+    assert.equal(expoEntry.required, false, `${ogIdKey} must have required: false`);
+    assert.equal(expoEntry.secret, false, `${ogIdKey} must have secret: false`);
+    assert.ok(
+      Array.isArray(expoEntry.sources) && expoEntry.sources.includes('expo/lib/ogid.ts'),
+      `${ogIdKey} must include expo/lib/ogid.ts in sources`,
+    );
+  }
 });
 
 test('wrangler.toml exists and declares the Workers AI binding used by expo/functions/api/polish-message.ts', () => {

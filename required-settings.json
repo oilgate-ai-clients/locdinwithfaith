@@ -32,6 +32,7 @@
         "devOnly": false,
         "forbiddenInProduction": false,
         "sources": [
+          "supabase/functions/create-booking-upload-url/index.ts",
           "supabase/functions/send-booking-notification/handler.ts"
         ],
         "description": "Supabase anon/publishable key used to verify caller JWTs against rpc/is_studio_admin."
@@ -387,6 +388,32 @@
           "expo/app/book.tsx"
         ],
         "description": "Public Cloudflare Turnstile site key required in production web builds to challenge public booking requests."
+      },
+      {
+        "name": "EXPO_PUBLIC_OGID_SUPABASE_URL",
+        "kind": "env",
+        "required": false,
+        "secret": false,
+        "default": "https://qapbcjvcslablonfpuyd.supabase.co",
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "expo/lib/ogid.ts"
+        ],
+        "description": "Public OG-ID Supabase auth server URL override for Expo client sign-in (falls back to DEFAULT_OGID_SUPABASE_URL in expo/lib/ogid.ts)."
+      },
+      {
+        "name": "EXPO_PUBLIC_OGID_ANON_KEY",
+        "kind": "env",
+        "required": false,
+        "secret": false,
+        "default": null,
+        "devOnly": false,
+        "forbiddenInProduction": false,
+        "sources": [
+          "expo/lib/ogid.ts"
+        ],
+        "description": "Public OG-ID Supabase anon key override for Expo client sign-in (falls back to DEFAULT_OGID_ANON_KEY in expo/lib/ogid.ts)."
       }
     ]
   }
