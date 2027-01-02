@@ -3237,9 +3237,18 @@ async function setDepositStatus(row, confirm) {
   const patch = confirm
     ? { status: 'confirmed', confirmed_by: session?.user?.email || 'admin', confirmed_at: new Date().toISOString() }
     : { status: 'pending_deposit', confirmed_by: null, confirmed_at: null };
-  if (!sb || !session || !isAdminVerified) return false;
-  const { error } = await sb.from('bookings').update(patch).eq('id', row.id);
-  if (error) { alert('Could not update booking: ' + error.message); return false; }
+  if (!sb || !session || !isAdminVerified) {
+    throw new Error('Sign in as an admin to update bookings.');
+  }
+  let error = null;
+  try {
+    ({ error } = await sb.from('bookings').update(patch).eq('id', row.id));
+  } catch {
+    throw new Error('Could not update that booking right now. Please try again.');
+  }
+  if (error) {
+    throw new Error('Could not update that booking right now. Please try again.');
+  }
   await loadAdminBookings();
   return true;
 }
