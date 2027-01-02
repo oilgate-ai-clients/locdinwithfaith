@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/Button";
 import { Text } from "@/components/ui/Text";
 import { useToast } from "@/components/ui/Toast";
 import { useAdmin } from "@/lib/admin-context";
+import { buildConfirmPatch } from "@/lib/admin-outcomes";
 import { dialNumber, plainError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { appointmentLabel, bookingDays, phoenixInstant, slotsForDay } from "@/lib/availability";
@@ -68,13 +69,7 @@ export default function BookingScreen() {
   const confirm = () =>
     run(async () => {
       if (admin.outcomes[booking.id]) await admin.setOutcome(booking.id, undefined);
-      const paidAmount = paymentChoiceOf(booking) === "full" ? totalOf(booking) : Number(booking.deposit_amount);
-      await admin.patchBooking(booking.id, {
-        status: "confirmed",
-        confirmed_by: auth.email,
-        confirmed_at: new Date().toISOString(),
-        amount_paid: paidAmount,
-      });
+      await admin.patchBooking(booking.id, buildConfirmPatch(booking, auth.email));
     }, "Booking confirmed");
 
   const close = (outcome: Outcome) =>

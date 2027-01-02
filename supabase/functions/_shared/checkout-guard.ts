@@ -43,6 +43,7 @@ export interface CheckoutBooking {
   status: string;
   notes: string | null;
   paid_at?: string | null;
+  amount_paid?: number | string | null;
 }
 
 export interface LaunchGate {
@@ -171,7 +172,7 @@ export function evaluateCheckout(input: {
   if (!gate.approvePricing || !gate.connectStripe) {
     return refuse("launch_gate_incomplete", "Online card checkout is not open yet. Your request is saved with Faith, and no card was charged.");
   }
-  if (booking.paid_at) {
+  if (booking.paid_at || dollars(booking.amount_paid ?? 0) > 0) {
     return refuse("already_paid", "This booking has already been paid.");
   }
   const closedOutcome = closedOutcomeFrom(input.outcomesJson ?? input.settings?.app_booking_outcomes_json, booking.id);
